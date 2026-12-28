@@ -5,7 +5,7 @@ export type NoGpu = "none" | "off";
 
 /** What is told where the pages cannot be drawn. */
 export const NO_GPU: Readonly<Record<NoGpu, string>> = {
-  none: "Biome is drawn with WebGPU, which this browser does not have. A current Chrome on a computer has it.",
+  none: "Biome Graphics is drawn with WebGPU, which this browser does not have. A current Chrome on a computer has it.",
   off: "This browser has WebGPU but could not start it. Graphics acceleration may be off in its settings, or the graphics card is not supported.",
 };
 

@@ -70,7 +70,7 @@ test("all 12 rock & moss .avif PBR scan files exist and every species has valid 
 });
 
 test("evalRockVertexWorld with only its required arguments returns finite coordinates (unbounded range scales by one)", () => {
-  // PROJECT_REVIEW.md: the default maxRange = Infinity reached the fade as Infinity / Infinity and returned NaN.
+  // The default maxRange = Infinity reached the fade as Infinity / Infinity and returned NaN.
   const sp = ROCK_SPECIES.graniteErratic;
   const inst = { x: 4, y: 1.5, z: -2, height: sp.height, radius: sp.radius, yaw: 0.7, seed: 123 };
   const world = evalRockVertexWorld([0.5, 0.8, -0.25], inst, sp.embed);

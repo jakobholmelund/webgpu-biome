@@ -1,6 +1,6 @@
 {
   "name": "webgpu-trees",
-  "version": "0.5.8",
+  "version": "0.6.0",
   "description": "Trees for three.js on WebGPU: 59 species grown from botanical data, with wind, seasons, rain and snow.",
   "license": "MIT",
   "repository": {

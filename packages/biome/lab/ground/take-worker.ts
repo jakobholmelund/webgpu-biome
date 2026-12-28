@@ -17,7 +17,7 @@ addEventListener("message", async ({ data: { scan, recipe, seed, name, as } }: M
         `It is ${scan.size} m wide and tiles both ways. White in the height map (16 bits) lies ${cm(scan.depth)} over black.`,
         "The normal map has y up the picture, as Blender, Unity, Godot and three.js want it. In Unreal, flip its green channel.",
         "The colour is sRGB and has no light in it. The other maps are plain numbers: set them to non-colour or linear.",
-        "", ...(recipe ? [`Made in the Biome ground maker with ${BIOME}, from recipe.json and seed ${seed}. Change the recipe and make another. Another version may lay the same seed otherwise.`, "", TERMS] : [`Made in the Biome ground maker with ${BIOME}.`]), "",
+        "", ...(recipe ? [`Made in the Biome Graphics ground maker with ${BIOME}, from recipe.json and seed ${seed}. Change the recipe and make another. Another version may lay the same seed otherwise.`, "", TERMS] : [`Made in the Biome Graphics ground maker with ${BIOME}.`]), "",
       ].join("\n");
       bytes = zipOf([...(await groundMaps(scan, name)), { name: "README.txt", bytes: text.encode(read) }, ...(recipe ? [{ name: "recipe.json", bytes: text.encode(JSON.stringify(recipe, null, 2)) }] : [])]);
     }

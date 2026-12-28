@@ -1,8 +1,8 @@
 # Changelog
 
-Changes in `webgpu-flora`, newest first. "Unreleased" is what this repository has and npm's 0.4.0 does not.
+Changes in `webgpu-flora`, newest first. The release on npm before 0.5.0 was 0.4.0.
 
-## Unreleased
+## 0.5.0
 
 ### Changed, and may need work in your code
 

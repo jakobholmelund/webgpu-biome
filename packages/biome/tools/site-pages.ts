@@ -14,7 +14,7 @@ export function sitePage(html: string): string {
   const own = html.match(/property="og:url" content="([^"]+)"/)?.[1];
   // (A page that asks not to be found has nothing to say of itself.)
   const more = own ? [
-    `<link rel="canonical" href="${own}" />`, `<meta property="og:type" content="website" />`, `<meta property="og:site_name" content="Biome" />`,
+    `<link rel="canonical" href="${own}" />`, `<meta property="og:type" content="website" />`, `<meta property="og:site_name" content="Biome Graphics" />`,
     `<meta property="og:image:width" content="1200" />`, `<meta property="og:image:height" content="630" />`,
   ] : [];
   return html
@@ -30,7 +30,7 @@ export function placePage(grove: string, id: PlaceName): string {
   const { name, title, says, alt } = PLACE_NAMES[id];
   const set = (html: string, from: RegExp, to: string) => { if (!from.test(html)) throw new Error(`grove.html has no ${from}`); return html.replace(from, () => to); };
   const meta = (html: string, key: string, value: string) => set(html, new RegExp(`(?<=(?:name|property)="${key}" content=")[^"]*`), plain(value));
-  let html = set(set(set(grove, /<html lang="en"/, `<html lang="en" data-place="${id}"`), /<title>[^<]*/, `<title>${plain(name)} · Biome`), /(?<=rel="canonical" href=")[^"]*/, SITE + id);
+  let html = set(set(set(grove, /<html lang="en"/, `<html lang="en" data-place="${id}"`), /<title>[^<]*/, `<title>${plain(name)} · Biome Graphics`), /(?<=rel="canonical" href=")[^"]*/, SITE + id);
   for (const [key, value] of [["description", says], ["og:title", title], ["og:description", says], ["og:url", SITE + id], ["og:image", `${SITE}share/${id}.jpg`], ["og:image:alt", alt]]) html = meta(html, key, value);
   return html;
 }

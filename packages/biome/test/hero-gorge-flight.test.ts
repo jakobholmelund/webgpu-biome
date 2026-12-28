@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  HERO_GORGE_ARCH_CENTER,
+  HERO_GORGE_NARROWS,
   HERO_GORGE_CHAPTERS,
   buildHeroGorgeCliffAssemblies,
   createHeroGorgeFlightController,
@@ -90,23 +90,23 @@ describe("Pass 5: Hero Gorge C2 Closed Wingsuit Loop", () => {
     assert.equal(ctrl.state.autopilotEnabled, true);
   });
 
-  it("keeps 0 tree/cliff collisions across all 1,024 stations and threads the basalt rock arch", () => {
+  it("keeps 0 tree/cliff collisions across all 1,024 stations and passes low through the narrows", () => {
     const dem = solveHeroGorgeDemCpu(202612, 256, 4);
     const ctrl = createHeroGorgeFlightController(() => dem, HERO_GORGE_CHAPTERS[0]);
     const forest = planHeroGorgeForest(dem, 202612);
     const cliffs = buildHeroGorgeCliffAssemblies(dem, 202612, 2200);
 
     for (const bias of [0.25, 0.75]) {
-      let minArchDist = Infinity;
-      let archPassY = 0;
+      let minNarrowsDist = Infinity;
+      let narrowsPassY = 0;
       for (const st of ctrl.stations) {
         const floorY = Math.max(dem.sampleHeight(st.x, st.z), dem.sampleWaterY(st.x, st.z));
         const camY = floorY + st.targetAglLow + (st.targetAglHigh - st.targetAglLow) * bias;
 
-        const archD = Math.hypot(st.x - HERO_GORGE_ARCH_CENTER.x, st.z - HERO_GORGE_ARCH_CENTER.z);
-        if (archD < minArchDist) {
-          minArchDist = archD;
-          archPassY = camY;
+        const narrowsD = Math.hypot(st.x - HERO_GORGE_NARROWS.x, st.z - HERO_GORGE_NARROWS.z);
+        if (narrowsD < minNarrowsDist) {
+          minNarrowsDist = narrowsD;
+          narrowsPassY = camY;
         }
 
         for (let i = 0; i < forest.treeInstances.length; i++) {
@@ -133,11 +133,11 @@ describe("Pass 5: Hero Gorge C2 Closed Wingsuit Loop", () => {
           }
         }
       }
-      const archWaterY = dem.sampleWaterY(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z);
-      assert.ok(minArchDist < 10.0, `loop missed basalt arch center: minDist=${minArchDist.toFixed(2)} m`);
+      const narrowsWaterY = dem.sampleWaterY(HERO_GORGE_NARROWS.x, HERO_GORGE_NARROWS.z);
+      assert.ok(minNarrowsDist < 10.0, `loop missed the narrows: minDist=${minNarrowsDist.toFixed(2)} m`);
       assert.ok(
-        archPassY < archWaterY + 16.5,
-        `loop flew too high at basalt arch (bias=${bias}): camY=${archPassY.toFixed(2)} vs waterY=${archWaterY.toFixed(2)}`,
+        narrowsPassY < narrowsWaterY + 16.5,
+        `loop flew too high at the narrows (bias=${bias}): camY=${narrowsPassY.toFixed(2)} vs waterY=${narrowsWaterY.toFixed(2)}`,
       );
     }
   });

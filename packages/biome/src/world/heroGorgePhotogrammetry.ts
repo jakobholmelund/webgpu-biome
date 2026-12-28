@@ -1,11 +1,10 @@
-// Loader & GPU texture-array manager for the 16-asset Pacific Gorge Photogrammetry
-// + TRELLIS.2-4B BVH4 Nanite kit (`8` CC0 Poly Haven scans at layers 0..7 + `8`
-// bespoke TRELLIS.2-4B landmarks at layers 8..15).
+// Loader & GPU texture-array manager for the gorge's eight photo scans (Poly Haven, CC0),
+// cut into clusters: one texture layer each.
 //
 // Invariants:
 //   - Returns `null` cleanly in headless Node tests or when `scans === false`.
 //   - Module-scope CPU cache prevents HTTP re-fetching & re-decoding across `?cycle=2`.
-//   - Per-instance WebGPU `texture_2d_array` pair (`albedoArray`, `normalArray`, 16 layers
+//   - Per-instance WebGPU `texture_2d_array` pair (`albedoArray`, `normalArray`, 8 layers
 //     each -> strictly 2 sampled textures total) is created fresh and destroyed cleanly
 //     on `dispose()` so `afterDisposeCounts` reports `{ buffers: 0, textures: 0 }`.
 
@@ -25,8 +24,6 @@ export interface PhotogrammetryBounds {
 export interface PhotogrammetryAssetMeta {
   readonly id: string;
   readonly layer: number;
-  readonly source?: string;
-  readonly sourceLabel?: string;
   readonly cmesh: string;
   readonly cmeshBytes: number;
   readonly diff: string;
@@ -132,14 +129,9 @@ function downsampleMip(src: Uint8Array<ArrayBuffer>, w: number, isNormal: boolea
 
 async function fetchAndDecodeCpuData(baseUrl: string): Promise<CachedPhotogrammetryCpuData | null> {
   try {
-    const [manifestRes, aiManifestRes] = await Promise.all([
-      fetch(`${baseUrl}/manifest.json`),
-      fetch(`${baseUrl}/ai-manifest.json`),
-    ]);
-    if (!manifestRes.ok || !aiManifestRes.ok) return null;
-    const manifest = (await manifestRes.json()) as { assets: PhotogrammetryAssetMeta[] };
-    const aiManifest = (await aiManifestRes.json()) as { assets: PhotogrammetryAssetMeta[] };
-    const assets = [...manifest.assets, ...aiManifest.assets].slice(0, 16);
+    const manifestRes = await fetch(`${baseUrl}/manifest.json`);
+    if (!manifestRes.ok) return null;
+    const { assets } = (await manifestRes.json()) as { assets: PhotogrammetryAssetMeta[] };
     if (assets.length === 0) return null;
 
     const [meshes, layers] = await Promise.all([
@@ -198,12 +190,7 @@ export function buildPhotogrammetryRockMaterials(
   assets: readonly PhotogrammetryAssetMeta[],
 ): ClusterRockMaterial[] {
   return assets.map((a, idx) => {
-    const isAi = a.source === "trellis2";
-    const isWood =
-      a.id === "dead_tree_trunk" ||
-      a.id === "tree_stump_01" ||
-      a.id.includes("nurse_log") ||
-      a.id.includes("cedar_root_snag");
+    const isWood = a.id === "dead_tree_trunk" || a.id === "tree_stump_01";
     // Darken & cool warm-tan Poly Haven rock scans so every cliff/shore stone matches dark Pacific basalt.
     const isLightCliff =
       a.id === "coastal_cliff_01" ||
@@ -222,15 +209,13 @@ export function buildPhotogrammetryRockMaterials(
       baseColor,
       veinColor: [0.5, 0.5, 0.5],
       lichenColor: [0.5, 0.5, 0.5],
-      roughness: isWood ? 0.94 : isAi ? 0.86 : 0.90,
-      // On UV-mapped assets (`texScale < 0`), shaders.ts reuses:
-      //   `strataFreq` = triplanar micro-detail UV scale
-      //   `strataTilt` = triplanar micro-detail array layer (2=rock_face_01, 6=dead_tree_trunk)
-      //   `lichenAffinity` = triplanar micro-detail blend strength
-      strataFreq: isAi ? (isWood ? 0.92 : 0.58) : 1.0,
-      strataTilt: isAi ? (isWood ? 6 : 2) : 0.0,
-      mossAffinity: isAi ? (isWood ? 0.36 : 0.42) : isWood ? 0.44 : 0.38,
-      lichenAffinity: isAi ? (isWood ? 0.86 : 0.88) : 0.0,
+      roughness: isWood ? 0.94 : 0.90,
+      // On UV-mapped assets (`texScale < 0`) the shader reads these as triplanar micro-detail: `strataFreq` its UV scale,
+      // `strataTilt` its layer, `lichenAffinity` its strength. The scans do without it: strength 0.
+      strataFreq: 1.0,
+      strataTilt: 0.0,
+      mossAffinity: isWood ? 0.44 : 0.38,
+      lichenAffinity: 0.0,
       scanLayer: idx,
       texScale: -1.0,
     };
@@ -238,7 +223,7 @@ export function buildPhotogrammetryRockMaterials(
 }
 
 /**
- * Load the 16-asset Photogrammetry + TRELLIS.2-4B kit onto `device`.
+ * Load the eight scans onto `device`.
  * Returns `null` in Node or when `baseUrl` assets are unavailable.
  */
 export async function loadHeroGorgePhotogrammetryKit(

@@ -1,4 +1,4 @@
-// Raw WGSL shaders for the Frontier Pillar 1 Cluster-LOD + Nanite Voxels + Skeletal SO(3) GPU pipeline:
+// Raw WGSL shaders for the Cluster-LOD + Nanite Voxels + Skeletal SO(3) GPU pipeline:
 //   Pass 0: ResetArgs / ClearQueueArgs (compute)
 //   Pass 1: InstanceCull (compute) -> Frustum + Prev-HiZ + SO(3) Bone Bounds -> BvhQueue[0] or RetryInstances
 //   Pass 2: BvhTraverse (compute, indirect ping-pong loop d = 0..maxBvhDepth) -> HW/SW Triangle + Voxel SW/HW + RetryClusters

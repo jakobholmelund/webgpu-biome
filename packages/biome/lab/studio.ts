@@ -260,7 +260,7 @@ $("zip").addEventListener("click", () => {
     "In metres, y up, its foot at the origin. Each file has all it needs.",
     thing.kind === "tree" ? "Let each level keep its own materials: its leaves have pictures of their own, and the farthest is one picture of the whole tree. Only the bark, where a level has it, is the same picture in all." : "The levels share their pictures: in an engine give them the first's materials.",
     ...(thing.kind === "rock" ? [] : ["For a wind of your own: TEXCOORD_1 is the sway of the whole (x) and of the branch or stem (y), TEXCOORD_2 its own number (x) and the flutter of the leaf (y)."]), "",
-    `Made in the Biome studio with ${madeWithSaid(thing.kind)}, from seed ${at.seed}. make.json says how. Another version may make something else of the same seed.`,
+    `Made in the Biome Graphics studio with ${madeWithSaid(thing.kind)}, from seed ${at.seed}. make.json says how. Another version may make something else of the same seed.`,
     ...(credit ? ["", credit.replace(/^./, (c) => c.toUpperCase())] : []), "", TERMS, "",
   ].join("\n"), text = new TextEncoder(), { name: _, ...how } = "pack" in order ? { ...order, pack: undefined } : order;
   save(zipOf([...levels.map((l) => ({ name: `${name}_LOD${l.level}.glb`, bytes: l.bytes })), { name: "README.txt", bytes: text.encode(read) }, { name: "make.json", bytes: text.encode(JSON.stringify({ madeWith: madeWith(thing.kind), ...how }, null, 2)) }]), `${name}.zip`, "application/zip");

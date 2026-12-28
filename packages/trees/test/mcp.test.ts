@@ -328,7 +328,7 @@ test("stdio framing handles both newline JSON and Content-Length headers, and se
 
 test("the studio pushes only to a lab that says it is webgpu-trees", async () => {
   const { createBotanicalStudio } = await import("../mcp/studio.ts");
-  // Another project's lab answers first, on a port this client also tries (PROJECT_REVIEW.md).
+  // Another project's lab answers first, on a port this client also tries.
   const labs: Record<string, { project: string; pushes: unknown[] }> = {
     "http://localhost:5601": { project: "webgpu-biome", pushes: [] },
     "http://localhost:5602": { project: "webgpu-trees", pushes: [] },

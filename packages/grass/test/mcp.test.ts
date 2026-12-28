@@ -143,7 +143,7 @@ test("Grass Studio MCP server handles initialize, guide, natural/cut listing, de
 
 test("the studio pushes only to a lab that says it is webgpu-grass", async () => {
   const { createGrassStudio } = await import("../mcp/studio.ts");
-  // Another project's lab answers first, on a port this client also tries (PROJECT_REVIEW.md).
+  // Another project's lab answers first, on a port this client also tries.
   const labs: Record<string, { project: string; pushes: unknown[] }> = {
     "http://localhost:5601": { project: "webgpu-biome", pushes: [] },
     "http://localhost:5602": { project: "webgpu-grass", pushes: [] },

@@ -1,8 +1,8 @@
-// Fixed-seed reference scenes for the workspace baseline (docs/WORKSPACE_BASELINE.md).
+// Fixed-seed reference scenes, to be held against docs/reference-scenes.json.
 //
-// Solves Woodland Meadow and Palm Lagoon on the CPU with the review's settings (seed 1337, 120 m plot),
+// Solves Woodland Meadow and Palm Lagoon on the CPU (seed 1337, 120 m plot),
 // then prints counts, SHA-256 digests of every typed array the solve produces, and the turf cells that
-// change across a sandbox export -> JSON -> import round trip (PROJECT_REVIEW.md finding 2; 0 since the
+// change across a sandbox export -> JSON -> import round trip (0 since the
 // shared turf classification in src/turf.ts).
 // A later change that alters any of these is either a deliberate behavior change or a regression.
 //

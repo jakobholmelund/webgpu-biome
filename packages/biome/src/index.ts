@@ -334,7 +334,7 @@ export {
   HERO_GORGE_SIZE_M,
   HERO_GORGE_SKYLINE_BINS,
   HERO_GORGE_TREE_SPECIES_NAMES,
-  HERO_GORGE_ARCH_CENTER,
+  HERO_GORGE_NARROWS,
   type HeroGorgeChapterId,
   type HeroGorgeChapterSpec,
   type HeroGorgeDem,

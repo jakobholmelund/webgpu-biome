@@ -1,4 +1,4 @@
-# Biome
+# Biome Graphics
 
 Realistic nature for [three.js](https://threejs.org) on WebGPU: trees, grass, plants, rocks and the ground they stand on, as libraries for your own page or game.
 

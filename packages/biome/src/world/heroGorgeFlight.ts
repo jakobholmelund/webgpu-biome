@@ -4,7 +4,7 @@
 // Design:
 //   - Offline `rebuildForDem(dem)` solves `K = 128` closed periodic cubic B-spline knots
 //     over `totalLengthM` using a `r = 5.5 m` clearance disk and wide zero-phase Gaussian
-//     smoothing (`sigma ~ 70 m`) with clearance-preserving re-projection and arch ceiling.
+//     smoothing (`sigma ~ 70 m`) with clearance-preserving re-projection and a low ceiling at the narrows.
 //   - During steady autopilot flight, ZERO runtime DEM polling perturbations, ZERO linear
 //     station interpolation, and ZERO infinite exponential spring chasing: `(X, Y, Z)` is
 //     evaluated directly from the analytic C2 polynomial and locks 1:1 onto the curve once
@@ -13,7 +13,7 @@
 //     spline; wingsuit roll comes from chord-averaged analytic horizontal curvature.
 
 import {
-  HERO_GORGE_ARCH_CENTER,
+  HERO_GORGE_NARROWS,
   HERO_GORGE_CHAPTERS,
   HERO_GORGE_HALF_M,
   type HeroGorgeChapterId,
@@ -84,8 +84,8 @@ function buildLoopControlPoints(): LoopCtrlPoint[] {
   const sStart = 650;
   const sEnd = 3380;
   const stepM = 44;
-  const archDist = (wx: number, wz: number) =>
-    Math.hypot(wx - HERO_GORGE_ARCH_CENTER.x, wz - HERO_GORGE_ARCH_CENTER.z);
+  const narrowsDist = (wx: number, wz: number) =>
+    Math.hypot(wx - HERO_GORGE_NARROWS.x, wz - HERO_GORGE_NARROWS.z);
 
   const sampleMainAtS = (targetS: number) => {
     let best = net.main[0];
@@ -102,11 +102,11 @@ function buildLoopControlPoints(): LoopCtrlPoint[] {
 
   for (let s = sStart; s <= sEnd; s += stepM) {
     const p = sampleMainAtS(s);
-    const inArchZone = s >= 875 && s <= 1055;
-    const nearArch = archDist(p.x, p.z) < 95 || inArchZone;
-    const archFactor = nearArch ? Math.max(0, 1 - Math.abs(s - 965) / 100) : 0;
-    const aglLow = nearArch ? 9.2 + (1 - archFactor) * 1.3 : 10.5;
-    const aglHigh = nearArch ? 14.5 + (1 - archFactor) * 11.5 : 27.0;
+    const inNarrowsZone = s >= 875 && s <= 1055;
+    const nearNarrows = narrowsDist(p.x, p.z) < 95 || inNarrowsZone;
+    const narrowsFactor = nearNarrows ? Math.max(0, 1 - Math.abs(s - 965) / 100) : 0;
+    const aglLow = nearNarrows ? 9.2 + (1 - narrowsFactor) * 1.3 : 10.5;
+    const aglHigh = nearNarrows ? 14.5 + (1 - narrowsFactor) * 11.5 : 27.0;
     pts.push({ x: p.x, z: p.z, aglLow, aglHigh });
   }
 
@@ -478,10 +478,10 @@ export function createHeroGorgeFlightController(
     const ds = totalLengthM / M;
     const centerFloor = new Float64Array(M);
     const diskFloor = new Float64Array(M);
-    const archCeil = new Float64Array(M);
+    const ceil = new Float64Array(M);
     const yLowRaw = new Float64Array(M);
     const yHighRaw = new Float64Array(M);
-    const archWaterY = groundFloorY(dem, HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z);
+    const narrowsWaterY = groundFloorY(dem, HERO_GORGE_NARROWS.x, HERO_GORGE_NARROWS.z);
 
     for (let m = 0; m < M; m++) {
       const uNorm = m / M;
@@ -492,15 +492,15 @@ export function createHeroGorgeFlightController(
       centerFloor[m] = cf;
       diskFloor[m] = df;
 
-      const archD = Math.hypot(x - HERO_GORGE_ARCH_CENTER.x, z - HERO_GORGE_ARCH_CENTER.z);
-      if (archD < 95) {
-        const w = clamp(1 - archD / 95, 0, 1);
+      const narrowsD = Math.hypot(x - HERO_GORGE_NARROWS.x, z - HERO_GORGE_NARROWS.z);
+      if (narrowsD < 95) {
+        const w = clamp(1 - narrowsD / 95, 0, 1);
         const sW = w * w * (3 - 2 * w);
-        const tightCeil = archWaterY + 15.2;
+        const tightCeil = narrowsWaterY + 15.2;
         const cap = dem.res >= 1024 ? 62.0 : 46.8;
-        archCeil[m] = cf + cap + (tightCeil - (cf + cap)) * sW;
+        ceil[m] = cf + cap + (tightCeil - (cf + cap)) * sW;
       } else {
-        archCeil[m] = cf + (dem.res >= 1024 ? 62.0 : 46.8);
+        ceil[m] = cf + (dem.res >= 1024 ? 62.0 : 46.8);
       }
       const st = stations[m];
       yLowRaw[m] = df + st.targetAglLow;
@@ -515,7 +515,7 @@ export function createHeroGorgeFlightController(
       for (let m = 0; m < M; m++) {
         loArr[m] = Math.max(diskFloor[m] + 6.9, centerFloor[m] + 6.9);
         const demHiCap = dem.res >= 1024 ? 62.0 : 47.2;
-        hiArr[m] = Math.max(loArr[m] + 0.5, Math.min(centerFloor[m] + demHiCap, archCeil[m]));
+        hiArr[m] = Math.max(loArr[m] + 0.5, Math.min(centerFloor[m] + demHiCap, ceil[m]));
       }
       // Exact minimum-slope feasible spline: minimize |dY/ds| strictly within [6.8, 47.4] m AGL
       const maxStep = 0.44 * ds; // ~1.23 m per 0.1 s at 28 m/s!
@@ -561,7 +561,7 @@ export function createHeroGorgeFlightController(
         for (let m = 0; m < M; m++) {
           const yEval = evalPeriodicBSpline(knots, m / M);
           const lo = centerFloor[m] + 6.9;
-          const hi = Math.max(lo + 0.5, Math.min(centerFloor[m] + demHiCap, archCeil[m] + 0.4));
+          const hi = Math.max(lo + 0.5, Math.min(centerFloor[m] + demHiCap, ceil[m] + 0.4));
           const kNear = Math.round((m / M) * RAIL_KNOTS) % RAIL_KNOTS;
           if (yEval < lo) {
             const lift = (lo - yEval) * 0.9;

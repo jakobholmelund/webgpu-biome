@@ -1,6 +1,5 @@
 // The culler sees a camera inside a moving rig exactly as it sees an unparented camera at the same world
-// pose, and it uses the camera's effective projection, so zoom changes the view and the screen scale
-// (PROJECT_REVIEW.md, "Flora and rocks in a host camera rig").
+// pose, and it uses the camera's effective projection, so zoom changes the view and the screen scale.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -7,7 +7,7 @@
 //   - Outer Cascade (4096x4096, 2520 m x 2520 m, ~0.62 m/texel) covers the full 2.4 km gorge.
 //   - All real 3D casters render ONCE at startup (and on sun/mood change):
 //       1) 512x512 vertex-displaced gorge terrain
-//       2) All ~680 3D photogrammetry & TRELLIS.2 basalt cliffs, spires & arch
+//       2) All ~680 3D photo-scanned cliffs, boulders & trunks
 //       3) All 11,200 Cambium trees via sun-facing 128 px alpha-cutout impostors
 //       4) Foreground webgpu-rocks bank boulders
 //   - Runtime cost during steady flight: 0.00 ms/frame.
@@ -722,7 +722,7 @@ export function createHeroGorgeWorldShadows(opts: {
       renderer.setRenderTarget(prevRt);
     }
 
-    // 4) All ~680 3D photogrammetry & TRELLIS.2 basalt cliffs, spires, amphitheater & rock arch
+    // 4) All ~680 3D photo-scanned cliffs, boulders & trunks
     if (casters.rockCount > 0 && rt.depthTexture) {
       casters.clusterBridge.renderShadowBatch(
         renderer,

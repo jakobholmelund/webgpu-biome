@@ -42,7 +42,6 @@ import {
 } from "three/tsl";
 import { ROCK_SPECIES, type Rocks, createRocks } from "webgpu-rocks";
 import {
-  HERO_GORGE_ARCH_CENTER,
   HERO_GORGE_HALF_M,
   HERO_GORGE_SIZE_M,
   type HeroGorgeDem,
@@ -559,17 +558,6 @@ export function createHeroGorgeWater(opts: {
   const uShadeTint = uniform(new THREE.Vector3(0.32, 0.44, 0.58));
   const uMist = uniform(0.32);
 
-  // Precompute Chapter 1 `t2_basalt_rock_arch` vault plane for analytic 60 fps water reflection
-  const archR = queryHeroGorgeRiver(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z, net);
-  const archCx = HERO_GORGE_ARCH_CENTER.x + archR.tz * archR.signedOffset;
-  const archCz = HERO_GORGE_ARCH_CENTER.z - archR.tx * archR.signedOffset;
-  const archWaterY = archR.waterY;
-  const archTx = archR.tx;
-  const archTz = archR.tz;
-  const archBankNx = -archR.tz;
-  const archBankNz = archR.tx;
-  const archHalfSpan = 0.45 * Math.max(60, archR.halfWidth * 4.65);
-
   // Single base TextureNode per texture so multi-tap lookups share 1 WGSL binding slot (<= 16 cap).
   const heightBaseNode = texture(heightTex);
   const canopyBaseNode = texture(opts.canopyTex ?? placeholderCanopy);
@@ -818,29 +806,6 @@ export function createHeroGorgeWater(opts: {
       const hitAir = clamp(float(1.0).sub(exp(hitDist.negate().mul(0.00058))).mul(0.55), float(0.0), float(0.55));
       const hitFinal = mix(hitLit, skyCloudRefl, hitAir);
       reflCol.assign(mix(farSkylineCol, hitFinal, wallOcc.mul(0.90)));
-    });
-
-    // Analytic Chapter 1 `t2_basalt_rock_arch` bridge & sky-keyhole reflection
-    If(length(xz.sub(vec2(archCx, archCz))).lessThan(float(280.0)), () => {
-      const denom = rDir.x.mul(archTx).add(rDir.z.mul(archTz));
-      If(abs(denom).greaterThan(float(0.04)), () => {
-        const tArch = float(archCx).sub(wp.x).mul(archTx).add(float(archCz).sub(wp.z).mul(archTz)).div(denom);
-        If(tArch.greaterThan(float(1.0)).and(tArch.lessThan(float(260.0))).and(tArch.lessThan(hitDist.add(28.0))), () => {
-          const pArch = rayStart.add(rDir.mul(tArch));
-          const lat = pArch.x.sub(archCx).mul(archBankNx).add(pArch.z.sub(archCz).mul(archBankNz));
-          const hAbove = pArch.y.sub(archWaterY);
-          const latNorm = clamp(abs(lat).div(float(archHalfSpan * 0.56)), float(0.0), float(1.0));
-          const vaultH = float(18.2).mul(float(1.0).sub(pow(latNorm, float(2.1))));
-          const archMask = smoothstep(float(archHalfSpan + 1.8), float(archHalfSpan - 1.8), abs(lat))
-            .mul(smoothstep(float(25.8), float(23.0), hAbove))
-            .mul(smoothstep(vaultH.sub(1.6), vaultH.add(1.6), hAbove))
-            .mul(smoothstep(float(-0.4), float(0.8), hAbove));
-          const archLit = vec3(0.036, 0.039, 0.044)
-            .mul(mix(float(0.85), float(1.15), wF.r))
-            .mul(uShadeTint.mul(0.95).add(uSunTint.mul(0.42).mul(sunVis)));
-          reflCol.assign(mix(reflCol, archLit, archMask));
-        });
-      });
     });
 
     // Crisp HDR solar specular glints + broad anisotropic wave-sheen reflection lobe

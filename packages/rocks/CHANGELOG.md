@@ -1,8 +1,8 @@
 # Changelog
 
-Changes in `webgpu-rocks`, newest first. "Unreleased" is what this repository has and npm's 0.3.1 does not.
+Changes in `webgpu-rocks`, newest first. The release on npm before 0.4.0 was 0.3.1.
 
-## Unreleased
+## 0.4.0
 
 Nothing you call has been taken away, but rocks look different.
 

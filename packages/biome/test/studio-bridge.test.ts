@@ -1,6 +1,5 @@
 // Biome Studio's bridge keeps an ordered command log apart from its settings, so an open lab tab and a
-// freshly reloaded one end with the same stand, and a repeated command is applied once
-// (PROJECT_REVIEW.md, "Biome Studio reloads"). The tabs here are real sandboxes.
+// freshly reloaded one end with the same stand, and a repeated command is applied once. The tabs here are real sandboxes.
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

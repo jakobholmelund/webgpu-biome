@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TOOL_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(TOOL_DIR, "../../..");
-const CAPTURE_DIR = resolve(ROOT, "docs/endless-world-captures");
+const CAPTURE_DIR = resolve(ROOT, "acceptance-out/flythrough");
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -625,7 +625,7 @@ async function main() {
           vsmTier: tel.vsmTier,
           vsmResidentPages: tel.vsmResidentPages,
           activeTrees: tel.activeTrees,
-          file: `docs/endless-world-captures/${target.id}-${viewLabel}.png`,
+          file: `acceptance-out/flythrough/${target.id}-${viewLabel}.png`,
         });
       }
     }

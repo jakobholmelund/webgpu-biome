@@ -1,4 +1,4 @@
-// Frontier Stage 1 — Concurrent Binary Trees (CBT / Longest-Edge Bisection) Compute
+// Concurrent Binary Trees (CBT / Longest-Edge Bisection) Compute
 // Micropolygon Terrain & Persistent Sliding 3D Sand/Mud/Snow Deformation Clipmap.
 //
 // Architecture invariants:

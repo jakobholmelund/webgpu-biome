@@ -66,8 +66,6 @@ interface ManifestBounds {
 interface ManifestAsset {
   id: string;
   layer: number;
-  source?: string;
-  sourceLabel?: string;
   cmesh: string;
   cmeshBytes: number;
   diff: string;
@@ -132,18 +130,6 @@ const SHOTS: readonly ShotSpec[] = [
     pos: [0.5, 4.4, 34.0],
     target: [-2.0, 6.2, -52.0],
     debugClusters: true,
-  },
-  {
-    id: "05-ai-3d-assets",
-    label: "5 · AI 3-Way Gallery",
-    pos: [-0.8, 5.4, 134.5],
-    target: [-0.6, 2.1, 160.0],
-  },
-  {
-    id: "06-ai-closeup",
-    label: "6 · AI Close-Up",
-    pos: [-8.6, 2.7, 144.8],
-    target: [-8.2, 2.1, 157.8],
   },
 ];
 
@@ -535,13 +521,6 @@ function buildCoveInstances(assets: readonly ManifestAsset[]): {
   push("tree_stump_01", 12.2, 0.35, -12.8, 1.15, 2.2, 2.3, 2.2, 0.74);
   push("tree_stump_01", -14.8, 0.55, 16.5, 3.7, 2.0, 2.1, 2.0, 0.14);
 
-  // 7) In-scene TRELLIS.2-4B hero assets (sunk cleanly below water/shore so zero floating bases!)
-  push("t2_basalt_column_cliff", 15.2, 2.4, -12.0, -Math.PI * 0.55, 14.9, 14.9, 14.9, 0.31);
-  push("t2_basalt_column_cliff", -16.8, 2.0, -1.5, Math.PI * 0.48, 10.1, 10.1, 10.1, 0.62);
-  push("t2_waterfall_basalt_ledge", -10.8, 0.65, 12.2, 0.45, 6.2, 6.2, 6.2, 0.44);
-  push("t2_mossy_nurse_log_arch", -11.4, 0.82, 5.2, 0.38, 6.8, 6.8, 6.8, 0.72, 0.0, -0.06);
-  push("t2_mossy_boulder_cluster", 7.8, 0.28, 14.5, 0.65, 4.2, 4.2, 4.2, 0.53);
-
   return { instances, sourceTriTotal };
 }
 
@@ -660,96 +639,6 @@ function buildCoveFloorMesh(): THREE.Mesh {
   return mesh;
 }
 
-/** Place the 3-way comparison gallery (Poly Haven vs Hunyuan3D-2.1 vs TRELLIS.2-4B) on a sunlit flat apron at z = 160. */
-function buildAiGalleryInstances(allAssets: readonly ManifestAsset[]): {
-  instances: ClusterInstanceTransform[];
-  sourceTriTotal: number;
-} {
-  const byId = new Map(allAssets.map((a, idx) => [a.id, { asset: a, meshId: idx }]));
-  const instances: ClusterInstanceTransform[] = [];
-  let sourceTriTotal = 0;
-
-  const placeSeated = (
-    id: string,
-    x: number,
-    z: number,
-    targetSizeM: number,
-    fitAxis: "height" | "maxXZ" | "max",
-    yaw = 0,
-    seed01 = 0.5,
-    sinkFrac = 0.0,
-    pitch = 0,
-    roll = 0,
-  ) => {
-    const entry = byId.get(id);
-    if (!entry) return;
-    const { size, min, max } = entry.asset.bounds;
-    const dim =
-      fitAxis === "height"
-        ? Math.max(0.05, size[1])
-        : fitAxis === "maxXZ"
-          ? Math.max(0.05, Math.max(size[0], size[2]))
-          : Math.max(0.05, Math.max(size[0], size[1], size[2]));
-    const s = targetSizeM / dim;
-    const cx = (min[0] + max[0]) * 0.5;
-    const cz = (min[2] + max[2]) * 0.5;
-    const sinkY = size[1] * s * sinkFrac;
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, "YXZ"));
-    const centerOff = new THREE.Vector3(-cx * s, -min[1] * s - sinkY, -cz * s).applyQuaternion(q);
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(x + centerOff.x, centerOff.y, z + centerOff.z),
-      q,
-      new THREE.Vector3(s, s, s),
-    );
-    instances.push({
-      x,
-      y: 0,
-      z,
-      matrix: Array.from(m.elements),
-      meshId: entry.meshId,
-      materialId: packMatId(entry.meshId, seed01),
-    });
-    sourceTriTotal += entry.asset.sourceTriangles;
-  };
-
-  // NOTE: Camera sits at z=134 looking toward +Z (z=160), so -X is RIGHT and +X is LEFT.
-  // Real CC0 Poly Haven reference scans (ground truth!), front faces turned toward -Z camera!
-  placeSeated("rock_face_01", -11.6, 159.2, 4.6, "height", Math.PI + 0.15, 0.22, 0.04);
-  placeSeated("boulder_01", 11.4, 155.8, 2.8, "max", 0.6, 0.44, 0.06);
-  placeSeated("dead_tree_trunk", 11.4, 162.5, 4.6, "maxXZ", 0.15, 0.66, 0.04);
-  placeSeated("tree_stump_01", 11.2, 166.8, 1.8, "maxXZ", 1.2, 0.88, 0.06);
-
-  // Front row (z = 155.4): 4 original TRELLIS.2-4B heroes (matching original gallery comparison)
-  placeSeated("t2_basalt_column_cliff", -6.1, 155.4, 4.6, "height", 0.0, 0.25, 0.14);
-  placeSeated("t2_mossy_nurse_log_arch", -1.2, 155.4, 4.4, "maxXZ", 0.0, 0.45, 0.03);
-  placeSeated("t2_waterfall_basalt_ledge", 3.5, 155.4, 4.2, "maxXZ", 0.0, 0.65, 0.05);
-  placeSeated("t2_mossy_boulder_cluster", 7.6, 155.4, 3.1, "maxXZ", 0.0, 0.85, 0.04);
-
-  // Back row (z = 163.8): 4 NEW bespoke Pacific Gorge set-pieces (TRELLIS.2-4B, layers 12..15!)
-  placeSeated("t2_basalt_rock_arch", -6.2, 163.8, 7.6, "maxXZ", 0.0, 0.15, 0.02);
-  placeSeated("t2_waterfall_amphitheater", -0.2, 164.0, 6.2, "maxXZ", 0.0, 0.35, 0.04);
-  placeSeated("t2_basalt_spire_buttress", 4.8, 163.8, 4.9, "height", 0.0, 0.55, 0.03);
-  placeSeated("t2_cedar_root_snag", 8.8, 163.6, 4.2, "height", 0.0, 0.75, 0.04);
-
-  return { instances, sourceTriTotal };
-}
-
-function buildGalleryDeckMesh(): THREE.Mesh {
-  const geo = new THREE.PlaneGeometry(56, 46, 1, 1);
-  geo.rotateX(-Math.PI / 2);
-  geo.translate(0, 0, 160);
-  const mat = new THREE.MeshStandardNodeMaterial({
-    color: new THREE.Color("#3a3c3e"),
-    roughness: 0.94,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = "ai-gallery-deck";
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
 async function boot() {
   const canvas = document.getElementById("viewport") as HTMLCanvasElement;
   const loadingEl = document.getElementById("loading")!;
@@ -775,14 +664,8 @@ async function boot() {
     console.error("[photogrammetry WebGPU error]", msg);
   });
 
-  // Load Poly Haven manifest + optional AI 3D manifest (Hunyuan3D-2.1 + TRELLIS.2-4B)
-  const [manifestRes, aiManifestRes] = await Promise.all([
-    fetch(`${BASE_URL}/manifest.json`),
-    fetch(`${BASE_URL}/ai-manifest.json`).catch(() => null),
-  ]);
-  const manifest = (await manifestRes.json()) as { assets: ManifestAsset[] };
-  const aiManifest = aiManifestRes?.ok ? ((await aiManifestRes.json()) as { assets: ManifestAsset[] }) : { assets: [] };
-  const assets = [...manifest.assets, ...aiManifest.assets];
+  const manifestRes = await fetch(`${BASE_URL}/manifest.json`);
+  const { assets } = (await manifestRes.json()) as { assets: ManifestAsset[] };
 
   const [parsedMeshes, texArrays] = await Promise.all([
     Promise.all(
@@ -795,10 +678,7 @@ async function boot() {
     buildPhotogrammetryTextureArrays(device, assets),
   ]);
 
-  const coveBuild = buildCoveInstances(assets);
-  const galleryBuild = aiManifest.assets.length > 0 ? buildAiGalleryInstances(assets) : { instances: [], sourceTriTotal: 0 };
-  const coveInstances = [...coveBuild.instances, ...galleryBuild.instances];
-  const sourceTriTotal = coveBuild.sourceTriTotal + galleryBuild.sourceTriTotal;
+  const { instances: coveInstances, sourceTriTotal } = buildCoveInstances(assets);
 
   // Build ClusterRenderer with generous caps for 2.96M unique source triangles / 5.88M DAG triangles!
   const clusterRenderer = new ClusterRenderer(device, {
@@ -813,23 +693,18 @@ async function boot() {
   clusterRenderer.setInstances(coveInstances);
 
   const rockMaterials: ClusterRockMaterial[] = assets.map((a, idx) => {
-    const isAi = a.source === "trellis2";
-    const isWood =
-      a.id === "dead_tree_trunk" ||
-      a.id === "tree_stump_01" ||
-      a.id.includes("nurse_log") ||
-      a.id.includes("cedar_root_snag");
+    const isWood = a.id === "dead_tree_trunk" || a.id === "tree_stump_01";
     const baseColor: [number, number, number] = isWood ? [0.92, 0.88, 0.82] : [0.95, 0.95, 0.93];
     return {
       baseColor,
       veinColor: [0.5, 0.5, 0.5],
       lichenColor: [0.5, 0.5, 0.5],
-      roughness: isWood ? 0.96 : isAi ? 0.88 : 0.90,
+      roughness: isWood ? 0.96 : 0.90,
       // On UV-mapped assets (`texScale < 0`), `strataFreq`=detailScale, `strataTilt`=detailLayer, `lichenAffinity`=detailStrength.
-      strataFreq: isAi ? (isWood ? 0.90 : 0.52) : 1.0,
-      strataTilt: isAi ? (isWood ? 6 : 2) : 0.0,
-      mossAffinity: isAi ? (isWood ? 0.35 : 0.38) : (a.id.includes("cliff") || a.id.includes("rock_face") ? 0.35 : 0.45),
-      lichenAffinity: isAi ? (isWood ? 0.80 : 0.82) : 0.0,
+      strataFreq: 1.0,
+      strataTilt: 0.0,
+      mossAffinity: a.id.includes("cliff") || a.id.includes("rock_face") ? 0.35 : 0.45,
+      lichenAffinity: 0.0,
       scanLayer: idx,
       texScale: -1.0, // Negative texScale selects real UV-mapped photogrammetry PBR + Cotangent Frame!
     };
@@ -839,8 +714,7 @@ async function boot() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(56, innerWidth / Math.max(1, innerHeight), 0.35, 3200);
   const floorMesh = buildCoveFloorMesh();
-  const galleryDeck = buildGalleryDeckMesh();
-  scene.add(floorMesh, galleryDeck);
+  scene.add(floorMesh);
 
   // Volumetric Hillaire sky & clouds
   const sky = createEndlessVolumetricSky({ qualitySteps: 36 });
@@ -869,7 +743,7 @@ async function boot() {
     return g;
   });
   const proxyMat = new THREE.Matrix4();
-  for (const inst of coveBuild.instances) {
+  for (const inst of coveInstances) {
     const mesh = new THREE.Mesh(coarseGeos[inst.meshId ?? 0], reflMat);
     proxyMat.fromArray(inst.matrix!);
     mesh.matrixAutoUpdate = false;
@@ -1370,8 +1244,6 @@ async function boot() {
     waterMat.dispose();
     floorMesh.geometry.dispose();
     (floorMesh.material as THREE.Material).dispose();
-    galleryDeck.geometry.dispose();
-    (galleryDeck.material as THREE.Material).dispose();
     placeholderCol.dispose();
     placeholderDep.dispose();
     placeholderSky.dispose();

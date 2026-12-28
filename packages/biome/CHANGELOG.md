@@ -1,8 +1,8 @@
 # Changelog
 
-Changes in `webgpu-biome`, newest first. "Unreleased" is what this repository has and npm's 0.1.2 does not.
+Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1.2.
 
-## Unreleased
+## 0.2.0
 
 A scene made with the same options looks different and costs a different amount to draw. Look at yours before you update.
 

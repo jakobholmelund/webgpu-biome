@@ -809,7 +809,7 @@ describe("webgpu-clusters frustum, cone culling, analytic derivatives, and Hi-Z 
   });
 });
 
-describe("Frontier Pillar 1 — Nanite Voxels, Hierarchical Assemblies & Skeletal SO(3) Wind", () => {
+describe("Nanite Voxels, Hierarchical Assemblies & Skeletal SO(3) Wind", () => {
   it("round-trips primFlagsAndBone, 8-bit oct normals, RGBA8, and parses procedural + Rust-baked voxel/boned .cmesh files", () => {
     for (const tc of [
       { isVoxel: false, sigmaVert: 0.4, density: 0.0, gloss: 0.04, boneIdx: BONE_UNSKINNED },

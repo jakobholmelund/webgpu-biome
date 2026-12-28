@@ -1,6 +1,6 @@
 // The scan atlases are shared by every flora set that holds them and disposed with the last one: a page that
 // makes and disposes flora sets does not keep their textures on the GPU, and a set disposed while its scans
-// are still loading leaves nothing behind (PROJECT_REVIEW.md: shared scan textures never disposed).
+// are still loading leaves nothing behind.
 // fetch, createImageBitmap and OffscreenCanvas are mocked; the texels are a flat stand-in.
 
 import assert from "node:assert/strict";

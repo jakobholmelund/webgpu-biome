@@ -1,6 +1,5 @@
-// An edit reaches every public view of the stand, however many callers listen (PROJECT_REVIEW.md finding
-// 3), and the CPU soil sampler agrees with the current solve and its texture after an edit (the soil
-// finding). Through createBiome, so the sandbox and the rendered model are both covered.
+// An edit reaches every public view of the stand, however many callers listen, and the CPU soil sampler
+// agrees with the current solve and its texture after an edit. Through createBiome, so the sandbox and the rendered model are both covered.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

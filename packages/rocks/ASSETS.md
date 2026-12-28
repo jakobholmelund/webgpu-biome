@@ -64,7 +64,7 @@ older pictures are CC0.
 
 T is "seen straight on, orthographic flat scan filling the whole frame edge to edge, perfectly even overcast light, no cast shadows, no perspective, no vignette, seamless tileable".
 
-**Tried and left out**: the AI-made 3D models (TRELLIS.2) in the same lab folder. From a metre away their stone is smooth and blurred and their roots run together. Nor are two of the scans there, "Coast Land Rocks 02" (its undersides
+**Tried and left out**: two of the scans in the same lab folder, "Coast Land Rocks 02" (its undersides
 are holes) and "Tree Stump 01" (its wood is wax, without grain).
 
 **To bake them again** (each step needs the one before):

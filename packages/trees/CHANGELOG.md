@@ -1,8 +1,8 @@
 # Changelog
 
-Changes in `webgpu-trees`, newest first. "Unreleased" is what this repository has and npm's 0.5.4 does not.
+Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5.4.
 
-## Unreleased
+## 0.6.0
 
 ### Changed, and may need work in your code
 

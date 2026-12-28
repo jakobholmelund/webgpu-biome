@@ -1195,34 +1195,6 @@ export function bakeHeroGorgeMacroShadow(
     }
   }
 
-  // Pass C: Project the Chapter 1 `t2_basalt_rock_arch` span deck + left/right pillars into R so
-  // water receives a smooth directional arch shadow with zero VSM page-boundary rectangles.
-  {
-    const net = getHeroGorgeRiverNetwork();
-    const archR = queryHeroGorgeRiver(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z, net);
-    const archSpanM = Math.max(60, archR.halfWidth * 4.65);
-    const archCx = HERO_GORGE_ARCH_CENTER.x + archR.tz * archR.signedOffset;
-    const archCz = HERO_GORGE_ARCH_CENTER.z - archR.tx * archR.signedOffset;
-    const bankNx = -archR.tz;
-    const bankNz = archR.tx;
-    // Deck spans across the river (`s = -0.45..0.45 * archSpanM`) ~19..24 m above waterY.
-    for (let i = 0; i <= 14; i++) {
-      const u = i / 14;
-      const lat = (u - 0.5) * 0.90 * archSpanM;
-      const ax = archCx + bankNx * lat;
-      const az = archCz + bankNz * lat;
-      const hDeck = 21.5 + Math.abs(u - 0.5) * 3.0;
-      const rDeck = 6.2;
-      splatShadowDisc(ax - hDeck * cotX, az - hDeck * cotZ, rDeck, 0.62, 0.22);
-      // Pillars at left & right abutments (`|u - 0.5| >= 0.30`).
-      if (Math.abs(u - 0.5) >= 0.30) {
-        for (const hP of [4, 10, 16]) {
-          splatShadowDisc(ax - hP * cotX, az - hP * cotZ, 6.8, 0.58, 0.22);
-        }
-      }
-    }
-  }
-
   for (let i = 0; i < total; i++) {
     out[i * 4] = Math.round(treeSun[i] * 255);
   }
@@ -2101,22 +2073,31 @@ export function buildHeroGorgeCliffAssemblies(
 }
 
 // ---------------------------------------------------------------------------
-// 16-Asset Photogrammetry + TRELLIS.2-4B Nanite Cliff & Landmark Placement
+// Placement of the eight Poly Haven photo scans: cliffs, shore rocks, trunks
 // ---------------------------------------------------------------------------
 
-export const HERO_GORGE_ARCH_CENTER = { x: -362, z: -395 } as const;
+/** Between the steep walls of chapter 1: the flight loop goes through here low over the water. */
+export const HERO_GORGE_NARROWS = { x: -362, z: -395 } as const;
 
 function packPhotoMatId(layer: number, seed01: number): number {
   const s = Math.max(0, Math.min(255, Math.round(seed01 * 255)));
   return (layer & 0xff) | (s << 8);
 }
 
+/** The plane each rock-face scan lies about, measured from its mesh: its middle (m), its lean from level, its turn (rad),
+ *  and how far out of the ground that middle is set (m of the scan). */
+const ROCK_FACE_SHEETS = {
+  rock_face_01: { middle: [0.15, 1.76, -1.76], lean: 0.85, turn: 0.05, out: 0.1 },
+  rock_face_02: { middle: [-0.69, 1.25, -0.22], lean: 1.0, turn: 0.22, out: 0 },
+} as const;
+/** How much steeper than the ground a rock face stands (rad). */
+const ROCK_FACE_STEEPER = 0.1;
+
 /**
  * Deterministically dress the 2.4 km Pacific Cathedral River Gorge with:
- *   - Layers 0..3: Poly Haven bulk cliffs & fractured walls (`coastal_cliff_01/02`, `rock_face_01/02`)
+ *   - Layers 2..3: Fractured rock faces laid against every steep wall (`rock_face_01/02`)
  *   - Layers 4..5: Wet shoreline rock shelves & river boulders (`coast_land_rocks_02`, `boulder_01`)
  *   - Layers 6..7: Fallen forest trunks & stumps (`dead_tree_trunk`, `tree_stump_01`)
- *   - Layers 8..15: All 8 bespoke TRELLIS.2-4B hero landmarks (including fly-through basalt rock arch!)
  */
 export function buildHeroGorgePhotogrammetryAssemblies(
   dem: HeroGorgeDem,
@@ -2229,6 +2210,35 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     pushMatrix(id, wx + off.x, groundY + off.y, wz + off.z, sx, sy, sz, yaw, seed01, pitch, roll);
   };
 
+  /**
+   * Lay a rock face against the slope at `(wx, wz)`. The scans are open sheets with a front only, leaning back from
+   * their foot, so the sheet is turned until it leans as the ground does there, a little steeper: its foot and sides
+   * go into the earth and the rock stands out above them.
+   */
+  const pushRockFace = (id: "rock_face_01" | "rock_face_02", wx: number, wz: number, heightM: number, seed01: number) => {
+    const entry = byId.get(id);
+    if (!entry) return;
+    const sheet = ROCK_FACE_SHEETS[id];
+    const s = heightM / entry.asset.bounds.size[1];
+    // The slope over the whole sheet, not at one point.
+    const r = heightM * 0.45;
+    const gx = (dem.sampleHeight(wx + r, wz) - dem.sampleHeight(wx - r, wz)) / (2 * r);
+    const gz = (dem.sampleHeight(wx, wz + r) - dem.sampleHeight(wx, wz - r)) / (2 * r);
+    let groundY = dem.sampleHeight(wx, wz) * 2;
+    for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) groundY += dem.sampleHeight(wx + dx, wz + dz);
+    groundY /= 6;
+    const ground = Math.atan(Math.hypot(gx, gz));
+    const yaw = Math.atan2(-gx, -gz) + sheet.turn;
+    const pitch = Math.min(0.12, ground + ROCK_FACE_STEEPER - sheet.lean);
+    _e.set(pitch, yaw, 0, "YXZ");
+    _q.setFromEuler(_e);
+    const off = new THREE.Vector3(...sheet.middle).multiplyScalar(-s).applyQuaternion(_q);
+    const out = s * sheet.out;
+    const nx = -gx * Math.cos(ground);
+    const nz = -gz * Math.cos(ground);
+    pushMatrix(id, wx + nx * out + off.x, groundY + Math.cos(ground) * out + off.y, wz + nz * out + off.z, s, s, s, yaw, seed01, pitch);
+  };
+
   /** Place a bank prop strictly on dry mossy land outside the river edge (`sideSgn = ±1`). */
   const pushOnDryBank = (
     id: string,
@@ -2264,79 +2274,38 @@ export function buildHeroGorgePhotogrammetryAssemblies(
     });
   };
 
-  // --- 1) 8 Bespoke TRELLIS.2-4B Hero Landmarks (placed first, grounded strictly via minFootprintY) ---
-  // Note: TRELLIS.2 assets face local `-Z` at `yaw = 0`, so to face world `(fx, fz)` use `atan2(-fx, -fz)`.
-  const archR = queryHeroGorgeRiver(HERO_GORGE_ARCH_CENTER.x, HERO_GORGE_ARCH_CENTER.z, net);
-  {
-    const archEntry = byId.get("t2_basalt_rock_arch");
-    if (archEntry) {
-      // Align tunnel opening (local Z) strictly with river tangent `(archR.tx, archR.tz)`.
-      const archSpanM = Math.max(60, archR.halfWidth * 4.65);
-      const archS = archSpanM / Math.max(0.1, archEntry.asset.bounds.size[0]);
-      const archH = archEntry.asset.bounds.size[1] * archS;
-      const archYaw = Math.atan2(archR.tx, archR.tz);
-      const archCx = HERO_GORGE_ARCH_CENTER.x + archR.tz * archR.signedOffset;
-      const archCz = HERO_GORGE_ARCH_CENTER.z - archR.tx * archR.signedOffset;
-      // Anchor pillars 4.2 m below river surface into solid 64 m banks; inner vault clears ~22-25 m!
-      pushSeated("t2_basalt_rock_arch", archCx, archCz, archSpanM, "width", archYaw, 0.42, {
-        yOverride: archR.waterY - Math.min(4.2, archH * 0.11),
-        sinkFrac: 0.0,
-      });
-    }
-  }
-
-  // Ch 3 Emerald Plunge Pool west bank amphitheater (clear of river flight corridor!) + grounded bank ledges
-  pushSeated("t2_waterfall_amphitheater", 262, -238, 74, "width", Math.atan2(0.95, 0.31) + Math.PI, 0.31, {
-    yOverride: 20.4,
-    sinkFrac: 0.12,
-    scaleYMul: 1.22,
-  });
-  for (const [lx, lz, sgn, yaw, s01] of [
-    [374, -74, 1, Math.atan2(0.85, -0.52), 0.54],
-    [374, -62, -1, Math.atan2(-0.85, -0.52), 0.72],
+  // --- 1) Landmarks, placed first ---
+  // (The scans' faces look along local `+Z` at `yaw = 0`, so to face world `(fx, fz)` use `atan2(fx, fz)`.)
+  // Ledges on both banks below the chapter 3 weir.
+  for (const [lx, lz, sgn, s01] of [
+    [374, -74, 1, 0.54],
+    [374, -62, -1, 0.72],
   ] as const) {
     const lr = queryHeroGorgeRiver(lx, lz, net);
     const lcx = lx + lr.tz * lr.signedOffset;
     const lcz = lz - lr.tx * lr.signedOffset;
     const lbx = lcx + -lr.tz * sgn * (lr.halfWidth + 6.5);
     const lbz = lcz + lr.tx * sgn * (lr.halfWidth + 6.5);
-    pushSeated("t2_waterfall_basalt_ledge", lbx, lbz, 22, "maxXZ", yaw, s01, {
-      yOverride: lr.waterY - 1.5,
-      sinkFrac: 0.35,
+    pushSeated("coast_land_rocks_02", lbx, lbz, 22, "maxXZ", Math.atan2(lr.tx, lr.tz), s01, {
+      sinkFrac: 0.2,
+      scaleYMul: 1.25,
     });
   }
 
-  // Towering fractured columnar basalt spires (strictly on solid dry cliff walls via 8-point minFootprintY!)
-  const spirePlacements: ReadonlyArray<[number, number, number, number, number]> = [
-    [-295, -430, 56, 0.65, 0.18], // Flanking Ch 1 arch left wall (well outside river!)
-    [-418, -320, 54, 2.15, 0.46], // Flanking Ch 1 arch right wall
-    [242, 208, 52, 1.25, 0.29],   // Grounded safely on Ch 5 peninsula ridge (clear of flight loop!)
-    [775, -415, 68, 1.92, 0.84],  // Ch 4 meadow far backdrop monolith
-  ];
-  for (const [sx, sz, hM, yaw, s01] of spirePlacements) {
-    pushSeated("t2_basalt_spire_buttress", sx, sz, hM, "height", yaw, s01, {
-      useMinFoot: true,
-      footRadiusMul: 0.9,
-      sinkFrac: 0.38,
-    });
+  // Rock faces up the banks beside the chapter 1 rapids, the chapter 3 pool and the chapter 5 rim.
+  for (const [id, x, z, sgn, up, heightM, s01] of [
+    ["rock_face_01", -358, -400, -1, 24, 20, 0.36],
+    ["rock_face_01", -358, -400, 1, 24, 22, 0.58],
+    ["rock_face_02", 312, -210, -1, 22, 22, 0.22],
+    ["rock_face_01", 312, -210, 1, 22, 22, 0.76],
+    ["rock_face_02", 382, 20, -1, 22, 18, 0.44],
+  ] as const) {
+    const r = queryHeroGorgeRiver(x, z, net);
+    const lat = r.halfWidth + up;
+    pushRockFace(id, x + r.tz * (r.signedOffset - lat * sgn), z - r.tx * (r.signedOffset - lat * sgn), heightM, s01);
   }
 
-  // Grounded columnar cliff buttresses flanking Ch 1 arch, Ch 3 plunge pool & Ch 5 rim (NEVER in river!)
-  pushOnDryBank("t2_basalt_column_cliff", -358, -400, -1, 24, 38, "height", Math.atan2(-0.66, 0.75), 0.36, 0.38);
-  pushOnDryBank("t2_basalt_column_cliff", -358, -400, 1, 24, 40, "height", Math.atan2(0.66, -0.75), 0.58, 0.38);
-  pushOnDryBank("t2_basalt_column_cliff", 312, -210, -1, 22, 46, "height", Math.atan2(1, -0.1), 0.22, 0.40);
-  pushOnDryBank("t2_basalt_column_cliff", 312, -210, 1, 22, 44, "height", Math.atan2(-1, -0.1), 0.76, 0.40);
-  pushOnDryBank("t2_basalt_column_cliff", 382, 20, -1, 22, 34, "height", Math.atan2(-1, 0.2), 0.44, 0.38);
-
-  // Ch 2 Cathedral Cedar Nave & Ch 4 Meadow Confluence weathered mossy cedar snags & nurse-log arches (100% dry bank!)
-  pushOnDryBank("t2_cedar_root_snag", -32, 212, -1, 6.0, 12.5, "height", 2.3, 0.33, 0.16);
-  pushOnDryBank("t2_cedar_root_snag", 2, 248, 1, 6.5, 13.5, "height", -0.8, 0.67, 0.16);
-  pushOnDryBank("t2_cedar_root_snag", 552, -468, -1, 7.0, 12.0, "height", 1.4, 0.51, 0.16);
-  pushOnDryBank("t2_mossy_nurse_log_arch", -40, 198, 1, 6.5, 14.5, "maxXZ", 0.58, 0.27, 0.18);
-  pushOnDryBank("t2_mossy_nurse_log_arch", 34, 276, -1, 6.0, 14.0, "maxXZ", 1.92, 0.71, 0.18);
-  pushOnDryBank("t2_mossy_nurse_log_arch", 568, -456, 1, 6.5, 14.5, "maxXZ", 0.45, 0.48, 0.18);
-
-  // Ch 3 Boulder Weir & Ch 1/2 Rapids mossy boulder clusters (seated firmly into riverbed/bank!)
+  // Ch 3 Boulder Weir & Ch 1/2 Rapids boulders (seated firmly into riverbed/bank!)
   const weirClusters: ReadonlyArray<[number, number, number, number]> = [
     [379, -28, 12.5, 0.21],
     [369, -58, 13.5, 0.47],
@@ -2346,22 +2315,18 @@ export function buildHeroGorgePhotogrammetryAssemblies(
   ];
   for (const [bx, bz, wM, s01] of weirClusters) {
     const r = queryHeroGorgeRiver(bx, bz, net);
-    pushSeated("t2_mossy_boulder_cluster", bx, bz, wM, "maxXZ", s01 * Math.PI * 2, s01, {
+    pushSeated("boulder_01", bx, bz, wM * 0.62, "maxXZ", s01 * Math.PI * 2, s01, {
       yOverride: r.waterY - 1.95,
       sinkFrac: 0.20,
     });
   }
 
-  // --- 2) 2-Tier Grounded Closed-Volume Basalt Cliff Assemblies (waterline to rim!) ---
-  // Cover lower cliff toes (0..28 m) AND upper rim ledges (24..58 m) with deeply embedded
-  // TRELLIS.2 columnar buttresses & spires while rejecting extreme convex drop-offs where
-  // flat skirts could overhang (`maxFootY - minFootY <= 22 m`).
+  // --- 2) Rock faces on the steep walls, waterline to rim ---
+  // Cover lower cliff toes (0..28 m) AND upper rim ledges (24..58 m) with rock
+  // faces, but not extreme convex drop-offs, where a sheet could overhang (`maxFootY - minFootY <= 22 m`).
   interface WallCand {
     wx: number;
     wz: number;
-    nx: number;
-    nz: number;
-    gY: number;
     h0: number;
     h1: number;
     h2: number;
@@ -2377,7 +2342,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
       const h2 = hash2(gx * 0.043, gz * 0.109, seed + 829);
       const wx = gx + (h0 - 0.5) * gridStep * 0.85;
       const wz = gz + (h1 - 0.5) * gridStep * 0.85;
-      if (Math.hypot(wx - HERO_GORGE_ARCH_CENTER.x, wz - HERO_GORGE_ARCH_CENTER.z) < 42) continue;
+      if (Math.hypot(wx - HERO_GORGE_NARROWS.x, wz - HERO_GORGE_NARROWS.z) < 42) continue;
       if (dem.sampleWaterY(wx, wz) > -500) continue;
 
       dem.sampleNormal(wx, wz, nrm);
@@ -2403,7 +2368,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
       }
       const vistaCliffBonus = isUpperScarp && inVistaZone ? -210 : 0;
       const score = minChDist * 0.58 + Math.min(r.dist, 180) * 0.62 + vistaCliffBonus + h2 * 38;
-      cands.push({ wx, wz, nx: nrm[0], nz: nrm[2], gY, h0, h1, h2, score });
+      cands.push({ wx, wz, h0, h1, h2, score });
     }
   }
   cands.sort((a, b) => a.score - b.score);
@@ -2411,22 +2376,10 @@ export function buildHeroGorgePhotogrammetryAssemblies(
   const wallLimit = Math.min(targetCount - 210, out.length + 345);
   for (let i = 0; i < cands.length && out.length < wallLimit; i++) {
     const c = cands[i];
-    // TRELLIS.2 assets face local `-Z` at `yaw = 0`, so face outward along `(c.nx, c.nz)` via `atan2(-c.nx, -c.nz)`.
-    const outYaw = Math.atan2(-c.nx, -c.nz) + (c.h0 - 0.5) * 0.42;
-    const isSpire = c.h2 > 0.70;
-    const id = isSpire ? "t2_basalt_spire_buttress" : "t2_basalt_column_cliff";
-    const targetH = isSpire ? 28 + c.h0 * 14 : 24 + c.h0 * 14;
-    const embed = isSpire ? 6.2 : 6.8;
-    const px = c.wx - c.nx * embed;
-    const pz = c.wz - c.nz * embed;
-    const entry = byId.get(id);
-    const estR = entry ? Math.max(entry.asset.bounds.size[0], entry.asset.bounds.size[2]) * (targetH / Math.max(0.05, entry.asset.bounds.size[1])) * 0.5 : 14;
-    if (queryHeroGorgeFlightCorridor(px, pz).dist < estR + 6.0) continue;
-    pushSeated(id, px, pz, targetH, "height", outYaw, c.h1, {
-      useMinFoot: true,
-      footRadiusMul: 1.05,
-      sinkFrac: 0.52,
-    });
+    const id = c.h2 > 0.60 ? "rock_face_02" : "rock_face_01";
+    const heightM = 14 + c.h0 * 10;
+    if (queryHeroGorgeFlightCorridor(c.wx, c.wz).dist < heightM * 0.75 + 6.0) continue;
+    pushRockFace(id, c.wx, c.wz, heightM, c.h1);
   }
 
   // --- 3) Wet Shoreline Rock Shelves (`coast_land_rocks_02`) & River Boulders (`boulder_01`) ---
@@ -2434,7 +2387,7 @@ export function buildHeroGorgePhotogrammetryAssemblies(
   const riverPts = net.main;
   for (let i = 4; i < riverPts.length - 6 && out.length < shoreMax; i += 2) {
     const pt = riverPts[i];
-    if (Math.hypot(pt.x - HERO_GORGE_ARCH_CENTER.x, pt.z - HERO_GORGE_ARCH_CENTER.z) < 30) continue;
+    if (Math.hypot(pt.x - HERO_GORGE_NARROWS.x, pt.z - HERO_GORGE_NARROWS.z) < 30) continue;
     const inFocusBank =
       (pt.z > 145 && pt.z < 325) ||
       (pt.x > 345 && pt.z > -95 && pt.z < 50) ||

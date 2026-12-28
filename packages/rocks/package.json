@@ -1,6 +1,6 @@
 {
   "name": "webgpu-rocks",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Rocks for three.js on WebGPU: 14 kinds made by rule, from cobbles to cliffs, and 41 finely modelled stones, outcrops, logs and stumps.",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "webgpu-stage",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "What a three.js scene on WebGPU needs round its things: starting the renderer, a sky with clouds, sun shadows and the finished picture.",
   "license": "MIT",
   "repository": {

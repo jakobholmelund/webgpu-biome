@@ -1,5 +1,5 @@
-// Biome world state stays the same through export, import, and edits (LIBRARY_MASTERPLAN.md phase 3,
-// PROJECT_REVIEW.md findings 2 and 4). These use the review's plots: 120 m, seed 1337.
+// Biome world state stays the same through export, import, and edits, on plots of 120 m with
+// seed 1337.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

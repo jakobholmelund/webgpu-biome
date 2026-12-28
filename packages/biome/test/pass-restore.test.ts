@@ -1,7 +1,7 @@
 // A reflection or shadow pass that throws leaves the host's render target, scene visibility, and detail
-// settings as they were (PROJECT_REVIEW.md: scope temporary pass state so a failed pass restores the host's
-// state). Biome also reads the camera's world pose, so a camera inside a moved rig gets the same passes as
-// an unparented camera at the same place (the camera-rig finding).
+// settings as they were (a failed pass restores the host's state).
+// Biome also reads the camera's world pose, so a camera inside a moved rig gets the same passes as
+// an unparented camera at the same place.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

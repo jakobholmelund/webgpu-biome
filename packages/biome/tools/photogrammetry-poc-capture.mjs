@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TOOL_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(TOOL_DIR, "../../..");
-const OUT_DIR = resolve(ROOT, "docs/photogrammetry-poc");
+const OUT_DIR = resolve(ROOT, "acceptance-out/photogrammetry");
 const ARTIFACT_CAP_DIR = process.env.ARTIFACT_CAP_DIR || null;
 
 const CHROME_CANDIDATES = [

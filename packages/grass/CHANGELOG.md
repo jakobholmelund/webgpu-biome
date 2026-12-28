@@ -1,8 +1,8 @@
 # Changelog
 
-Changes in `webgpu-grass`, newest first. "Unreleased" is what this repository has and npm's 0.2.7 does not.
+Changes in `webgpu-grass`, newest first. The release on npm before 0.2.8 was 0.2.7.
 
-## Unreleased
+## 0.2.8
 
 Nothing you call has been taken away. Grass made with the same options keeps its geometry, colours and seed strips.
 

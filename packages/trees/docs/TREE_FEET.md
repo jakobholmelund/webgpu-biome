@@ -10,7 +10,7 @@ Three options replace what the library draws at the ground:
 - `roots` / `trees.setRoots(roots)` (a list of `TreeRoot`, or packed numbers from `packRoots`) draws roots of yours. A root is two to four points in the world, each `[x, y, z, radius]`, with straight round pieces between them that get thinner. What is drawn keeps within 5 mm of that shape, wears the tree's bark and stands in its light. It does not look at your ground, so give the heights yourself.
 - `stump` (a number such as `0.128`, for all trees or one by one) gives the trunk's foot a simple round shape that a collider can work out: that of Raile (1982, USDA Forest Service NC-224, eq. 2), where `B` is the number and `h` the height up to 1.3716 m: `r(h) = trunkRadius * (1 + B * (1.3716 - h) / (h + 0.3048))`. The drawn trunk is never outside it, and at most 5 mm inside. Such a tree has one stem and stands upright up to its crown. Shrubs have no stump.
 
-The library's own surface roots know nothing of your scene: a mature near stem with a flared foot grows three to six along its strongest ridges, and one can lie across a path. Turn them off (`ownRoots: false`) and pass your own if that matters. What is still missing from host-supplied roots is in the [roadmap](ROADMAP.md).
+The library's own surface roots know nothing of your scene: a mature near stem with a flared foot grows three to six along its strongest ridges, and one can lie across a path. Turn them off (`ownRoots: false`) and pass your own if that matters.
 
 ## The foot as numbers
 

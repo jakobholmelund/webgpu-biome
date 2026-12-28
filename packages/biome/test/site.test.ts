@@ -44,7 +44,7 @@ test("the numbers on the pages are the libraries' own", () => {
 test("every page has a name, says what it is, and shows a picture where it is linked to", () => {
   for (const page of PAGES) {
     const told = (pattern: RegExp) => html[page].match(pattern)?.[1] ?? "";
-    assert.ok(told(/<title>([^<]+)<\/title>/).includes("Biome"), page);
+    assert.ok(told(/<title>([^<]+)<\/title>/).includes("Biome Graphics"), page);
     const says = told(/<meta name="description" content="([^"]+)"/);
     assert.ok(says.length > 40 && says.length < 170, `${page}: its description has ${says.length} letters`);
     assert.equal(told(/property="og:url" content="https:\/\/biome\.graphics\/([^"]*)"/), page === "index" ? "" : page);
@@ -72,7 +72,7 @@ test("each place has a page of its own on the site, with its own name and pictur
   for (const id of PLACE_PAGES) {
     const page = placePage(grove, id), told = (pattern: RegExp) => page.match(pattern)?.[1] ?? "", { name, title, says } = PLACE_NAMES[id];
     assert.match(page, new RegExp(`<html lang="en" data-place="${id}"`));
-    assert.equal(told(/<title>([^<]+)/), `${name} · Biome`);
+    assert.equal(told(/<title>([^<]+)/), `${name} · Biome Graphics`);
     assert.equal(told(/property="og:title" content="([^"]+)"/), title);
     assert.equal(told(/name="description" content="([^"]+)"/), says);
     assert.ok(says.length > 40 && says.length < 170, `${id}: its description has ${says.length} letters`);

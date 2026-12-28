@@ -31,7 +31,7 @@ const stop = (why: Why, fault: unknown): never => {
   throw fault;
 };
 const place = await PLACES[placeName].load().catch((fault) => stop("fetch", fault)), { heightAt } = place;
-document.title = `${PLACES[placeName].name} · Biome`;
+document.title = `${PLACES[placeName].name} · Biome Graphics`;
 canvas.setAttribute("aria-label", place.says);
 const places = document.querySelector<HTMLSelectElement>("#place")!;
 for (const [id, { name }] of Object.entries(PLACES)) places.add(new Option(name, id, false, id === placeName));

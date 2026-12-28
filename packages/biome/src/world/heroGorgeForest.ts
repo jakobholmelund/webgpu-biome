@@ -70,6 +70,7 @@ import {
   type HeroGorgeDem,
   getHeroGorgeRiverNetwork,
   queryHeroGorgeRiver,
+  HERO_GORGE_NARROWS,
 } from "./heroGorgeTerrain.ts";
 import { clamp01, fbm2, hash2f, lerp } from "./noise.ts";
 
@@ -217,9 +218,9 @@ export function planHeroGorgeForest(
   };
   const isOverlookClear = (wx: number, wz: number): boolean =>
     Math.hypot(wx - HERO_GORGE_CHAPTERS[4].anchorX, wz - HERO_GORGE_CHAPTERS[4].anchorZ) < 38;
-  // Keep sightline & fly-through corridor clear around the monumental basalt rock arch straddling Ch 1 rapids.
-  const isArchClear = (wx: number, wz: number): boolean =>
-    Math.hypot(wx - -362, wz - -395) < 32;
+  // Keep the view and the flight's way open between the walls of the Ch 1 rapids.
+  const isNarrowsClear = (wx: number, wz: number): boolean =>
+    Math.hypot(wx - HERO_GORGE_NARROWS.x, wz - HERO_GORGE_NARROWS.z) < 32;
 
   // Visible steep hillside & flanking upper-ridge backdrop zones verified by camera raycast:
   //   Zone A: Ch 4 `mapleMeadowConfluence` upper-left & back amphitheater (z=-517..160)
@@ -256,7 +257,7 @@ export function planHeroGorgeForest(
       const wz = gz + (h1 - 0.5) * gridStep * 0.90;
 
       if (dem.sampleWaterY(wx, wz) > -500) continue;
-      if (isMeadowClear(wx, wz) || isOverlookClear(wx, wz) || isArchClear(wx, wz)) continue;
+      if (isMeadowClear(wx, wz) || isOverlookClear(wx, wz) || isNarrowsClear(wx, wz)) continue;
 
       const r = queryHeroGorgeRiver(wx, wz, net);
       const inHeroBank = inHeroBankReach(wx, wz);
@@ -391,7 +392,7 @@ export function planHeroGorgeForest(
         if (!inVistaSteepBackdrop(wx, wz)) continue;
         if (Math.abs(wx) > limit || Math.abs(wz) > limit) continue;
         if (dem.sampleWaterY(wx, wz) > -500) continue;
-        if (isMeadowClear(wx, wz) || isOverlookClear(wx, wz) || isArchClear(wx, wz)) continue;
+        if (isMeadowClear(wx, wz) || isOverlookClear(wx, wz) || isNarrowsClear(wx, wz)) continue;
         const r = queryHeroGorgeRiver(wx, wz, net);
         if (r.edgeDist < minEdgeDist) continue;
         dem.sampleNormal(wx, wz, nrm);
@@ -875,7 +876,7 @@ export async function createHeroGorgeForest(opts: {
   air: (col: THREE.Node<"vec3">, at: THREE.Node<"vec3">) => THREE.Node<"vec3">;
   scans?: boolean;
   targetTrees?: number;
-  /** Offset in `ClusterRenderer` mesh table where custom tree meshes start (4 for procedural, 16 for photogrammetry kit). */
+  /** Offset in `ClusterRenderer` mesh table where custom tree meshes start (4 for procedural, 8 for the photo scans). */
   rockMeshOffset?: number;
 }): Promise<HeroGorgeForestSystem> {
   const { dem, seed, canopy } = opts;
