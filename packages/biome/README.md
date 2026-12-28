@@ -188,14 +188,16 @@ This runs in a browser.
 
 Measured in December 2026 on an Apple M3 Max, in Chrome, at 1600 × 900. No other computer has been measured, so `medium` and `low` are lighter, but nobody has tried how a weaker graphics card does with them. `biomeDetailForPreset(name)` gives a level's numbers and `BIOME_QUALITY_PRESETS` the names.
 
-The four places on the site have three settings of their own. They draw fewer pixels and fill in the rest from the frames before, which `createBiome` does not do. One frame of each, in milliseconds, the slowest of six views on the same computer at the same size:
+The four places on the site have settings of their own. They draw fewer pixels and fill in the rest from the frames before, which `createBiome` does not do. One frame of each, in milliseconds, the slowest of six views on the same computer at the same size:
 
-| Place | High | Medium | Low |
-| --- | --- | --- | --- |
-| The grove | 10.6 | 7.5 | 5.5 |
-| The jungle | 11.0 | 7.7 | 6.1 |
-| The lake | 6.3 | 4.9 | 4.5 |
-| The desert | 4.0 | 3.3 | 3.0 |
+| Place | High, on a fine screen | High, on an ordinary screen | Medium | Low |
+| --- | --- | --- | --- | --- |
+| The grove | 13.7 | 10.6 | 7.5 | 5.5 |
+| The jungle | 13.2 | 11.0 | 7.7 | 6.1 |
+| The lake | 8.4 | 6.3 | 4.9 | 4.5 |
+| The desert | 5.4 | 4.0 | 3.3 | 3.0 |
+
+A fine screen is one with two dots or more to each of the page's pixels, as a MacBook has. High draws more on it; Medium and Low draw the same on both.
 
 ## More pieces
 

@@ -265,14 +265,16 @@ There are seven recipes, and you can write your own.
 
 ## How fast it is
 
-One frame of each place on the site, in milliseconds. This is the slowest of six views, at the three settings the page offers:
+One frame of each place on the site, in milliseconds. This is the slowest of six views, at three of the settings the page offers:
 
-| Place | High | Medium | Low |
-| --- | --- | --- | --- |
-| The grove | 10.6 | 7.5 | 5.5 |
-| The jungle | 11.0 | 7.7 | 6.1 |
-| The lake | 6.3 | 4.9 | 4.5 |
-| The desert | 4.0 | 3.3 | 3.0 |
+| Place | High, on a fine screen | High, on an ordinary screen | Medium | Low |
+| --- | --- | --- | --- | --- |
+| The grove | 13.7 | 10.6 | 7.5 | 5.5 |
+| The jungle | 13.2 | 11.0 | 7.7 | 6.1 |
+| The lake | 8.4 | 6.3 | 4.9 | 4.5 |
+| The desert | 5.4 | 4.0 | 3.3 | 3.0 |
+
+A fine screen is one with two dots or more to each of the page's pixels, as a MacBook has. High draws more on it; Medium and Low draw the same on both.
 
 Measured on 28 December 2026 on an Apple M3 Max, in Chrome, at 1600 × 900, one frame at a time until the graphics card was done. No other computer has been measured, so try it on the ones you care about. A landscape from a recipe is slower: see [its levels of detail](packages/biome#levels-of-detail).
 
