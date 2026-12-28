@@ -5889,7 +5889,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   /** How much coarser than its scan a species' bark is on a trunk this thick (radius, m): `ScanLook.barkGrow`. */
   const barkGrown = (grow: Float, trunk: Float): Float => mix(float(1), max(grow, float(1)), smoothstep(float(0.12), float(0.6), trunk));
-  /** Where on a tree its bark is the trunk's (1), and where a limb's, as the scan has it (0): by its radius over the trunk's. */
+  /**
+   * How much coarser than its scan a species' bark is on wood this thick (`radius`) of a tree with such a `trunk` (m): the
+   * trunk's own (`barkGrown`) as long as the wood is nearly as thick as that, and from there finer with the wood, to the
+   * scan's own on a bough. A picture has one size, so it goes in steps, each a third of a doubling or so: `main` is the
+   * step here, `other` the next where the one gives way to it (`both`, 0..1), a good way along the wood each time. (It
+   * was one step from the trunk's to the scan's, where a trunk divides: old bark over a line and thin bark above it.)
+   */
+  const barkSteps = (grow: Float, radius: Float, trunk: Float): { main: Float; other: Float; both: Float } => {
+    const whole = barkGrown(grow, trunk).toConst(), doublings = max(log2(whole), float(1e-4)).toConst();
+    const steps = max(floor(doublings.div(0.42).add(0.5)), float(1)).toConst();
+    const at = min(log2(barkGrown(grow, min(radius.div(0.8), trunk))).div(doublings), float(0.9999)).mul(steps).toConst();
+    const low = floor(at), part = at.sub(low).toConst(), high = step(float(0.5), part).toConst();
+    const size = (k: Float): Float => pow(whole, k.div(steps));
+    return { main: size(low.add(high)), other: size(low.add(1).sub(high)), both: float(1).sub(clamp(abs(part.sub(0.5)).div(0.3), 0, 1)) };
+  };
+  /** Where on a tree its bark is the trunk's (1), and where a limb's (0): by its radius over the trunk's. */
   const trunkBark = (radius: Float, trunk: Float): Float => smoothstep(float(0.3), float(0.55), radius.div(max(trunk, float(0.01))));
 
   /** Smooth noise in space, 0..1: a random value at each corner of a unit cube, eased between them. */
@@ -5961,12 +5976,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const li = int(layer);
       const hashOf = (k: Float): Float => sin(k.mul(127.1).add(treeSeed.mul(311.7))).mul(43758.5453).fract();
       const stripOn = uStochasticBark;
-      // (A thick trunk's bark is coarser than its scan, `barkGrown`, and its limbs' as the scan has it: which of the
-      // two is here, and the other laid in only where the one gives way to the other. Their slopes are taken before
-      // the scale, so that nothing shows where they change places.)
-      const coarse = mix(barkGrown(speciesR.element(sp.add(15)).x, vPlace.w), float(1), vInfo.z);
+      // (Thick wood's bark is coarser than its scan, `barkSteps`: the step here, and the next laid in only where the one
+      // gives way to the other. Their slopes are taken before the scale, so that nothing shows where they change places.)
+      const bySize = barkSteps(mix(speciesR.element(sp.add(15)).x, float(1), vInfo.z), r, vPlace.w);
       const onTrunk = trunkBark(r, vPlace.w);
-      const main = select(onTrunk.greaterThan(0.5), coarse, float(1));
+      const main = bySize.main.toVar(), both = bySize.both.toVar();
       const dAx = dFdx(baseA), dAy = dFdy(baseA), dBx = dFdx(baseB), dBy = dFdy(baseB);
       const laid = (scale: Float) => {
         const a = baseA.div(scale), b = baseB.div(scale);
@@ -5986,9 +6000,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       };
       const first = laid(main);
       const colA = first.colA.toVar(), colB = first.colB.toVar(), nA = first.nA.toVar(), nB = first.nB.toVar();
-      const both = float(1).sub(abs(onTrunk.mul(2).sub(1)));
-      If(coarse.greaterThan(1.02).and(both.greaterThan(0.01)), () => {
-        const other = laid(select(onTrunk.greaterThan(0.5), float(1), coarse));
+      If(abs(bySize.other.sub(main)).greaterThan(0.02).and(both.greaterThan(0.01)), () => {
+        const other = laid(bySize.other);
         // (The proud ridges of each stand through first, so the two do not lie over each other like a double exposure.)
         const wayA = smoothstep(float(0.35), float(0.65), both.mul(0.5).add(other.nA.b.sub(nA.b).mul(0.35)));
         const wayB = smoothstep(float(0.35), float(0.65), both.mul(0.5).add(other.nB.b.sub(nB.b).mul(0.35)));
@@ -6107,7 +6120,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    * The photographs' bark as a share of its own mean colour, to lay over wood that is lit corner by corner: from two sides
    * as close to (`shadeScannedWood`), at the same size and in the same bands, so that it stays where it was. `vRound`: which
    * way the surface faces round its stem (two cosines), the bark's radius and how far along; `vOf`: the species and the
-   * tree's number, how far up the tree, how much of a trunk it is, how much coarser a trunk's bark is.
+   * tree's number, how far up the tree, how much of a trunk it is, its trunk's radius.
    */
   const barkGrain = (vRound: Vec4, vOf: Vec4): Vec3 => {
     const kind = floor(vOf.x.add(0.001)), seed = vOf.x.sub(kind).mul(2);
@@ -6116,7 +6129,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const up = step(float(0.5), smoothstep(S4.z, S4.w, vOf.y));
     const layer = mix(S4.x, S4.y, up), li = int(layer);
     const L0 = layersR.element(uint(layer).mul(2)), L1 = layersR.element(uint(layer).mul(2).add(1));
-    const tile = vec2(L0.w, L1.x).mul(mix(S5.y, S5.z, up)).mul(select(vOf.z.greaterThan(0.5), vOf.w, float(1)));
+    const tile = vec2(L0.w, L1.x).mul(mix(S5.y, S5.z, up)).mul(barkSteps(speciesR.element(sp.add(15)).x, vRound.z, vOf.w).main);
     const cu = vRound.x, cw = vRound.y, r = vRound.z, along = vRound.w.negate();
     const hash = (k: Float): Float => sin(k.mul(127.1).add(seed.mul(311.7))).mul(43758.5453).fract().mul(0.75).mul(uStochasticBark);
     const y = along.div(tile.y), half = y.mul(0.5);
@@ -6471,10 +6484,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         smoothstep(float(0.0), float(0.18), abs(upV.sub(0.5))),
         float(1),
       );
-      // (No relief of its own where the trunk's coarse bark gives way to its limbs'.)
-      const coarseV = barkGrown(T.srow(15).x, T.r1.w);
-      const trunkV = trunkBark(rBark, T.r1.w);
-      const scaleSeamFade = select(coarseV.greaterThan(1.02), smoothstep(float(0), float(0.3), abs(trunkV.sub(0.5))), float(1));
+      // (No relief of its own where one size of bark gives way to the next.)
+      const sizeV = barkSteps(T.srow(15).x, rBark, T.r1.w);
+      const scaleSeamFade = select(abs(sizeV.other.sub(sizeV.main)).greaterThan(0.02), float(1).sub(smoothstep(float(0.2), float(0.8), sizeV.both)), float(1));
       const dispMask = uBarkOn
         .mul(select(uShadowPass.greaterThan(0.5), float(0), float(1)))
         .mul(smoothstep(float(0.12), float(0.32), rEff))
@@ -6503,7 +6515,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const sbV = select(cwV.lessThan(0), float(-1), float(1));
             const layerV = select(upV.greaterThan(0.5), S4v.y, S4v.x);
             const tileBaseV = (uLayerTiles.element(uint(layerV)) as unknown as Vec4).xy;
-            const tileV = tileBaseV.mul(mix(S5v.y, S5v.z, upV)).mul(select(trunkV.greaterThan(0.5), coarseV, float(1)));
+            const tileV = tileBaseV.mul(mix(S5v.y, S5v.z, upV)).mul(sizeV.main);
             const baseAV = vec2(rBark.mul(cwV).mul(saV), alongW.negate()).div(tileV);
             const baseBV = vec2(rBark.mul(cuV).mul(sbV).negate(), alongW.negate()).div(tileV);
             const treeSeedV = clamp(T.r2.w, float(0.01), float(0.99));
@@ -6596,7 +6608,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const share = select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1));
         const rBark = rEff.mul(keepThin).mul(mix(share, clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), stumpRegion));
         const vRound = varying(vec4(dot(radialDirWorld, u), dot(radialDirWorld, cross(d, u)), rBark, aWood.x.mul(fit.trunkUp)), "vWoodRound");
-        const vOf = varying(vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), surface.y.div(max(T.r1.x, float(0.01))), trunkBark(rBark, T.r1.w), barkGrown(T.srow(15).x, T.r1.w)), "vWoodOf");
+        const vOf = varying(vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), surface.y.div(max(T.r1.x, float(0.01))), trunkBark(rBark, T.r1.w), T.r1.w), "vWoodOf");
         // (Not on a twig, which is one colour close to as well, nor where a leaf base or a dead stub has its own.)
         const vOwn = varying(float(1).sub(twig.mul(0.85)).mul(float(1).sub(special)).mul(float(1).sub(deadStub)), "vWoodOwn");
         grain = () => mix(vec3(1), barkGrain(vRound, vOf), vOwn);

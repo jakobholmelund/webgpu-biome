@@ -16,19 +16,32 @@ const HOLLOW = 0.8;
 /** The most of that, in the crotch, where the two part slowly; and how it falls off where one runs out of the other: slowly, so a slight bend is spread over a long sweep. */
 const HOLLOW_MOST = 1.4;
 const HOLLOW_SLIGHT = 0.3;
+/** How much more of it there is under a limb, for how little the two part there: a limb's weight is carried on a long haunch. */
+const HAUNCH = 1.8;
+/** How much farther up a limb one side of its foot may lie than the next, by where the two come out of the wood (times the limb's radius); and how far apart they are brought where it is more. */
+const BESIDE_MOST = 2.2;
+const BESIDE = 0.6;
 /** Where along that curve its rings lie: 1 on the wood the limb leaves, 0 on the limb. A thinner limb's (under `FINE_FOOT` m) are fewer. */
 const RINGS = [1, 0.8, 0.62, 0.45, 0.28, 0];
 const RINGS_FINE = [1, 0.66, 0.33, 0];
 const FINE_FOOT = 0.06;
 
+/**
+ * How far out of its round form a stem is drawn (geometry.ts: the ribs under its limbs, and the buttresses at its foot):
+ * by the angle round it and how high its middle is; and how much that changes with the one and the other.
+ */
+export type StemSwell = (theta: number, y: number) => readonly [out: number, byAngle: number, byHeight: number];
+
 /** Drawn wood as rounded cones, end to end: how far a point is from its surface (under 0 inside it), and which way that surface faces there. */
 export class WoodAround {
   /** A piece's start (3), the way to its end (3), one over its length squared, its radius there and how much that changes. */
   private readonly pieces: number[] = [];
+  /** The pieces of a stem that is drawn wider than round, and how; and over the dome a stem ends in, how round that is there at either end (1: not yet closing). */
+  private readonly swells: ([StemSwell, number, number] | undefined)[] = [];
   /** How near wood's flat sides, as drawn, lie to its middle, as a share of its radius: a foot is laid on those, or its edge would stand off them. */
-  private readonly flat: (r: number) => number;
+  private readonly flat: (r: number, widened: boolean) => number;
 
-  constructor(flat: (r: number) => number = () => 1) {
+  constructor(flat: (r: number, widened: boolean) => number = () => 1) {
     this.flat = flat;
   }
 
@@ -41,8 +54,8 @@ export class WoodAround {
     return this.pieces.length === 0;
   }
 
-  /** Adds a line's pieces, from its end back or from its start on, as far as `reach` of it; what is left of that. */
-  add(line: Float64Array, reach: number, fromEnd = false): number {
+  /** Adds a line's pieces, from its end back or from its start on, as far as `reach` of it; what is left of that. `swell`: how that wood is drawn wider, `closing` its radius where it begins to close. */
+  add(line: Float64Array, reach: number, fromEnd = false, swell?: StemSwell, closing = 0): number {
     const n = line.length / LINE_STRIDE;
     for (let q = 1; q < n && reach > 0; q++) {
       const o = (fromEnd ? n - 1 - q : q - 1) * LINE_STRIDE;
@@ -52,8 +65,9 @@ export class WoodAround {
       const l2 = dx * dx + dy * dy + dz * dz;
       if (l2 < 1e-12) continue;
       const [r0, r1] = [line[o + 6], line[o + LINE_STRIDE + 6]];
-      const flat = this.flat(Math.max(r0, r1));
+      const flat = this.flat(Math.max(r0, r1), swell !== undefined);
       this.pieces.push(line[o], line[o + 1], line[o + 2], dx, dy, dz, 1 / l2, r0 * flat, (r1 - r0) * flat);
+      this.swells.push(swell && [swell, closing ? Math.min(1, r0 / closing) : 1, closing ? Math.min(1, r1 / closing) : 1]);
       reach -= Math.sqrt(l2);
     }
     return reach;
@@ -65,7 +79,10 @@ export class WoodAround {
     let bx = 0;
     let by = 1;
     let bz = 0;
-    for (let o = 0; o < P.length; o += 9) {
+    let wide: readonly [number, number, number] | undefined;
+    let narrows = 0;
+    let along = 0;
+    for (let o = 0, k = 0; o < P.length; o += 9, k++) {
       const px = x - P[o];
       const py = y - P[o + 1];
       const pz = z - P[o + 2];
@@ -73,13 +90,28 @@ export class WoodAround {
       const qx = px - t * P[o + 3];
       const qy = py - t * P[o + 4];
       const qz = pz - t * P[o + 5];
-      const d = Math.sqrt(qx * qx + qy * qy + qz * qz) - P[o + 7] - t * P[o + 8];
+      let d = Math.sqrt(qx * qx + qy * qy + qz * qz) - P[o + 7] - t * P[o + 8];
+      let r = P[o + 7] + t * P[o + 8];
+      let out: typeof wide;
+      const swell = this.swells[k];
+      if (swell) {
+        // (Its surface runs aslant where it widens: as far off that as it is out from it, less by the slant.)
+        const [out0, byAngle, byHeight] = swell[0](Math.atan2(qz, qx), y - qy), share = swell[1] + t * (swell[2] - swell[1]);
+        const a = (share * byAngle) / Math.max(0.5 * r, Math.hypot(qx, qz)), h = share * byHeight;
+        d = (d - share * out0) / Math.sqrt(1 + a * a + h * h);
+        r += share * out0;
+        out = [a, h, 1];
+      }
       if (d < best) {
         best = d;
         bx = qx;
         by = qy;
         bz = qz;
-        this.radius = P[o + 7] + t * P[o + 8];
+        this.radius = r;
+        wide = out;
+        // (How fast it narrows there, but past its ends.)
+        narrows = t > 0 && t < 1 ? P[o + 8] * P[o + 6] : 0;
+        along = o;
       }
     }
     this.middle[0] = x - bx;
@@ -89,6 +121,18 @@ export class WoodAround {
     this.facing[0] = bx / l;
     this.facing[1] = by / l;
     this.facing[2] = bz / l;
+    if (narrows) {
+      for (let k = 0; k < 3; k++) this.facing[k] -= narrows * P[along + 3 + k];
+      const n = Math.hypot(this.facing[0], this.facing[1], this.facing[2]) || 1;
+      for (let k = 0; k < 3; k++) this.facing[k] /= n;
+    }
+    if (wide) {
+      const [a, h] = wide, flat = Math.hypot(bx, bz) || 1;
+      const [x, y, z] = [this.facing[0] + (a * bz) / flat, this.facing[1] - h, this.facing[2] - (a * bx) / flat], n = Math.hypot(x, y, z) || 1;
+      this.facing[0] = x / n;
+      this.facing[1] = y / n;
+      this.facing[2] = z / n;
+    }
     return best;
   }
 }
@@ -97,7 +141,7 @@ export class WoodAround {
  * The wood limb `j` leaves: its parent's tube, as far as `reach` either way from where it leaves it, and the limbs that
  * leave that tube there and are thicker than it (or as thick and before it): each limb's foot lies over those laid before it.
  */
-export function woodAround(sk: Skeleton, wood: WoodLines, kids: readonly number[][], j: number, reach: number, flat?: (r: number) => number): WoodAround {
+export function woodAround(sk: Skeleton, wood: WoodLines, kids: readonly number[][], j: number, reach: number, flat?: (r: number, widened: boolean) => number, swellOf?: (node: number) => StemSwell | undefined): WoodAround {
   const around = new WoodAround(flat);
   const p = sk.parent[j];
   const beside = (q: number) => {
@@ -109,13 +153,13 @@ export function woodAround(sk: Skeleton, wood: WoodLines, kids: readonly number[
   };
   beside(p);
   const tip = wood.tips?.get(p);
-  if (tip) around.add(tip, reach);
+  if (tip) around.add(tip, reach, false, swellOf?.(p), wood.line[p]?.at(6 - LINE_STRIDE));
   for (let q = p, left = reach; wood.line[q] && left > 0; q = sk.parent[q]) {
-    left = around.add(wood.line[q]!, left, true);
+    left = around.add(wood.line[q]!, left, true, swellOf?.(q));
     if (left > 0 && sk.parent[q] >= 0) beside(sk.parent[q]);
   }
   for (let q = wood.main[p], left = reach; q >= 0 && wood.line[q] && left > 0; q = wood.main[q]) {
-    left = around.add(wood.line[q]!, left);
+    left = around.add(wood.line[q]!, left, false, swellOf?.(q));
     if (left > 0) beside(q);
   }
   return around;
@@ -242,7 +286,7 @@ export function limbFoot(around: WoodAround, path: readonly Station[], sides: nu
     steep[m] = Math.max(0.25, N[0] * d[0] + N[1] * d[1] + N[2] * d[2]);
     lean[m] = N[0] * e[0] + N[1] * e[1] + N[2] * e[2];
     const half = Math.sqrt(Math.max(0, 1 - lean[m]) / Math.max(0.02, 1 + lean[m]));
-    wide[m] = HOLLOW * r * (half < 1 ? half ** HOLLOW_SLIGHT : Math.min(HOLLOW_MOST, half));
+    wide[m] = HOLLOW * r * (half < 1 ? half ** HOLLOW_SLIGHT * (HAUNCH + (1 - HAUNCH) * half) : Math.min(HOLLOW_MOST, half));
   }
   for (let pass = 0; pass < 2; pass++) {
     const was = wide.slice();
@@ -259,6 +303,19 @@ export function limbFoot(around: WoodAround, path: readonly Station[], sides: nu
     ring.at.set([qx - l * x, qy - l * y, qz - l * z, d[0], d[1], d[2], uh[0], uh[1], uh[2], along, x, y, z, l, x, y, z, bark], m * FOOT_STRIDE);
   };
   const last = new Float64Array(sides);
+  const went = new Float64Array(sides);
+  const follows = new Uint8Array(sides);
+  /** Where the side `m` of the ring at `t` lies (into `Q`): so far off that wood, and on it where it would stand farther off. */
+  const lay = (m: number, t: number): number => {
+    const s = Math.min(end, Math.max(0, comes[m] + went[m]));
+    point(s, Math.cos((m / sides) * 2 * Math.PI), Math.sin((m / sides) * 2 * Math.PI), wide[m] * t * t);
+    for (let q = 0; q < 4; q++) {
+      const f = around.distance(Q[0], Q[1], Q[2]) - wide[m] * (1 - t) * (1 - t);
+      if (f <= 0.001) break;
+      for (let x = 0; x < 3; x++) Q[x] -= f * N[x];
+    }
+    return s;
+  };
   const where = thick < FINE_FOOT ? RINGS_FINE : RINGS;
   for (const t of where) {
     const ring: FootRing = { sides, at: new Float64Array(sides * FOOT_STRIDE) };
@@ -268,8 +325,6 @@ export function limbFoot(around: WoodAround, path: readonly Station[], sides: nu
       const sn = Math.sin((m / sides) * 2 * Math.PI);
       const out = wide[m] * t * t;
       const off = wide[m] * (1 - t) * (1 - t);
-      const own = Math.min(1, t / 0.28);
-      const bark = -(grain + GRAIN_FULL * own * own * (3 - 2 * own));
       // (Where on the limb's way it lies so far off that wood: between the last place found too far in and the last too far out, once there are both.)
       let s = Math.max(0, comes[m] + (off - lean[m] * out) / steep[m]);
       let f = 0;
@@ -287,16 +342,28 @@ export function limbFoot(around: WoodAround, path: readonly Station[], sides: nu
         const to = Math.max(0, s - (0.9 * f) / steep[m]);
         s = low >= 0 && high < Infinity && (to <= Math.min(low, high) || to >= Math.max(low, high)) ? 0.5 * (low + high) : to;
       }
-      if (Math.abs(f) > nearest[0]) {
-        point((s = nearest[1]), cs, sn, out);
-        f = around.distance(Q[0], Q[1], Q[2]) - off;
+      went[m] = (Math.abs(f) > nearest[0] ? nearest[1] : s) - comes[m];
+    }
+    // (In the narrow place between two limbs one side can lie well up that wood and the next far down it, and the strip
+    // from the one to the other stood out in the air as a spike: there the lower follows the higher, and so on round.)
+    for (let pass = 0; pass < 2; pass++) for (let q = 0; q < 2 * sides; q++) {
+      const m = (pass ? 2 * sides - 1 - q : q) % sides, beside = (pass ? m + 1 : m + sides - 1) % sides;
+      if (went[beside] - went[m] > (follows[m] || follows[beside] ? BESIDE : BESIDE_MOST) * thick) {
+        went[m] = went[beside] - BESIDE * thick;
+        follows[m] = 1;
       }
+    }
+    for (let m = 0; m < sides; m++) {
+      const own = Math.min(1, t / 0.28);
+      const bark = -(grain + GRAIN_FULL * own * own * (3 - 2 * own));
+      const s = lay(m, t);
       if (t === 0) last[m] = s;
-      // (Where it does so nowhere, passing beside that wood or starting out of it, it is laid there.)
-      if (f > 0.001) for (let x = 0; x < 3; x++) Q[x] -= f * N[x];
-      const nx = (1 - t) * e[0] + t * N[0];
-      const ny = (1 - t) * e[1] + t * N[1];
-      const nz = (1 - t) * e[2] + t * N[2];
+      // (It faces as that wood does till it is well off it: its edge comes out of the other's flat sides a little way up, and would be seen there as a line.)
+      const share = Math.min(1, t / 0.8);
+      const facing = share * share * (3 - 2 * share);
+      const nx = (1 - facing) * e[0] + facing * N[0];
+      const ny = (1 - facing) * e[1] + facing * N[1];
+      const nz = (1 - facing) * e[2] + facing * N[2];
       if (under) {
         // (Its edge goes on under that wood's surface, which as drawn is flat between its own corners.)
         const deep = 0.2 * wide[m] + 0.08 * r + 0.004 + relief(around.radius);
@@ -340,8 +407,8 @@ export interface LimbFeet {
   held: Map<number, FootHold>;
 }
 
-/** The feet of a tree's live limbs from `FITTED_FROM` on, `wood` its drawn lines, `sidesOf` how many sides a tube so thick has, `most` the most a foot may have. */
-export function limbFeet(tree: GrownTree, wood: WoodLines, sidesOf: (r: number) => number, most: number): LimbFeet {
+/** The feet of a tree's live limbs from `FITTED_FROM` on, `wood` its drawn lines, `sidesOf` how many sides a tube so thick has, `most` the most a foot may have, `swellOf` how a stem is drawn wider at a node of it. */
+export function limbFeet(tree: GrownTree, wood: WoodLines, sidesOf: (r: number, widened: boolean) => number, most: number, swellOf?: (node: number) => StemSwell | undefined): LimbFeet {
   const sk = tree.skeleton;
   const feet: LimbFeet = { of: new Map(), held: new Map() };
   const live = (i: number) => tree.nodeState?.[i] !== 2;
@@ -353,7 +420,7 @@ export function limbFeet(tree: GrownTree, wood: WoodLines, sidesOf: (r: number) 
     kids[p].push(i);
     if (sk.radius[i] >= FITTED_FROM && wood.line[i] && wood.main[p] !== i) limbs.push(i);
   }
-  const flat = (r: number) => Math.cos(Math.PI / sidesOf(r));
+  const flat = (r: number, widened: boolean) => Math.cos(Math.PI / sidesOf(r, widened));
   /**
    * The foot of limb `j` if it comes clear of the wood round it within so many of the two's radii; `sure`, only where it
    * does so before the wood it was laid on ends, past which it would lie over the end of wood that in truth goes on.
@@ -378,7 +445,7 @@ export function limbFeet(tree: GrownTree, wood: WoodLines, sidesOf: (r: number) 
     const o = under ? under.length - LINE_STRIDE : 0;
     const grain = under ? barkGrain(under[o + 3], under[o + 4], under[o + 5]) : barkGrain(0, 1, 0);
     const reach = far * (2.5 * sk.radius[p] + 5 * sk.radius[j]);
-    const foot = limbFoot(woodAround(sk, wood, kids, j, reach, flat), path, Math.min(most, sidesOf(1.8 * sk.radius[j]) + 2), grain);
+    const foot = limbFoot(woodAround(sk, wood, kids, j, reach, flat, swellOf), path, Math.min(most, sidesOf(1.8 * sk.radius[j], false) + 2), grain);
     if (!foot) return false;
     let to = 0;
     for (let k = 1; k <= foot.from; k++) to += Math.hypot(path[k].c[0] - path[k - 1].c[0], path[k].c[1] - path[k - 1].c[1], path[k].c[2] - path[k - 1].c[2]);

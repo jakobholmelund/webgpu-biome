@@ -15,7 +15,7 @@ import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "
 import { joinForkSurface, planJoinedForks } from "./joinedForks.ts";
 import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
 import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
-import { FITTED_FROM, FOOT_STRIDE, type FootRing, limbFeet } from "./limbFoot.ts";
+import { FITTED_FROM, FOOT_STRIDE, type FootRing, type LimbFeet, limbFeet, type StemSwell } from "./limbFoot.ts";
 import { palmStemInto, palmStemSplitInto } from "./palmGeometry.ts";
 import { hash01 } from "./variants.ts";
 import { shootAtClump } from "./canopy.ts";
@@ -1213,7 +1213,7 @@ const RIB_WIDTH = 0.42;
  * over its foot), or null. A joined fork (joinedForks.ts) is a surface of its own that flows into its arms already: no
  * rib under its limbs, and the stem is round again where one takes over.
  */
-function limbRibs(sk: GrownTree["skeleton"], main: Int32Array, foot: number, joins?: ReturnType<typeof planJoinedForks>): { at: (theta: number, h: number) => [number, number, number]; top: number } | null {
+function limbRibs(sk: GrownTree["skeleton"], main: Int32Array, foot: number, joins?: ReturnType<typeof planJoinedForks>): { at: (theta: number, h: number) => [number, number, number]; top: number; /** Which they are, to tell one set from another. */ key: string } | null {
   const base = sk.radius[foot];
   if (!(base >= 0.12)) return null;
   const joined = new Set(joins?.junctions.map((k) => k.node)), seams: number[] = [];
@@ -1235,6 +1235,7 @@ function limbRibs(sk: GrownTree["skeleton"], main: Int32Array, foot: number, joi
   }
   if (!ribs.length) return null;
   return {
+    key: [...ribs.map((k) => k.angle), ...seams].map((x) => x.toFixed(3)).join(" "),
     top: Math.max(...ribs.map((k) => k.h + 0.35 * k.long)),
     at: (theta, h) => {
       let r = 0, dTheta = 0, dH = 0;
@@ -1395,6 +1396,63 @@ export function leanRings<T extends { c: number[]; r: number; along: number; bre
   return kept;
 }
 
+/** A Cambium stem as it is drawn: its tube's nodes, its buttresses, and the ribs under its limbs. */
+interface StemShape {
+  chain: number[];
+  buttresses: ReturnType<typeof cambiumButtresses>;
+  ribs: ReturnType<typeof limbRibs>;
+}
+
+/**
+ * A tree's wood where its limbs leave its stems, for the near trees: each stem's shape, the forks drawn as one surface,
+ * and the limbs' feet, laid on the stems as they are drawn. (Laid on the round stem under its ribs, a limb's foot lay
+ * inside the wood the rib adds there, up to a hand deep, and the bare limb came out of the trunk like a pipe.) Each
+ * turns on the others: a foot holds a length of wood that a fork then leaves it, and a joined fork has no ribs.
+ */
+function jointsOf(tree: GrownTree, W: WoodLines, shape: TierShape): { stems: Map<number, StemShape>; feet?: LimbFeet; joins?: ReturnType<typeof planJoinedForks> } {
+  const sk = tree.skeleton, trunk = sk.radius[0] || tree.size.trunkRadius;
+  const stems = new Map<number, StemShape>(), stemOf = new Map<number, StemShape>();
+  for (let j = 0; j < sk.count; j++) {
+    if (sk.parent[j] >= 0 || !tree.cambium || tree.singleStem || !shape.round || sk.radius[j] < 0.04) continue;
+    const chain: number[] = [];
+    for (let at = W.main[j]; at >= 0 && W.line[at]; at = W.main[at]) chain.push(at);
+    if (!chain.length) continue;
+    const radiusAt = tree.cambium.slope ? radiusUp(chain.map((i) => W.line[i]!), sk.y[j]) : undefined;
+    const stem: StemShape = { chain, buttresses: cambiumButtresses(tree.cambium, Math.max(sk.radius[j], 0.04), radiusAt), ribs: limbRibs(sk, W.main, j) };
+    stems.set(j, stem);
+    for (const i of chain) stemOf.set(i, stem);
+  }
+  const plan = (held?: LimbFeet["held"]) => (tree.joinedForks && shape.round ? planJoinedForks(sk, W, tree.nodeState, held) : undefined);
+  const rib = (joins: ReturnType<typeof plan>) => { for (const [j, stem] of stems) stem.ribs = limbRibs(sk, W.main, j, joins); };
+  if (!tree.cambium || !shape.fitted || !shape.round) {
+    const joins = plan();
+    rib(joins);
+    return { stems, joins };
+  }
+  const swellOf = (node: number): StemSwell | undefined => {
+    const stem = stemOf.get(node), ribs = stem?.ribs;
+    if (!stem || !ribs) return undefined;
+    const y0 = sk.y[sk.parent[stem.chain[0]]];
+    return (theta, y) => {
+      const h = y - y0;
+      if (h <= 0 || h >= ribs.top) return [0, 0, 0];
+      const [out, th, up] = ribs.at(theta, h), [b, bTh, bUp] = stem.buttresses.evalDeltaTheta(theta, h);
+      return [out + b, th + bTh, up + bUp];
+    };
+  };
+  const lay = () => limbFeet(tree, W, (r, widened) => sidesFor(shape, r, trunk) + (widened ? BUTTRESS_SIDES : 0), shape.sides[0], swellOf);
+  let feet = lay(), joins = plan(feet.held);
+  // (Until the ribs the feet were laid on are the ribs the forks leave: twice as a rule.)
+  const said = () => [...stems.values()].map(({ ribs }) => ribs?.key ?? "").join();
+  for (let pass = 0, was = said(); pass < 3; pass++, was = said()) {
+    rib(joins);
+    if (said() === was) break;
+    feet = lay();
+    joins = plan(feet.held);
+  }
+  return { stems, feet, joins };
+}
+
 function buildWoodPieces(
   trees: readonly GrownTree[],
   shape: TierShape,
@@ -1442,8 +1500,7 @@ function buildWoodPieces(
     // subpixel fade removes it while its cluster is still plainly visible.
     const supportRadius = lean && tree.cambium?.scaffold ? Math.min(sk.radius[0] * shape.woodFrom, tree.size.height * 0.0012) : 0;
     const trunk = sk.radius[0] || tree.size.trunkRadius;
-    const feet = tree.cambium && shape.fitted && shape.round ? limbFeet(tree, W, (r) => sidesFor(shape, r, trunk), shape.sides[0]) : undefined;
-    const joins = tree.joinedForks && shape.round ? planJoinedForks(sk, W, tree.nodeState, feet?.held) : undefined;
+    const { stems, feet, joins } = jointsOf(tree, W, shape);
     const forkFrames = joins ? new Map<number, number[]>() : undefined;
     const upperBands: number[][] = [[], ...WOOD_BANDS.map(() => [])];
     const hf = flareHeight(tree.size, tree.buttress ?? 0);
@@ -1486,12 +1543,12 @@ function buildWoodPieces(
       const foot = p < 0 ? j : -1;
       const stemOrderAttr = foot >= 0 && footMesh ? -rootStemIdx : 0;
       if (foot >= 0) rootStemIdx++;
-      const cambiumCollar = Boolean(tree.cambium && !tree.singleStem && foot >= 0 && shape.round && sk.radius[foot] >= 0.04);
+      const stemShape = foot >= 0 ? stems.get(foot) : undefined, cambiumCollar = stemShape !== undefined;
       const radiusAt = cambiumCollar && tree.cambium!.slope ? radiusUp(chain.map((i) => W.line[i]!), sk.y[foot]) : undefined;
-      const cbSpec = cambiumCollar ? cambiumButtresses(tree.cambium!, Math.max(sk.radius[foot], 0.04), radiusAt) : null;
+      const cbSpec = stemShape?.buttresses ?? null;
       const flared = !cambiumCollar && foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
-      const ribs = cambiumCollar ? limbRibs(sk, W.main, foot, joins) : null;
+      const ribs = stemShape?.ribs ?? null;
       const collarHf = cbSpec ? cbSpec.hf : hf;
       // (On a slope its base ends lower, and the ridges up the hill end higher.)
       const slope = foot >= 0 && !tree.singleStem ? tree.cambium?.slope : undefined, under = cbSpec ? cbSpec.under : slope ? 1.3 * Math.hypot(...slope) * sk.radius[foot] : 0;
@@ -1552,6 +1609,8 @@ function buildWoodPieces(
         boundary?: { first: number; sides: number };
         /** A ring of the limb's foot (`limbFoot`), laid as it stands. */
         foot?: FootRing;
+        /** On the dome its wood ends in: how far that has closed (1: not yet), and what widens the stem with it. */
+        closing?: number;
       }
 
       const emitChainTo = (
@@ -1575,7 +1634,7 @@ function buildWoodPieces(
         let inRibbon = false;
 
         const emitRing = (idx: number, smp: ChainSample): number => {
-          const { c, d, r, g, limb, order, along, doBlend, dead, fork, boundary, foot: laid } = smp;
+          const { c, d, r, g, limb, order, along, doBlend, dead, fork, boundary, foot: laid, closing = 1 } = smp;
           if (laid) {
             const A = laid.at;
             let first = -1;
@@ -1693,9 +1752,9 @@ function buildWoodPieces(
                 let [rDelta, drDth, drDh, moved] = cbSpec.evalDeltaTheta(theta, h);
                 if (ribbed) {
                   const [r, th, up] = ribs.at(theta, h);
-                  rDelta += r;
-                  drDth += th;
-                  drDh += up;
+                  rDelta = (rDelta + r) * closing;
+                  drDth = (drDth + th) * closing;
+                  drDh = (drDh + up) * closing;
                 }
                 const rSafe = Math.max(1e-4, r);
                 trunk = Math.max(0.1, 1 + moved / rSafe);
@@ -1923,7 +1982,7 @@ function buildWoodPieces(
       if (tip && chainSamples.length > 0 && !chainSamples[chainSamples.length - 1].boundary) {
         const at = chainSamples[chainSamples.length - 1];
         for (let o = 0; o < tip.length; o += LINE_STRIDE) {
-          chainSamples.push({ ...at, breakBefore: false, c: [tip[o], tip[o + 1], tip[o + 2]], d: [tip[o + 3], tip[o + 4], tip[o + 5]], r: tip[o + 6], g: tip[o + 7], along: tip[o + 8], fork: undefined });
+          chainSamples.push({ ...at, breakBefore: false, c: [tip[o], tip[o + 1], tip[o + 2]], d: [tip[o + 3], tip[o + 4], tip[o + 5]], r: tip[o + 6], g: tip[o + 7], along: tip[o + 8], fork: undefined, closing: Math.min(1, tip[o + 6] / Math.max(at.r, 1e-6)) });
         }
       }
 

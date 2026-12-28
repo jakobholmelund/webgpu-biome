@@ -211,3 +211,46 @@ test("the drawn looks keep the collar their bark is painted for, but not where a
   }
   assert.ok(JSON.parse(scansSigOf({}, "real", "cambium")).wood >= 2);
 });
+
+test("a great limb's foot lies on its stem as that is drawn, ribbed under the limb: the rib does not cover it", () => {
+  const nodes: number[][] = [[0, 0, 0, 0.55, -1]];
+  for (let k = 1; k < 13; k++) nodes.push([0, 0.5 * k, 0, 0.55 - 0.02 * k, k - 1]);
+  const limbs: number[] = [];
+  for (const [node, r, lean, turn] of [[5, 0.24, 55, 0], [7, 0.2, 60, 200]]) {
+    limbs.push(nodes.length);
+    limbOf(nodes, node, r, lean, turn);
+  }
+  const tree = made(nodes, 13);
+  tree.cambium = { ...tree.cambium, rootFlare: 0.2, flareH: 0.3, buttSigma: 0.3, buttLobes: [] } as unknown as GrownTree["cambium"];
+  const { attributes, index, vertexNodes } = woodPieces([tree], NEAR);
+  const [P, R, W] = [attributes.position, attributes.aRadial, attributes.aWood].map((a) => a.array);
+  const on = (i: number) => [0, 1, 2].map((x) => P[i * 3 + x] + R[i * 4 + x] * R[i * 4 + 3]);
+  const stem: number[][][] = [];
+  for (let t = 0; t < index!.length; t += 3) {
+    const corners = [index![t], index![t + 1], index![t + 2]];
+    if (corners.every((i) => vertexNodes![i] < 13 && W[i * 4 + 3] >= 0)) stem.push(corners.map(on));
+  }
+  /** How far out the stem's own mesh is from its middle, toward `to` at that height. */
+  const reach = (to: number[]): number => {
+    const l = Math.hypot(to[0], to[2]), d = [to[0] / l, 0, to[2] / l], o = [0, to[1], 0];
+    let far = -1;
+    for (const [a, b, c] of stem) {
+      const [e, f] = [sub(b, a), sub(c, a)], p = cross(d, f), det = dot(e, p);
+      if (Math.abs(det) < 1e-12) continue;
+      const q = sub(o, a), u = dot(q, p) / det, s = cross(q, e), v = dot(d, s) / det;
+      if (u >= 0 && v >= 0 && u + v <= 1) far = Math.max(far, dot(f, s) / det);
+    }
+    return far;
+  };
+  for (const j of limbs) {
+    // (A foot's points say so in their bark's last number.)
+    const foot = [...vertexNodes!.keys()].filter((i) => vertexNodes![i] >= j && vertexNodes![i] < j + 6 && W[i * 4 + 3] < 0);
+    assert.ok(foot.length > 0, `limb ${j} has no foot`);
+    const deep = foot.map((i) => reach(on(i)) - Math.hypot(on(i)[0], on(i)[2]));
+    // (Seven rings: one under the stem on purpose, then its edge, the two a point about.)
+    assert.equal(foot.length % 7, 0);
+    const edge = deep.slice(0, (2 * foot.length) / 7).filter((_, k) => k % 2);
+    assert.ok(Math.max(...edge) < 0.03, `limb ${j}: its foot's edge is ${Math.max(...edge).toFixed(3)} m inside the stem`);
+    assert.ok(Math.min(...edge) > -0.03, `limb ${j}: its foot's edge stands ${(-Math.min(...edge)).toFixed(3)} m off the stem`);
+  }
+});
