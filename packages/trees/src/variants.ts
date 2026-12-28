@@ -27,7 +27,7 @@ import { leastCrownRadius } from "./age.ts";
 import { formDraw, formsVary } from "./grow.ts";
 import { type Pruning, palmGirth } from "./palm.ts";
 import { type TreeSpecies } from "./species.ts";
-import { OPEN_STAND, type Stand, type Standing, standingOf, standsOf } from "./stand.ts";
+import { OPEN_STAND, type Stand, type Standing, slopeClassOf, slopeOf, standingOf, standsOf, withoutSlope } from "./stand.ts";
 import { type TreeSize } from "./tree.ts";
 import type { TreeFoot } from "./foot.ts";
 
@@ -441,7 +441,11 @@ export function resolvePlacementTransform(
   const shaped = options.stands !== false && (sp.architecture === "broadleaf" || sp.architecture === "conifer");
   const standing: Standing = shaped ? standingOf(standIn) : "open";
   const seed = rawSeed !== undefined && Number.isFinite(rawSeed) ? rawSeed >>> 0 : seedOfPlace(x, z);
-  const mirror = options.mirror !== false && hash01(seed, 7) < 0.5 ? -1 : 1;
+  // (On a slope it is turned as the hill falls: a shape grown for one has its way down along +x.)
+  const slope = sp.architecture !== "palm" && slopeClassOf(standIn) ? slopeOf(standIn) : undefined, steep = slope ? Math.hypot(...slope) : 1;
+  const down = slope ? [-slope[0] / steep, -slope[1] / steep] : [1, 0], openAcross = standIn.openZ * down[0] - standIn.openX * down[1];
+  // (And mirrored as its open side is to the left or the right of that.)
+  const mirror = options.mirror === false ? 1 : slope && standing === "edge" ? (openAcross < 0 ? -1 : 1) : hash01(seed, 7) < 0.5 ? -1 : 1;
   const leanMax = Math.sin(((options.lean ?? DEFAULT_VARIANT_OPTIONS.lean) * Math.PI) / 180);
   let yaw = rawYaw !== undefined && Number.isFinite(rawYaw) ? rawYaw : hash01(seed, 2) * Math.PI * 2;
   let leanA = hash01(seed, 3) * Math.PI * 2;
@@ -452,6 +456,11 @@ export function resolvePlacementTransform(
     const sn = Math.sin(yaw);
     leanA = Math.atan2(standIn.openZ * c + standIn.openX * sn, standIn.openX * c - standIn.openZ * sn);
     leanR = leanMax * Math.min(1, 0.35 + standIn.lopsided) * (0.7 + 0.3 * hash01(seed, 4));
+  }
+  if (slope) {
+    const turned = Math.atan2(-down[1], down[0]) + (mirror < 0 ? Math.PI : 0);
+    leanA += standing === "open" ? 0 : turned - yaw;
+    yaw = turned;
   }
   let leanX = Math.cos(leanA) * leanR;
   let leanZ = Math.sin(leanA) * leanR;
@@ -614,6 +623,7 @@ export function standOver(s: Stand, over: Partial<Stand> | null | undefined): St
     openZ: k > 1e-6 ? oz / k : 0,
     canopy: Math.min(3, Math.max(0, pick(over.canopy, s.canopy))),
     gap: Math.min(3, Math.max(-0.3, pick(over.gap, s.gap))),
+    ...(over.slopeX !== undefined || over.slopeZ !== undefined || slopeOf(s) ? { slopeX: pick(over.slopeX, s.slopeX ?? 0), slopeZ: pick(over.slopeZ, s.slopeZ ?? 0) } : {}),
   };
 }
 
@@ -667,7 +677,7 @@ export function placeTree(packed: Float32Array, i: number, sp: TreeSpecies, stan
     mirror: xf.mirror,
     tint: [tintR, tintG, tintB],
     own: xf.own,
-    stand,
+    stand: slopeOf(facing) ? stand : withoutSlope(stand),
     standing: xf.standing,
   };
 }
@@ -687,6 +697,12 @@ export function nearestVariant(variants: readonly Variant[], list: readonly numb
     }
   });
   return best;
+}
+
+/** Those of a species' variants (`list`) grown for the slope a tree stands on, or the nearest to it. */
+function onItsSlope(variants: readonly Variant[], list: readonly number[], stand: Stand): readonly number[] {
+  const off = list.map((v) => Math.abs(slopeClassOf(variants[v].stand) - slopeClassOf(stand))), least = Math.min(...off);
+  return off.every((o) => o === least) ? list : list.filter((_, k) => off[k] === least);
 }
 
 /** The variants by their species' rows. */
@@ -738,14 +754,16 @@ export function fitToVariant(
   const size = sizeOf(packed, i, shape === undefined ? sp : variants[shape].size);
   // (A shape grown in the open has no open side to turn to one: it faces as its number says, though a neighbour come
   // or gone. One grown at a wood's edge is turned as its stand is open.)
-  const grownOpen = shape === undefined ? (bySpecies.get(s) ?? []).every((v) => variants[v].standing === "open") : variants[shape].standing === "open";
+  const among = shape === undefined ? onItsSlope(variants, bySpecies.get(s) ?? variants.map((_, k) => k), stand) : [shape];
+  const grownOpen = among.every((v) => variants[v].standing === "open"), sloping = among.some((v) => slopeOf(variants[v].stand));
+  const turned = grownOpen ? { ...OPEN_STAND, ...(sloping && slopeOf(stand) ? { slopeX: stand.slopeX, slopeZ: stand.slopeZ } : {}) } : sloping ? stand : withoutSlope(stand);
   return placeTree(
     packed, i, sp, stand, options,
     (seed) => {
-      const v = shape ?? nearestVariant(variants, bySpecies.get(s) ?? variants.map((_, k) => k), size.height, seed);
+      const v = shape ?? nearestVariant(variants, among, size.height, seed);
       return [v, sp.architecture === "palm" && variants[v] ? palmFitted(size, variants[v].size, single, sp, footMode) : size];
     },
-    grownOpen ? { ...OPEN_STAND } : stand,
+    turned,
   );
 }
 
@@ -790,14 +808,15 @@ export function variantOfShape(shape: TreeShape, species: readonly TreeSpecies[]
   if (!sp) throw new Error(`webgpu-trees: a shape of species ${shape.species}, of ${species.length}`);
   const shaped = sp.architecture === "broadleaf" || sp.architecture === "conifer";
   const stand = shaped && shape.stand ? { ...standOver({ ...OPEN_STAND }, shape.stand), openX: 1, openZ: 0 } : { ...OPEN_STAND };
-  const standing = standingOf(stand);
+  const standing = standingOf(stand), slope = sp.architecture === "palm" ? undefined : slopeOf(shape.stand);
+  const ground = slope ? { slopeX: slope[0], slopeZ: slope[1] } : {};
   return {
     species: shape.species,
     size: resolveInstanceSize(shape, sp),
     seed: (shape.seed ?? shape.species * 7919 + 17) >>> 0,
     trees: 0,
     standing,
-    stand: standing === "open" ? { ...OPEN_STAND } : stand,
+    stand: { ...(standing === "open" ? OPEN_STAND : withoutSlope(stand)), ...ground },
     ...(sp.architecture === "palm" && shape.pruning && shape.pruning !== sp.pruning ? { pruning: shape.pruning } : {}),
   };
 }
@@ -857,10 +876,13 @@ export function planVariants(
     const shaped = options.stands !== false && (sp.architecture === "broadleaf" || sp.architecture === "conifer");
     const ownStand = members.map(standOf);
     const classOf = ownStand.map((st) => (shaped ? standingOf(st) : "open"));
-    STANDINGS.forEach(({ standing, shapes: shapesOf }, which) => {
-      const inClass = members.filter((_, j) => classOf[j] === standing);
+    const steepOf = ownStand.map((st) => (sp.architecture === "palm" ? 0 : slopeClassOf(st)));
+    STANDINGS.flatMap((of) => [0, 1, 2].map((steep) => ({ ...of, steep }))).forEach(({ standing, shapes: shapesOf, steep }, at) => {
+      // (One grown for a slope is the same tree as on level ground, by its seed.)
+      const which = Math.floor(at / 3);
+      const inClass = members.filter((_, j) => classOf[j] === standing && steepOf[j] === steep);
       if (inClass.length === 0) return;
-      const stOf = ownStand.filter((_, j) => classOf[j] === standing);
+      const stOf = ownStand.filter((_, j) => classOf[j] === standing && steepOf[j] === steep);
       const sizes = inClass.map((i) => allSizes[i]);
       const aspectLog = Math.log(stretch);
       const wholeLog = WHOLE_STRETCH * aspectLog;
@@ -884,6 +906,16 @@ export function planVariants(
         const st = stOf.filter((_, j) => of[j] === c);
         const mean = (f: (x: Stand) => number) => st.reduce((sum, x) => sum + f(x), 0) / Math.max(1, st.length);
         const stand: Stand = standing === "open" ? { ...OPEN_STAND } : { enclosure: mean((x) => x.enclosure), lopsided: mean((x) => x.lopsided), openX: 1, openZ: 0, canopy: mean((x) => x.canopy), gap: mean((x) => x.gap) };
+        if (steep) {
+          // (Its way down is along +x, and its open side where its trees' is from there; `resolvePlacementTransform` turns them so.)
+          const fall = (x: Stand) => Math.hypot(x.slopeX!, x.slopeZ!);
+          [stand.slopeX, stand.slopeZ] = [-mean((x) => Math.hypot(...slopeOf(x)!)), 0];
+          if (standing !== "open") {
+            const ahead = mean((x) => (-x.lopsided * (x.openX * x.slopeX! + x.openZ * x.slopeZ!)) / fall(x)), across = mean((x) => (x.lopsided * Math.abs(x.openX * x.slopeZ! - x.openZ * x.slopeX!)) / fall(x));
+            const lopsided = Math.hypot(ahead, across);
+            if (lopsided > 1e-6) [stand.lopsided, stand.openX, stand.openZ] = [lopsided, ahead / lopsided, across / lopsided];
+          }
+        }
         const varied = !single && (stemCount === undefined || stemCount === 1) && formsVary(sp);
         const nominal = varied ? Math.max(options.seeds, FORM_SEEDS) : options.seeds;
         const shared = Math.max(1, Math.ceil((fewest * nominal) / centres.length));

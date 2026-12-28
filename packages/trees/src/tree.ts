@@ -8,6 +8,7 @@
 import { type PalmCrown } from "./palm.ts";
 import { type CrownShape } from "./species.ts";
 import { type TwigForm } from "./cambium/dna.ts";
+import { type Slope } from "./stand.ts";
 
 export const TREE_GROWTH_MODELS = ["classic", "seasonal", "cambium"] as const;
 /** Whole-tree growth algorithm selected at construction (`"classic"` default). */
@@ -250,6 +251,8 @@ export interface CambiumNativeData {
   flareH: number;
   buttSigma: number;
   buttLobes: CambiumButtressLobe[];
+  /** How the ground it grew on rises, in its own frame (stand.ts `slopeOf`): its base runs down to it. None on level ground. */
+  slope?: Slope;
   nodeSunVis4: Float32Array;
   /** 1 for each node of a stem or one of the plan's main limbs; of a bush without a plan, its limbs and what they divide into first. */
   planned?: Uint8Array;

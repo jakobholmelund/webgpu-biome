@@ -2,6 +2,7 @@ import { recruitLaterals } from "./recruitment.ts";
 import type { CambiumDna } from "./dna.ts";
 import { carriedLength } from "./support.ts";
 import { Random, hashSeed } from "../random.ts";
+import { answerLight, nameLimbs, type LimbAnswer } from "./slope.ts";
 
 type Point = [number, number, number];
 
@@ -16,6 +17,8 @@ export interface ScaffoldNode {
   sideShoot: boolean;
   /** Sector guide before the legacy axis bends. Only needed for growing tips. */
   guide?: Point;
+  /** The limb it is of, by the number of that limb's first piece (slope.ts `nameLimbs`); none on the stem. */
+  limb?: number;
 }
 
 interface CrownSector {
@@ -603,7 +606,7 @@ export function hasSpireTop(dna: CambiumDna): boolean {
  * Allocate the woody forks before the fine shoots can compete for space. `grown`: the years the tree is grown for, fewer
  * than its genes' own for a young one; a stool and a dense column are planned to be done within them.
  */
-export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number, leanX: number, leanZ: number, maxNodes = 9600, stemCount = 1, grown = dna.matureYears): ScaffoldNode[] {
+export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number, leanX: number, leanZ: number, maxNodes = 9600, stemCount = 1, grown = dna.matureYears, answers?: ReadonlyMap<number, LimbAnswer>): ScaffoldNode[] {
   const rng = new Random(hashSeed(seed) ^ 0x43ad9fae);
   // Plan in crown-local units. Beyond the encoded scale, additional
   // height extends the clear stem while the crown keeps its proportions.
@@ -2072,6 +2075,8 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
     ovalCrown(nodes, clamp((FALLS_KEPT_FROM - dna.spreadFit!) / 0.15, 0, 1), leanX, leanZ);
   }
   if (dna.rimHang) hangRim(nodes, clamp(dna.rimHang, RIM_HANG_LEAST, RIM_HANG_MOST), leanX, leanZ, Math.max(0.04, dna.rimFloor ?? 0) * dna.matureHeight);
+  nameLimbs(nodes, stemCount > 1);
+  if (answers) answerLight(nodes, answers);
   if (dna.growthMemory && adult) for (const n of nodes) n.guide = [...n.point];
   bendAxes(nodes, dna, seed, crownScale, adult);
   const axisTaper = adult * (dna.axisTaper ?? 0);

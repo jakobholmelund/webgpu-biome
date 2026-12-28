@@ -185,11 +185,24 @@ A tree at a wood's edge keeps long low branches on its open side. Inside the woo
 | `enclosure` | How closed it is all round: 0 in the open, about a half at a straight edge, 0.8 and more inside a wood |
 | `lopsided`, `openX`, `openZ` | How much more on one side, and which way is most open |
 | `canopy`, `gap` | How tall the neighbours stand, and how far off |
+| `slopeX`, `slopeZ` | How far the ground rises for each metre along x and along z. You say this one: it is not worked out |
 
 You can say any of it yourself, tree by tree (`stand`, or `stands` beside a packed list).
 
 **Three kinds are grown from it**: a tree in the open, at an edge and inside a wood. Each is grown in the light its neighbours leave it. An edge tree is then turned so that its leafy side faces the open. Shrubs and palms grow as in the open wherever they stand.
 
 **It is lit as it stands.** Neighbours hide the low sky and the low sun, so the inside of a wood is dim and its edge is bright. A tree alone, or trees 30 m apart in a park, are not changed at all.
+
+**On a slope** (Cambium only). Say how the ground rises under a tree and it grows for that ground:
+
+```js
+{ x, y, z, species: 3, stand: { slopeX: -0.4, slopeZ: 0 } } // the ground falls 0.4 m for each metre along x
+```
+
+- **The crown.** The tree is grown twice. The first time shows how much light each limb has on the hill, against the same limb on level ground. The second time each limb reaches and turns by that. No lean is set by hand. A tree alone leans a little out over the hill, and one in a wood more, as its neighbours up the hill shade it.
+- **The trunk** grows upright. Its base stands on the hill on every side, and `footOf` gives that same base.
+- **Shapes.** Ground under 10° counts as level. From there, trees share shapes grown for a gentle slope or, from 25°, for a steep one, and each is turned so that its way down is the hill's. This makes up to three times as many shapes for a species that stands on all three.
+
+A tree with no slope given is the same as ever.
 
 More kinds take longer to grow. They cost nothing more to draw. `variants: { stands: false }` turns this off.

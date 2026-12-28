@@ -2,7 +2,9 @@
 // For games and pictures that want the specimen a painter would draw. Off unless asked for (`CambiumGrowthOptions.ideal`).
 import { Random, hashSeed } from "../random.ts";
 import type { Skeleton, TwigInstances } from "../tree.ts";
+import { type Slope } from "../stand.ts";
 import { type CambiumDna, hasBroadShoots } from "./dna.ts";
+import { riseAt } from "./slope.ts";
 
 /** A mass of leaves: a flattened ball, `r` wide, `h` high from its middle and `b` deep below it. */
 interface Mass { x: number; y: number; z: number; r: number; h: number; b: number }
@@ -184,13 +186,47 @@ interface Outline {
   from(y: number): Vec;
 }
 
+/** How near the hill the wood of a drawn crown comes (m). */
+const HILL_ROOM = 0.35;
+
+/**
+ * What keeps a drawn crown clear of the hill it stands on: a point nearer to it than `spare` is drawn in level toward the
+ * crown's middle, the more the nearer, so that what is up the hill is shorter and nothing is cut off along the ground.
+ */
+function clearOfHill(slope: Slope, line: Outline): (x: number, y: number, z: number, spare: number) => Vec {
+  return (x, y, z, spare) => {
+    const [ox, , oz] = line.from(y), up = riseAt(slope, x - ox, z - oz);
+    if (up <= 0) return [x, y, z];
+    const f = up / Math.max(0.05, y - spare - riseAt(slope, ox, oz));
+    if (f <= 0.8) return [x, y, z];
+    const s = (1 - 0.2 * Math.exp(-(f - 0.8) / 0.2)) / f;
+    return [ox + (x - ox) * s, y, oz + (z - oz) * s];
+  };
+}
+
+/** The masses of a crown on a slope, clear of the hill (`clearOfHill`); one with no room at its height is left out. */
+function massesClear(masses: Mass[], slope: Slope, line: Outline): Mass[] {
+  const clear = clearOfHill(slope, line), steep = Math.hypot(...slope);
+  return masses.flatMap((m) => {
+    const spare = 0.2 + 0.9 * Math.hypot(m.r * steep, m.b), [ox, , oz] = line.from(m.y);
+    if (m.y - spare - riseAt(slope, ox, oz) < 0.2 * m.r) return riseAt(slope, m.x, m.z) > m.y - spare ? [] : [m];
+    const [x, , z] = clear(m.x, m.y, m.z, spare);
+    return [{ ...m, x, z }];
+  });
+}
+
 /** A dome seen from the middle of the crown, at the height its widest part is at. */
-function domeOver(t: TwigInstances, height: number, base: number, r: Recipe): Outline {
+function domeOver(t: TwigInstances, height: number, base: number, r: Recipe, slope?: Slope): Outline {
   const n = t.count, mid = base + 0.24 * (height - base);
   let cx = 0, cz = 0;
   for (let i = 0; i < n; i++) { cx += t.x[i]; cz += t.z[i]; }
   cx *= 0.35 / n;
   cz *= 0.35 / n;
+  if (slope) {
+    // (As far down the hill as the crown has grown: that is its shape there, and no chance of one tree's.)
+    const down = -riseAt(slope, cx, cz) / (slope[0] ** 2 + slope[1] ** 2);
+    if (down > 0) [cx, cz] = [cx - (0.65 / 0.35) * down * slope[0], cz - (0.65 / 0.35) * down * slope[1]];
+  }
   // (A curtain hangs a little inside the billows' faces, and few sprays stand at the very edge of a pad.)
   const wide = (r.hung || r.apart > 1 || r === NODDING ? 1.12 : 1) * Float32Array.from({ length: n }, (_, i) => Math.hypot(t.x[i] - cx, t.z[i] - cz)).sort()[Math.floor(0.95 * n)];
   return {
@@ -241,12 +277,12 @@ function coneRoundStem(sk: Skeleton, t: TwigInstances, height: number, base: num
  * Draw a grown crown to its ideal, `k` of the way (0..1). Wood and sprays move together: the wood is moved in place, and
  * gets fine branches of its own out to the masses' faces where it had none, each spray standing on a node. Gives the
  * new sprays, and for each new node the old one it grew from (its state and light are that one's). Trunk (order 0) and
- * the size asked for are left alone.
+ * the size asked for are left alone. On a `slope` the crown keeps clear of the hill.
  */
-export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, base: number, seed: number, r: Recipe, k: number): { twigs: TwigInstances; from: number[] } {
+export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, base: number, seed: number, r: Recipe, k: number, slope?: Slope): { twigs: TwigInstances; from: number[] } {
   const n = t.count, rng = new Random(hashSeed(seed) ^ 0x1dea1), median = Float32Array.from(t.scale).sort()[n >> 1];
-  if (r.hung) return idealizeCurtain(sk, t, height, base, rng, r, k);
-  const open = r.apart > 1, line = r.spire ? coneRoundStem(sk, t, height, base) : domeOver(t, height, base, r);
+  if (r.hung) return idealizeCurtain(sk, t, height, base, rng, r, k, slope);
+  const open = r.apart > 1, line = r.spire ? coneRoundStem(sk, t, height, base) : domeOver(t, height, base, r, slope), clear = slope && clearOfHill(slope, line);
   const { cx, cz, wide, mid, ideal, bearing } = line;
 
   // Its own outline: how far its sprays reach each way, smoothed.
@@ -296,10 +332,12 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
     sk.x[i] = ox + (x - ox) * s;
     sk.y[i] = oy + (y - oy) * s;
     sk.z[i] = oz + (z - oz) * s;
+    if (clear) [sk.x[i], , sk.z[i]] = clear(sk.x[i], sk.y[i], sk.z[i], HILL_ROOM);
   }
   for (let i = 0; i < n; i++) { const j = t.nodeIndex[i]; t.x[i] = sk.x[j] + off[i][0]; t.y[i] = sk.y[j] + off[i][1]; t.z[i] = sk.z[j] + off[i][2]; }
 
-  const masses = r.spire ? tierMasses(line, height, base, median, rng) : r.pads ? padMasses(t, wide, cx, cz, base, height, r, rng) : domeMasses((up) => ideal((up / Math.PI + 0.5) * UP), wide, cx, mid, cz, median, r, rng);
+  let masses = r.spire ? tierMasses(line, height, base, median, rng) : r.pads ? padMasses(t, wide, cx, cz, base, height, r, rng) : domeMasses((up) => ideal((up / Math.PI + 0.5) * UP), wide, cx, mid, cz, median, r, rng);
+  if (slope) masses = massesClear(masses, slope, line);
   const outer = (i: number) => { const [d, , b] = bearing(sk.x[i], sk.y[i], sk.z[i]); return d / ideal(b); };
   if (!open && !r.spire) {
     // Wood left bare at the crown's edge gets a mass of its own.
@@ -318,6 +356,7 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
       masses.push({ x: cx + (sk.x[best] - cx) * 0.96, y: mid + (sk.y[best] - mid) * 0.96, z: cz + (sk.z[best] - cz) * 0.96, r: size * rng.range(0.95, 1.25), ...even(size * rng.range(0.6, 0.78)) });
     }
   }
+  if (slope) masses = massesClear(masses, slope, line);
   if (!masses.length) return { twigs: t, from: [] };
   // Thin wood that still stands out of the masses is drawn in.
   for (let i = 0; i < sk.count; i++) {
@@ -765,8 +804,8 @@ const STRAND_FALL = -0.6, STRAND_THIN = 0.02;
  * that reach the crown's foot are let down or taken up to an even hem; where the dome is bare new ones are grown over it.
  * They fall from billows, each lit as one form with what hangs under it.
  */
-function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: number, rng: Random, r: Recipe, k: number): { twigs: TwigInstances; from: number[] } {
-  const n = t.count, old = sk.count, median = Float32Array.from(t.scale).sort()[n >> 1], line = domeOver(t, height - 0.2, base, r), { cx, cz, wide, mid } = line;
+function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: number, rng: Random, r: Recipe, k: number, slope?: Slope): { twigs: TwigInstances; from: number[] } {
+  const n = t.count, old = sk.count, median = Float32Array.from(t.scale).sort()[n >> 1], line = domeOver(t, height - 0.2, base, r, slope), { cx, cz, wide, mid } = line, clear = slope && clearOfHill(slope, line);
   const off = Array.from({ length: n }, (_, i): Vec => { const j = t.nodeIndex[i]; return [t.x[i] - sk.x[j], t.y[i] - sk.y[j], t.z[i] - sk.z[j]]; });
   /** The node each strand hangs from, for the nodes on one; -1 off them. */
   const root = new Int32Array(old).fill(-1);
@@ -796,9 +835,11 @@ function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: n
     sk.x[i] = cx + (sk.x[i] - cx) * s;
     sk.y[i] = mid + (sk.y[i] - mid) * s;
     sk.z[i] = cz + (sk.z[i] - cz) * s;
+    if (clear) [sk.x[i], , sk.z[i]] = clear(sk.x[i], sk.y[i], sk.z[i], HILL_ROOM);
   }
   // The crown's billows, each with a fall of strands of its own.
-  const billows = domeMasses((up) => line.ideal((up / Math.PI + 0.5) * UP), wide, cx, mid, cz, median, r, rng);
+  let billows = domeMasses((up) => line.ideal((up / Math.PI + 0.5) * UP), wide, cx, mid, cz, median, r, rng);
+  if (slope) billows = massesClear(billows, slope, line);
   const under = (x: number, z: number): [Mass, number] => {
     let best = billows[0], least = Infinity;
     for (const m of billows) { const d = Math.hypot(x - m.x, z - m.z) / m.r; if (d < least) [least, best] = [d, m]; }
@@ -812,7 +853,7 @@ function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: n
   }
   const falls = [...foot].map(([j, y]) => sk.y[j] - y).sort((a, b) => a - b), fall = falls[Math.floor(0.7 * falls.length)] ?? 2;
   // (Longest under a billow's middle, so that each ends in a point.)
-  const hem = (x: number, z: number) => base + height * (0.015 + 0.09 * Math.min(1.3, under(x, z)[1]) ** 2);
+  const hem = (x: number, z: number) => riseAt(slope, x, z) + base + height * (0.015 + 0.09 * Math.min(1.3, under(x, z)[1]) ** 2);
   for (let i = 0; i < old; i++) {
     const j = root[i];
     if (j < 0 || sk.y[i] >= sk.y[j]) continue;

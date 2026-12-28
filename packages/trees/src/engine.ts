@@ -91,7 +91,7 @@ import { WorkerGone, canUseWorkers, defaultWorkers, inWorker, letWorkersGo, make
 import { palmPieces } from "./palmGeometry.ts";
 import { PALM_CELL, type Pruning, palmGirth } from "./palm.ts";
 import { LEAF_KIND_ROWS, type TreeSpecies } from "./species.ts";
-import { OPEN_STAND, type Stand, standingOf, standsOf } from "./stand.ts";
+import { OPEN_STAND, type Stand, levelStand, slopeOf, standingOf, standsOf, withoutSlope } from "./stand.ts";
 import { CAMBIUM_GROWTH_RECIPE, type GrownTree, type TreeGrowthModel, type TreeSize } from "./tree.ts";
 import { DEFAULT_VARIANT_OPTIONS, type Placement, type Plan, TREE_STRIDE, type TreeInstance, type TreeShape, type Variant, type VariantOptions, believableCrowns, fitToVariant, hash01, linearRgb, packTrees, planShapes, planVariants, seedOfPlace, sizeOf, standOver, variantOfShape, variantsBySpecies } from "./variants.ts";
 import { RAILE_BH, RAILE_FOOT, ROOT_SEG_FLOATS, ROOT_SEG_SKIRT_MIN, ROOT_SEG_SKIRT_RADII, STUMP_FLUTE_MIN_INSET, STUMP_FLUTE_SPAN_INSET, type TreeRoot, buildRootTemplateGeometry, evalStumpFlutedRadius, unpackRootSegments } from "./roots.ts";
@@ -1409,7 +1409,9 @@ function treesPlan(options: TreesOptions, pack?: CookedTreesPack) {
   const given = options.trees instanceof Float32Array ? options.trees : packTrees(options.trees);
   const packed = options.growthModel === "cambium" ? believableCrowns(given, species) : given;
   const N = Math.floor(packed.length / TREE_STRIDE);
-  const stands = options.stands ?? (options.trees instanceof Float32Array ? undefined : options.trees.map((t) => t.stand));
+  const saidStands = options.stands ?? (options.trees instanceof Float32Array ? undefined : options.trees.map((t) => t.stand));
+  // (Only Cambium grows for a slope.)
+  const stands = options.growthModel === "cambium" ? saidStands : saidStands?.map((s) => s && withoutSlope(s));
   const prunings = options.prunings ?? (options.trees instanceof Float32Array ? undefined : options.trees.map((t) => t.pruning));
 
   const stumpB = new Float32Array(N);
@@ -1528,12 +1530,12 @@ type TreesPlan = ReturnType<typeof treesPlan>;
  */
 function growArgs(options: TreesOptions, v: Plan["variants"][number]): GrowArgs {
   const species = options.species;
-  const model = options.growthModel ?? "classic";
+  const model = options.growthModel ?? "classic", stand = model === "cambium" ? v.stand : levelStand(v.stand);
   return {
     species: v.pruning ? { ...species[v.species], pruning: v.pruning } : species[v.species],
     size: v.size,
     seed: v.seed,
-    ...(v.standing === "open" ? {} : { stand: v.stand }),
+    ...(!stand || (v.standing === "open" && !slopeOf(stand)) ? {} : { stand }),
     opts: {
       ...(v.singleStem ? { singleStem: true } : {}),
       ...(v.stemCount !== undefined && !v.singleStem ? { footStems: v.stemCount } : {}),
@@ -2485,7 +2487,7 @@ function footOfPlaced(sp: TreeSpecies, p: Placement, packed: Float32Array, i: nu
   const hostLean = options.leans && i * 2 + 1 < options.leans.length ? ([options.leans[i * 2], options.leans[i * 2 + 1]] as const) : undefined;
   return footOf(
     sp,
-    { x: p.x, y: p.y, z: p.z, yaw: p.yaw, ...(Number.isFinite(seed) ? { seed } : {}), ...p.size, ...(p.standing === "open" ? {} : { stand: p.stand }), ...(stump !== null ? { stump } : {}) },
+    { x: p.x, y: p.y, z: p.z, yaw: p.yaw, ...(Number.isFinite(seed) ? { seed } : {}), ...p.size, ...(p.standing === "open" && !slopeOf(p.stand) ? {} : { stand: p.stand }), ...(stump !== null ? { stump } : {}) },
     { stands: options.stands, mirror: options.mirror, lean: options.lean, hostLean },
   );
 }
@@ -2714,7 +2716,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   if (!cookedGeom) yield;
   const totalRigVec4s = packedRigs.reduce((acc, p) => acc + p.length / 4, 0);
   // Extra directory row (V1 * 5) only for scenes with physical foliage. Rigs follow the directory.
-  let rigVec4Cursor = V1 * (closeFoliage ? 6 : 5);
+  // Then one of the slope each variant is grown for, where any is (`slopeOf`: its ground's rise along its x and z).
+  const slopeAt = V1 * (closeFoliage ? 6 : 5), sloping = grown.some((g) => g.cambium?.slope);
+  let rigVec4Cursor = slopeAt + (sloping ? V1 : 0);
   const variantData = new Float32Array((rigVec4Cursor + totalRigVec4s) * 4);
   plan.variants.forEach((v, i) => {
     const g = grown[i].size;
@@ -2739,6 +2743,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const wr = windRigs[i];
     variantData.set([rigVec4Cursor, rigCount, wr.omegaTrunk, wr.dragTrunk], (V1 * 3 + i) * 4);
     variantData.set([wr.maxTrunkRad, wr.omegaLimb, wr.dragLimb, wr.maxLimbRad], (V1 * 4 + i) * 4);
+    if (sloping) variantData.set(grown[i].cambium?.slope ?? [0, 0], (slopeAt + i) * 4);
     variantData.set(packedRigs[i], rigVec4Cursor * 4);
     rigVec4Cursor += rigCount * BONE_RIG_VEC4_STRIDE;
   });
@@ -6335,8 +6340,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       ? vec3(T.r0.x.add(fPos.x).add(uHoriz.x.mul(fPos.z)), T.r0.y.add(hRaw), T.r0.z.add(fPos.y).add(uHoriz.y.mul(fPos.z))).add(windDelta.mul(windScale))
       : atVarRaw;
     const atRaw = hasFoot ? mix(atVarRaw, atFootWorld, footW) : atVarRaw;
-    const groundY = t === 0 && world.ground ? world.ground(vec2(atRaw.x, atRaw.z)) : T.r0.y;
-    const groundDelta = clamp(groundY.sub(T.r0.y), float(-3.5), float(3.5));
+    // (The ground it was grown on: level, or its slope's plane. Its base runs down to that, and is draped by what is left.)
+    const grownOn = sloping ? (() => {
+      const at = dirToTree(T, atRaw.sub(T.r0.xyz)), fall = variantsR.element(uint(slopeAt).add(uint(T.r3.w.add(0.5))));
+      return T.r0.y.add(at.x.mul(T.r3.z).mul(fall.x).add(at.z.mul(fall.y)).mul(fit.trunkUp.div(fit.across)));
+    })() : T.r0.y;
+    const groundY = t === 0 && world.ground ? world.ground(vec2(atRaw.x, atRaw.z)) : grownOn;
+    const groundDelta = clamp(groundY.sub(grownOn), float(-3.5), float(3.5));
     const flareTop = max(T.r1.y.mul(0.55), float(1.35));
     const drapeSuppress = max(stumpMain, select(isExplicitFoot.greaterThan(0.5), footW, float(0)));
     const drape = t === 0 && world.ground ? float(1).sub(smoothstep(float(0.22), flareTop, max(surface.y, float(0)))).mul(float(1).sub(drapeSuppress)) : float(0);
@@ -9659,7 +9669,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   };
 
   const variantRows = variantsBySpecies(plan.variants);
-  const variantStrides = V1 * (closeFoliage ? 6 : 5);
+  const variantStrides = slopeAt + (sloping ? V1 : 0);
   let shapeKeyList: string[] | null = null;
   const shapeKeys = () => (shapeKeyList ??= plan.variants.map((v) => shapeKeyOf(options, v)));
   let shapeByKey: Map<string, number> | null = null;
@@ -9721,7 +9731,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         // (A foot given is over a stump given, but one that is itself a Raile stump's.)
         const raile = given ? (given.raileB !== undefined && Number.isFinite(given.raileB) ? given.raileB : null) : stumpOf(nextInput, packed, i, sp, stumps);
         const named = tree?.shape === undefined ? undefined : shapeByKey?.get(tree.shape);
-        const stand = standOver({ ...OPEN_STAND }, tree?.stand);
+        const stand = standOver({ ...OPEN_STAND }, hostFeet && tree?.stand ? withoutSlope(tree.stand) : tree?.stand);
         const p = fitToVariant(packed, i, species, plan.variants, variantRows, named, stand, placing, raile !== null, true);
         placements.push(p);
         nextCounts[p.variant]++;

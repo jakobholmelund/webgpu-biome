@@ -10,6 +10,7 @@
 // A dab's corners all carry the dab's centre: it is turned to face the eye
 // in the shader, and lit as one thing, the way a brush lays a dab.
 
+import { SWELL_TOP, groundUnder, widening } from "./cambium/slope.ts";
 import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
 import { joinForkSurface, planJoinedForks } from "./joinedForks.ts";
 import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
@@ -1122,10 +1123,13 @@ function buttresses(seed: number, hf: number, foot = 0): {
  * relative to local centerline radius `r`). Matches the exact quadratic falloff & Gaussian lobe basis
  * of `evalStemRadiusAndGrad` (`foot.ts`) so natural Cambium trunks match `cambiumFootOf` within < 1 mm.
  */
-function cambiumButtresses(cb: CambiumNativeData, rBase0: number): {
-  evalDeltaTheta: (theta: number, h: number) => [rDelta: number, drDth: number, drDh: number];
+function cambiumButtresses(cb: CambiumNativeData, rBase0: number, radiusAt?: (h: number) => number): {
+  /** `moved`: how much of `rDelta` is the widening itself, moved to the ground on that side of a slope (0 on level ground). */
+  evalDeltaTheta: (theta: number, h: number) => [rDelta: number, drDth: number, drDh: number, moved: number];
   lobes: { angle: number; size: number }[];
   hf: number;
+  /** How far under the tree's foot the hill is at the lowest of it, on a slope. */
+  under: number;
 } {
   const hol = rBase0 * (0.02 + 0.05 * cb.rootFlare);
   const hHol = cb.flareH * 1.25;
@@ -1136,7 +1140,18 @@ function cambiumButtresses(cb: CambiumNativeData, rBase0: number): {
     height: cb.flareH * 2.1 * (0.82 + 0.28 * lb.amp),
     amp: lb.amp,
   }));
-  const evalDeltaTheta = (theta: number, h: number): [number, number, number] => {
+  const { slope } = cb, swell = slope && radiusAt ? widening(radiusAt, SWELL_TOP * cb.flareH) : undefined;
+  /** (On a slope: as on level ground, at the height over the ground on that side.) */
+  const evalOnSlope = (theta: number, h: number): [number, number, number, number] => {
+    const [most] = swell!(0), [here, hereDh] = swell!(h);
+    const [ground, byAngle, byHeight] = groundUnder(slope!, theta, h, (up) => {
+      const [more, moreDh] = swell!(up), [delta, drDth, drDh] = evalLevel(theta, up);
+      return [rBase0 - most + more + delta, up > 0 ? moreDh + drDh : 0, drDth];
+    });
+    const [more, moreDh] = swell!(h - ground), [delta, drDth, drDh] = evalLevel(theta, h - ground), up = h > ground ? moreDh + drDh : 0;
+    return [delta + more - here, drDth - up * byAngle, up * (1 - byHeight) - hereDh, more - here];
+  };
+  const evalLevel = (theta: number, h: number): [number, number, number, number] => {
     const hc = Math.max(0, h);
     let holVal = 0;
     let dholDh = 0;
@@ -1162,12 +1177,26 @@ function cambiumButtresses(cb: CambiumNativeData, rBase0: number): {
       drDhSum += rd.out * dvDh * g;
       drDthSum += (rd.out * v * -g * dth) / (sig * sig);
     }
-    return [rSum - holVal, drDthSum, drDhSum - dholDh];
+    return [rSum - holVal, drDthSum, drDhSum - dholDh, 0];
   };
   return {
-    evalDeltaTheta,
+    evalDeltaTheta: swell ? evalOnSlope : evalLevel,
     lobes: ridges.map((r) => ({ angle: r.angle, size: r.amp })),
     hf: cb.flareH,
+    under: cb.slope ? Math.hypot(...cb.slope) * rBase0 * (1.1 + 0.24 * cb.rootFlare) : 0,
+  };
+}
+
+/** A stem's radius by the height over `y0`, from its centre line's samples (their lowest metres; under them, as at the first). */
+function radiusUp(lines: readonly Float64Array[], y0: number): (h: number) => number {
+  const at: [h: number, r: number][] = [];
+  for (const l of lines) for (let o = 0; o < l.length && (at.length < 2 || at[at.length - 1][0] < 4); o += LINE_STRIDE) if (!at.length || l[o + 1] - y0 > at[at.length - 1][0]) at.push([l[o + 1] - y0, l[o + 6]]);
+  return (h) => {
+    let k = 1;
+    while (k < at.length - 1 && at[k][0] < h) k++;
+    if (at.length < 2) return at[0]?.[1] ?? 0;
+    const [a, b] = [at[k - 1], at[k]];
+    return a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (h - a[0]) / (b[0] - a[0])));
   };
 }
 
@@ -1458,23 +1487,26 @@ function buildWoodPieces(
       const stemOrderAttr = foot >= 0 && footMesh ? -rootStemIdx : 0;
       if (foot >= 0) rootStemIdx++;
       const cambiumCollar = Boolean(tree.cambium && !tree.singleStem && foot >= 0 && shape.round && sk.radius[foot] >= 0.04);
-      const cbSpec = cambiumCollar ? cambiumButtresses(tree.cambium!, Math.max(sk.radius[foot], 0.04)) : null;
+      const radiusAt = cambiumCollar && tree.cambium!.slope ? radiusUp(chain.map((i) => W.line[i]!), sk.y[foot]) : undefined;
+      const cbSpec = cambiumCollar ? cambiumButtresses(tree.cambium!, Math.max(sk.radius[foot], 0.04), radiusAt) : null;
       const flared = !cambiumCollar && foot >= 0 && shape.round && sk.radius[foot] > 0.06 && sk.radius[foot] > 1.02 * sk.radius[chain[0]];
       const buttSpec = flared ? buttresses(foot * 7 + v * 1013, hf, tree.buttress ?? 0) : null;
       const ribs = cambiumCollar ? limbRibs(sk, W.main, foot, joins) : null;
       const collarHf = cbSpec ? cbSpec.hf : hf;
+      // (On a slope its base ends lower, and the ridges up the hill end higher.)
+      const slope = foot >= 0 && !tree.singleStem ? tree.cambium?.slope : undefined, under = cbSpec ? cbSpec.under : slope ? 1.3 * Math.hypot(...slope) * sk.radius[foot] : 0;
       const lobe = buttSpec ? buttSpec.swell : null;
       const startAlong = W.line[chain[0]]![8];
       const parts = flared || cambiumCollar ? chain.findIndex((i) => (kidCount[i] ?? 0) > 1) : -1;
       const cbBarkSwell = cbSpec
         ? (angle: number, h: number): [number, number, number] => {
-            const [rd, dth, dh] = cbSpec.evalDeltaTheta(angle, h);
-            const rRef = Math.max(0.04, sk.radius[foot]);
-            return [Math.max(0.84, 1 + rd / rRef), dth / rRef, dh / rRef];
+            const [rd, dth, dh, moved] = cbSpec.evalDeltaTheta(angle, h);
+            const rRef = Math.max(0.04, radiusAt ? radiusAt(h) : sk.radius[foot]);
+            return [Math.max(0.84 * (1 + moved / rRef), 1 + rd / rRef), dth / rRef, dh / rRef];
           }
         : undefined;
       const bark = flared || cambiumCollar
-        ? flareBark((parts >= 0 ? chain.slice(0, parts + 1) : chain).map((i) => W.line[i]!), sk.y[foot], collarHf, lobe ?? cbBarkSwell)
+        ? flareBark((parts >= 0 ? chain.slice(0, parts + 1) : chain).map((i) => W.line[i]!), sk.y[foot], collarHf + 0.5 * under, lobe ?? cbBarkSwell)
         : null;
       const ownAt = (along: number) => {
         const f = Math.min(1, Math.max(0, (along - startAlong) / blend));
@@ -1574,7 +1606,7 @@ function buildWoodPieces(
           }
           const w = cross(d, u);
           const h = foot >= 0 ? c[1] - sk.y[foot] : 0;
-          const swells = (lobe !== null || cbSpec !== null) && h < 2.5 * collarHf;
+          const swells = (lobe !== null || cbSpec !== null) && h < (under ? SWELL_TOP : 2.5) * collarHf + under;
           const barkShare = bark ? Math.min(1, bark.radius / Math.max(r, 1e-4)) : 1;
           const ribbed = ribs !== null && h > 0 && h < ribs.top;
           const baseSides = (lean ? (r < lean.stout * tree.size.height ? LEAN_SIDES : shape.sides[0]) : sidesFor(shape, r, trunk)) + (swells || ribbed ? BUTTRESS_SIDES : 0);
@@ -1651,12 +1683,14 @@ function buildWoodPieces(
             let m = 1;
             let mA = 0;
             let mH = 0;
+            // (How many times its radius the trunk itself is on this side: on a slope its widening is lower down the hill.)
+            let trunk = 1;
             if (swells || ribbed) {
               if (cbSpec) {
                 const theta = Math.atan2(e2, e0);
                 const h2 = e0 * e0 + e2 * e2;
                 const dthetaDa = h2 > 1e-6 ? (e0 * r2 - e2 * r0) / h2 : 0;
-                let [rDelta, drDth, drDh] = cbSpec.evalDeltaTheta(theta, h);
+                let [rDelta, drDth, drDh, moved] = cbSpec.evalDeltaTheta(theta, h);
                 if (ribbed) {
                   const [r, th, up] = ribs.at(theta, h);
                   rDelta += r;
@@ -1664,13 +1698,14 @@ function buildWoodPieces(
                   drDh += up;
                 }
                 const rSafe = Math.max(1e-4, r);
-                const mRaw = 1 + rDelta / rSafe;
-                if (mRaw >= 0.84) {
+                trunk = Math.max(0.1, 1 + moved / rSafe);
+                const mRaw = 1 + rDelta / rSafe, least = 0.84 * trunk;
+                if (mRaw >= least) {
                   m = mRaw;
                   mA = (drDth / rSafe) * dthetaDa;
                   mH = drDh / rSafe;
                 } else {
-                  m = 0.84;
+                  m = least;
                 }
               } else if (lobe) {
                 [m, mA, mH] = lobe(a, h);
@@ -1702,10 +1737,11 @@ function buildWoodPieces(
             }
             const barkAlong = bark ? bark.along(along, a) : along;
             b.putAt(P, c[0], c[1], c[2]);
-            b.putAt(RADIAL, e0 * m, e1 * m, e2 * m, r * asRound);
+            if (trunk === 1) b.putAt(RADIAL, e0 * m, e1 * m, e2 * m, r * asRound);
+            else b.putAt(RADIAL, (e0 * m) / trunk, (e1 * m) / trunk, (e2 * m) / trunk, r * trunk * asRound);
             b.putAt(NORMAL, n0, n1, n2);
             b.putAt(LIMB, limb[0], limb[1], limb[2], v);
-            b.putAt(WOOD, barkAlong, order, ownV, dead ? 4 : barkShare);
+            b.putAt(WOOD, barkAlong, order, ownV, dead ? 4 : trunk === 1 ? barkShare : Math.min(1, barkShare / trunk));
             b.putAt(FRAME, u[0], u[1], u[2]);
             b.putAt(AXIS, d[0], d[1], d[2]);
             const k = b.next();
@@ -1839,7 +1875,7 @@ function buildWoodPieces(
           if (s === 0) {
             if (q > 0 && key === lastKey && !cut?.start && !brokeChain) continue;
             if (q === 0 && foot >= 0) {
-              const deep = UNDERGROUND + UNDERGROUND_RADII * line[o + 6];
+              const deep = UNDERGROUND + UNDERGROUND_RADII * line[o + 6] + under;
               const straightSkirt = Boolean(tree.cambium && !tree.singleStem);
               chainSamples.push({
                 node: i,
@@ -1854,6 +1890,13 @@ function buildWoodPieces(
                 doBlend: false,
                 dead: false,
               });
+              // (Down the hill its base shows as far as the ground there.)
+              if (under > 0 && shape.round) {
+                for (let n = Math.max(2, Math.ceil(under / 0.06)), k = n; k > 0; k--) {
+                  const down = (under * k) / n;
+                  chainSamples.push({ ...chainSamples[0], c: [c[0], c[1] - down, c[2]], r: line[o + 6], along: line[o + 8] - down });
+                }
+              }
             }
           }
           const boundary = s === 0 ? cut?.start : s === samples - 1 ? cut?.end : undefined;

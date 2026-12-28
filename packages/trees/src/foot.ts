@@ -4,6 +4,7 @@
 //
 // Zero DOM, zero Three.js, zero WebGPU: safe in Node, browsers, workers, and offline course packers.
 
+import { groundUnder } from "./cambium/slope.ts";
 import { habitAt } from "./age.ts";
 import {
   FOOT_CUTS,
@@ -88,6 +89,12 @@ export interface TreeStemFoot {
   hollow: number;
   /** Zero to 12 directional Gaussian buttress ridges round this stem. */
   ridges: TreeFootRidge[];
+  /**
+   * The slope the tree was grown for: how far the ground rises to a metre along x and along z (world). Its flare, its
+   * ridges and its hollows stand on that ground, side by side round it. (Read by `evalStemRadiusAndGrad`; not packed for
+   * the shaders, which draw a tree's own foot from its wood.)
+   */
+  slope?: [x: number, z: number];
 }
 
 /** Complete plain-number foot description for one tree below 1.4 m. */
@@ -659,6 +666,7 @@ export function cambiumFootOf(
           };
         })
       : [];
+    const slope = cb?.slope && !grown.singleStem ? localToWorldXZ(cb.slope[0], cb.slope[1], placement.mirror, cosY, sinY) : undefined;
 
     return {
       x: p0.wx,
@@ -674,6 +682,7 @@ export function cambiumFootOf(
       flareHeight: hfBase,
       hollow: Math.min(0.49, Math.max(0, hollow)),
       ridges,
+      ...(slope ? { slope: [slope[0], slope[1]] as [number, number] } : {}),
     };
   });
 
@@ -708,6 +717,7 @@ export function cloneFoot(foot: TreeFoot): TreeFoot {
         width: Math.max(0.08, r.width),
         height: Math.max(0.01, r.height),
       })),
+      ...(s.slope ? { slope: [s.slope[0], s.slope[1]] as [number, number] } : {}),
     })),
   };
 }
@@ -766,6 +776,23 @@ export function evalStemRadiusAndGrad(
       }
     }
     return { r, drDh, drDtheta };
+  }
+
+  if (stem.slope) {
+    // (As on level ground, at the height over the ground on this side; its taper by the height over the foot.)
+    const level: TreeStemFoot = { ...stem, slope: undefined, taper: 0, top: Infinity };
+    const side = (up: number) => {
+      const { r, drDh, drDtheta } = evalStemRadiusAndGrad(level, undefined, Math.max(0, up), theta);
+      return [r, drDh, drDtheta] as const;
+    };
+    const hs = Math.min(h, stem.top), [ground, byAngle, byHeight] = groundUnder(stem.slope, theta, hs, side), [out, dUp, dTurn] = side(hs - ground);
+    const less = 1 - Math.max(0.2, 1 - stem.taper * Math.max(0, hs)), flared = stem.flare * Math.exp(-Math.max(0, hs - ground) / Math.max(stem.flareHeight, 0.05));
+    const up = dUp + (hs > ground ? (less * stem.radius * flared) / Math.max(stem.flareHeight, 0.05) : 0), r = out - less * stem.radius * (1 + flared), inside = h < stem.top && r > 0.002;
+    return {
+      r: Math.max(0.002, r),
+      drDh: inside ? up * (1 - byHeight) - (h > 0 && less < 0.8 ? stem.taper * stem.radius * (1 + flared) : 0) : 0,
+      drDtheta: inside ? dTurn - up * byAngle : 0,
+    };
   }
 
   const hc = Math.max(0, Math.min(h, stem.top));

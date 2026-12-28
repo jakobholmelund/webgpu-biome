@@ -4,7 +4,7 @@
 // stand horizon enclosure, and spatial obstacles (`block`, `deflect`, `attract`).
 // Pure typed arrays + Math (no `three` dependency).
 
-import { type Stand, standShare } from "../stand.ts";
+import { type Slope, type Stand, standShare } from "../stand.ts";
 import { type TreeSize } from "../tree.ts";
 
 export interface EnvironmentObstacle {
@@ -75,6 +75,23 @@ const SKY_DIRS: readonly [number, number, number, number][] = (() => {
   return dirs;
 })();
 const SKY_SUM_WY = SKY_DIRS.reduce((s, d) => s + d[1] * d[3], 0);
+
+/** A direction's height over the hill's own plane at which none of its share of the sky is seen, and from which all is. */
+const HILL_HIDES = [-0.25, 0.4] as const;
+
+/**
+ * The sky over a slope: the hill stands in the low sky on its own side, so less light comes from there. The shares are
+ * put back to a whole, as a tree's shape follows where its light comes from and not how much there is (`standShare`).
+ */
+function skyOver([x, z]: Slope): readonly [number, number, number, number][] {
+  const tall = Math.hypot(1, x, z);
+  const seen = SKY_DIRS.map(([dx, dy, dz, w]) => {
+    const t = Math.min(1, Math.max(0, ((dy - x * dx - z * dz) / tall - HILL_HIDES[0]) / (HILL_HIDES[1] - HILL_HIDES[0])));
+    return [dx, dy, dz, w * t * t * (3 - 2 * t)] as [number, number, number, number];
+  });
+  const whole = seen.reduce((s, d) => s + d[3], 0);
+  return seen.map(([dx, dy, dz, w]) => [dx, dy, dz, w / whole]);
+}
 
 const COLONIZE_LEN = 13;
 const COL_DX = new Float64Array(COLONIZE_LEN);
@@ -371,7 +388,7 @@ export class SkyGrid {
   }
 
   /** Sweep hemispherical sky directions top-down to compute ambient sky fraction and phototropic vector. */
-  bake(stand?: Stand, standSize?: TreeSize): void {
+  bake(stand?: Stand, standSize?: TreeSize, slope?: Slope): void {
     const { nx, ny, nz, cell, sigma, sky, dirAccumX, dirAccumY, dirAccumZ } = this;
     const layer = nx * nz;
     const total = nx * ny * nz;
@@ -385,12 +402,14 @@ export class SkyGrid {
       dirAccumZ.fill(0, 0, activeLen);
     }
     const useStand = Boolean(stand && standSize && (stand.enclosure > 0.02 || stand.lopsided > 0.02));
+    const dirs = slope ? skyOver(slope) : SKY_DIRS;
     if (activeLen < total) {
       sky.fill(1, activeLen, total);
-      if (useStand) {
-        dirAccumX.fill(0, activeLen, total);
-        dirAccumY.fill(SKY_SUM_WY, activeLen, total);
-        dirAccumZ.fill(0, activeLen, total);
+      if (useStand || slope) {
+        const mean = (axis: number) => dirs.reduce((s, d) => s + d[axis] * d[3], 0);
+        dirAccumX.fill(slope ? mean(0) : 0, activeLen, total);
+        dirAccumY.fill(slope ? mean(1) : SKY_SUM_WY, activeLen, total);
+        dirAccumZ.fill(slope ? mean(2) : 0, activeLen, total);
       }
     }
 
@@ -408,7 +427,7 @@ export class SkyGrid {
     let sigHere = this.sigB;
 
     if (topJ >= 0) {
-      for (const [dx, dy, dz, w] of SKY_DIRS) {
+      for (const [dx, dy, dz, w] of dirs) {
         const run = cell / dy;
         const halfRun = 0.5 * run;
         const si = dx * run * this.invCell;
@@ -543,7 +562,7 @@ export class SkyGrid {
 
     // Optional stand-level horizon occlusion (cached per grid+stand).
     if (useStand && stand && standSize) {
-      const key = `${stand.enclosure.toFixed(3)},${stand.lopsided.toFixed(3)},${stand.openX.toFixed(3)},${stand.openZ.toFixed(3)},${stand.canopy.toFixed(3)},${stand.gap.toFixed(3)},${standSize.height.toFixed(2)},${standSize.crownRadius.toFixed(2)},${standSize.crownBase.toFixed(2)}`;
+      const key = `${stand.enclosure.toFixed(3)},${stand.lopsided.toFixed(3)},${stand.openX.toFixed(3)},${stand.openZ.toFixed(3)},${stand.canopy.toFixed(3)},${stand.gap.toFixed(3)},${standSize.height.toFixed(2)},${standSize.crownRadius.toFixed(2)},${standSize.crownBase.toFixed(2)}${slope ? `,${slope[0].toFixed(3)},${slope[1].toFixed(3)}` : ""}`;
       if (!this.standCache || this.standCache.key !== key) {
         const share = new Float32Array(this.sky.length);
         const ox = new Float32Array(this.sky.length);
@@ -556,7 +575,7 @@ export class SkyGrid {
             for (let i = 0; i < nx; i++) {
               const x = this.minX + (i + 0.5) * cell;
               const idx = (j * nz + k) * nx + i;
-              share[idx] = standShare(stand, standSize, 0.65, shell, x, y, z);
+              share[idx] = standShare(stand, standSize, 0.65, shell, x, y, z, slope);
               ox[idx] = stand.openX * stand.lopsided * 0.48;
               oz[idx] = stand.openZ * stand.lopsided * 0.48;
             }
@@ -572,7 +591,7 @@ export class SkyGrid {
       }
     }
 
-    const normEnd = useStand ? total : activeLen;
+    const normEnd = useStand || slope ? total : activeLen;
     for (let i = 0; i < normEnd; i++) {
       const ax = this.dirAccumX[i];
       const ay = this.dirAccumY[i];

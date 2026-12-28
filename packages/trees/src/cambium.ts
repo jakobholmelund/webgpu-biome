@@ -10,7 +10,8 @@ import { growPalm } from "./palm.ts";
 import { hashSeed } from "./random.ts";
 import { hash01 } from "./variants.ts";
 import { type TreeSpecies } from "./species.ts";
-import { type Stand } from "./stand.ts";
+import { type Slope, type Stand, levelStand, slopeOf } from "./stand.ts";
+import { type LimbAnswer, limbAnswers, riseAt } from "./cambium/slope.ts";
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
 import { clumpsOfSprays, fromNearest } from "./cambium/clumps.ts";
@@ -192,7 +193,7 @@ function fitCambiumToGrownTree(
   sp: TreeSpecies,
   size: TreeSize,
   _stand: Stand | undefined,
-  options: { inspect?: (sk: Skeleton, slots: Int32Array, live?: Map<number, number>) => void; singleStem: boolean; footStems?: number; joinedForks?: boolean; seed?: number; dna?: CambiumDna; clearHeight?: number },
+  options: { inspect?: (sk: Skeleton, slots: Int32Array, live?: Map<number, number>) => void; singleStem: boolean; footStems?: number; joinedForks?: boolean; seed?: number; dna?: CambiumDna; clearHeight?: number; slope?: Slope },
 ): GrownTree {
   const src = sim.skeleton;
   const srcN = src.count;
@@ -692,7 +693,8 @@ function fitCambiumToGrownTree(
         : clamp(tw.sky[k], 0, 1);
 
       if (dstNode >= 0 && nodeState[attach] !== 2) {
-        const gY = Math.max(0.02, dstNode > 0 ? sk.y[attach] : tyIso);
+        const ground = 0.02 + riseAt(options.slope, txIso, tzIso);
+        const gY = Math.max(ground, dstNode > 0 ? sk.y[attach] : tyIso);
         const hShare = gY / Math.max(0.5, size.height);
         const reproHash = (((k * 2654435761) ^ seedKey) >>> 0) / 4294967296;
         let gKind = 0;
@@ -703,7 +705,7 @@ function fitCambiumToGrownTree(
         graftRows.push({
           node: attach,
           x: txIso,
-          y: Math.max(0.02, tyIso),
+          y: Math.max(ground, tyIso),
           z: tzIso,
           dx: twigDir[0],
           dy: twigDir[1],
@@ -1233,8 +1235,8 @@ function fitCambiumToGrownTree(
     const offZ = dstNode >= 0 ? sk.z[attach] - src.z[twNode] * iso : 0;
     const px = tw.x[k] * iso + offX;
     const offY = options.singleStem && dstNode >= 0 ? sk.y[attach] - src.y[twNode] * iso : 0;
-    const py = Math.max(0.02, tw.y[k] * iso + offY);
     const pz = tw.z[k] * iso + offZ;
+    const py = Math.max(0.02 + riseAt(options.slope, px, pz), tw.y[k] * iso + offY);
     twigs.nodeIndex[k] = attach;
     const pNode = sk.parent[attach];
     if (pNode >= 0) {
@@ -1292,6 +1294,7 @@ function fitCambiumToGrownTree(
     flareH,
     buttSigma,
     buttLobes,
+    ...(options.slope ? { slope: options.slope } : {}),
     nodeSunVis4,
     planned: Uint8Array.from(subWood, (w) => (w.planned || w.order <= (sim.scaffold ? 0 : 2) ? 1 : 0)),
     twigs,
@@ -1470,7 +1473,7 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
   const genes = idealGenes(dna, k), tree = fullSprays(matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...genes } }), { ...dna, ...genes });
   const native = tree.cambium;
   if (!native?.twigs.count) return tree;
-  const { count: old, x, y, z } = tree.skeleton, was = [x.slice(), y.slice(), z.slice()], { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, recipe, k);
+  const { count: old, x, y, z } = tree.skeleton, was = [x.slice(), y.slice(), z.slice()], { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, recipe, k, slopeOf(stand));
   // (A new node has the state and the light of the wood it grew from.)
   const sun = new Float32Array(4 * (old + from.length));
   sun.set(native.nodeSunVis4.subarray(0, 4 * old));
@@ -1511,7 +1514,7 @@ export function cambiumTreeAsGrown(
   options: CambiumGrowthOptions = {},
 ): { tree: GrownTree; dna: CambiumDna; drawn: boolean } {
   const k = clamp(options.ideal ?? 0, 0, 1);
-  const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), stand), ...options.dna });
+  const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), levelStand(stand)), ...options.dna });
   return k > 0
     ? { tree: idealTree(species, size, seed, stand, options, dna, k), dna: { ...dna, ...idealGenes(dna, k) }, drawn: Boolean(idealRecipe(dna)) }
     : { tree: matureCambiumTree(species, size, seed, stand, options), dna, drawn: false };
@@ -1702,9 +1705,10 @@ function matureCambiumTree(
   species: TreeSpecies,
   size: TreeSize,
   seed: number,
-  stand: Stand | undefined,
+  site: Stand | undefined,
   options: CambiumGrowthOptions,
 ): GrownTree {
+  const slope = slopeOf(site), stand = levelStand(site);
   const target = cambiumSpecimenSize(species, size);
   if (species.architecture === "palm") {
     return growPalm(species, target, seed, undefined, false, options.singleStem, options.footStems !== undefined);
@@ -1732,19 +1736,21 @@ function matureCambiumTree(
   const frac = clamp(target.height / Math.max(0.5, species.height), 0.12, 1.3);
   const years = options.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
   // (The tree its size was found with, to be taken the first time it is asked for as it stands.)
-  let found: CambiumTree | undefined;
+  let found: CambiumTree | undefined, answers: ReadonlyMap<number, LimbAnswer> | undefined;
   const grow = (
     forecast?: SimulateTreeOptions["forecast"],
     observe?: SimulateTreeOptions["onGrowthYear"],
     inspect?: (sk: Skeleton, slots: Int32Array, live?: Map<number, number>) => void,
   ) => {
-    const grown = forecast || observe || options.obstacles ? undefined : found;
+    const grown = forecast || observe || options.obstacles || slope ? undefined : found;
     found = undefined;
     const sim = grown ?? simulateCambiumTree(dna, seed, {
       years,
       forecast,
       onGrowthYear: observe,
       stand,
+      slope,
+      answers,
       targetSize: target,
       obstacles: options.obstacles,
       windBias: options.windBias,
@@ -1762,10 +1768,19 @@ function matureCambiumTree(
       seed,
       dna,
       clearHeight: target.crownBase,
+      slope,
     });
     return options.naturalSize ? { ...fitted, size: target } : fitted;
   };
-  if (!options.naturalSize) ({ dna, sim: found } = crownAsAsked(dna, seed, target, { years, stand, windBias: options.windBias, singleStem, footStems: reqStems }));
+  const ways = { years, stand, windBias: options.windBias, singleStem, footStems: reqStems };
+  if (!options.naturalSize) ({ dna, sim: found } = crownAsAsked(dna, seed, target, ways));
+  if (slope) {
+    // (On a slope a tree has the genes it has on level ground. It is grown there once to see what light each of its limbs
+    // has, and then again with each where that light takes it: slope.ts.)
+    const there = { ...ways, targetSize: target, computeShadows: false, computeLightVolume: true };
+    const level = found ?? simulateCambiumTree(dna, seed, there);
+    if (level.limbs?.size) answers = limbAnswers(level.limbs, simulateCambiumTree(dna, seed, { ...there, slope }).limbs!, dna.phototropism);
+  }
   const review = dna.pathReview ?? 0;
   if (!review || !dna.scaffoldPlanForks || target.height <= (dna.leaderReleaseHeight ?? 0)) {
     return grow(undefined, options.onGrowthYear);

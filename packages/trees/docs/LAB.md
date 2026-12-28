@@ -37,6 +37,7 @@ The address sets what is shown:
 | `look=`, or `look=all&one=` | One look for every species, or every look of one species |
 | `species=`, `region=`, `kind=`, `views=` | Which species and which views |
 | `growth=`, `ideal=`, `seed=` | How they are grown. `seed=7` for all, or `seed=Oak:9,Silver birch:7` |
+| `slope=`, `grown=level` | The ground falls this many degrees to the right, and the tree is grown for it. With `grown=level` it is grown for level ground, to compare |
 | `hour=`, `wind=`, `day=` | The light, the wind and the day of the year |
 | `cell=`, `screen=` | The width of a picture in pixels, and the height of the screen it stands for |
 | `refs=1` | The reference row |

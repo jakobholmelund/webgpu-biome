@@ -18,7 +18,7 @@ import { type Pixels } from "./mips.ts";
 import { type PalmCrown, type Pruning } from "./palm.ts";
 import { type TreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
-import { type Stand, type Standing } from "./stand.ts";
+import { type Slope, type Stand, type Standing } from "./stand.ts";
 import { type CrownSize } from "./sizes.ts";
 import { CAMBIUM_GROWTH_RECIPE, type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData, type CambiumScaffoldStats } from "./tree.ts";
 import { type TwigForm } from "./cambium/dna.ts";
@@ -415,6 +415,11 @@ function hashStand(h: Hasher64, st: Partial<Stand> | null | undefined): void {
   h.optF32(st.openZ);
   h.optF32(st.canopy);
   h.optF32(st.gap);
+  // (Only where there is one, so that the trees of level ground keep the signature they have.)
+  if (st.slopeX || st.slopeZ) {
+    h.optF32(st.slopeX);
+    h.optF32(st.slopeZ);
+  }
 }
 
 function hashFoot(h: Hasher64, f: TreeFoot | null | undefined): void {
@@ -691,6 +696,7 @@ interface ManifestVariant {
       flareH: number;
       buttSigma: number;
       buttLobes: CambiumButtressLobe[];
+      slope?: Slope;
     };
     /** The twigs and the light they grew in (`CookedTreesPack.cambiumTwigs`): without them the real look has to grow the tree again. */
     cambiumData?: { nodeSunVis4: SliceRef; count: number; twigs: Record<string, SliceRef>; light: Omit<CambiumLightVolumeData, "data"> & { data: SliceRef } };
@@ -1034,6 +1040,7 @@ export function packCookedTrees(pack: CookedTreesPack): Uint8Array {
                 flareH: g.cambium.flareH,
                 buttSigma: g.cambium.buttSigma,
                 buttLobes: g.cambium.buttLobes,
+                ...(g.cambium.slope ? { slope: g.cambium.slope } : {}),
               },
               ...(pack.cambiumTwigs && g.cambium.twigs.count > 0
                 ? {

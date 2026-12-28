@@ -88,6 +88,9 @@ interface Settings {
   /** Isolate the branch scaffold or leafy shoots without changing the camera or summer LOD. */
   parts?: "all" | "wood" | "foliage";
   specimenRatios?: { crownRadius: number; crownBase: number; trunkRadius?: number; height?: number };
+  /** Degrees the ground falls to the right, and whether the tree is grown for that or, to compare, for level ground. */
+  slope?: number;
+  slopeGrown?: boolean;
   seed?: number;
   look: LookChoice;
   growthModel: TreeGrowthModel;
@@ -150,6 +153,9 @@ interface RenderAsk {
   /** Isolate the branch scaffold or leafy shoots without changing the camera or summer LOD. */
   parts?: "all" | "wood" | "foliage";
   specimenRatios?: { crownRadius: number; crownBase: number; trunkRadius?: number; height?: number };
+  /** Degrees the ground falls to the right, and whether the tree is grown for that (it is unless this is false). */
+  slope?: number;
+  slopeGrown?: boolean;
   seed?: number;
   look?: LookChoice;
   growthModel?: TreeGrowthModel;
@@ -258,6 +264,7 @@ function settingsFromQuery(): Settings {
     look: normalizedLook === "all" ? "all" : (TREE_LOOKS.find((l) => l === normalizedLook) ?? "real"),
     growthModel,
     ideal: Number(query.get("ideal")) || 0,
+    ...(Number(query.get("slope")) ? { slope: Number(query.get("slope")), slopeGrown: query.get("grown") !== "level" } : {}),
     one: Math.max(0, rowOf(query.get("one") ?? "0")),
     only: only.length > 0 ? only : null,
     region: region && REGION_ROWS.includes(region) ? region : "all",
@@ -409,8 +416,13 @@ async function start() {
       one.crownBase = s.specimenRatios.crownBase * height;
       one.trunkRadius = s.specimenRatios.trunkRadius === undefined ? sp.trunkRadius * height / sp.height : s.specimenRatios.trunkRadius * height;
     }
+    const fall = Math.tan((s.slope ?? 0) * Math.PI / 180);
+    if (fall && s.slopeGrown) one.stand = { ...one.stand, slopeX: -fall, slopeZ: 0 };
+    // (One beside another on level ground and on a hill: the same tree, turned the same way.)
+    if (s.slope !== undefined) one.yaw = 0;
+    ground.setTerrain(fall ? (x) => -fall * x : null, 600);
     const list: TreeInstance[] = kind === "group" ? GROUP.map(([x, z], k) => measured(sp, row, x * step, z * step, k + 1)) : kind === "ages" ? agesRow(sp, row) : [one];
-    const variants = kind === "ages" ? { ...DEFAULT_VARIANT_OPTIONS, shapes: 4, seeds: 1, stands: false, seed: s.seed ?? seedFor(row) } : { ...DEFAULT_VARIANT_OPTIONS, seed: s.seed ?? seedFor(row) };
+    const variants = kind === "ages" ? { ...DEFAULT_VARIANT_OPTIONS, shapes: 4, seeds: 1, stands: false, seed: s.seed ?? seedFor(row) } : { ...DEFAULT_VARIANT_OPTIONS, ...(s.slope !== undefined ? { mirror: false } : {}), seed: s.seed ?? seedFor(row) };
     const trees = createTrees({
       trees: list,
       species,
@@ -422,7 +434,7 @@ async function start() {
       impostors: { grid: 12, cell: 64 },
       world: {
         ...(s.air ? { air: atmosphere.air } : {}),
-        ground: () => float(0),
+        ground: fall ? (xz) => xz.x.mul(-fall) : () => float(0),
       },
     });
     Object.assign(trees.style, LOOK_STYLES[look], s.style);
@@ -593,7 +605,7 @@ async function start() {
     return { isolated, variantSeed, key: cellKey(row, look, view, s, fit), row, look, view, blob, url: URL.createObjectURL(blob), tiers, shot, fit, outlineBands, foliageCoverage, foliageLight };
   };
 
-  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.shots?.[view] ? JSON.stringify(s.shots[view]) : ""}${s.growthModel}${s.ideal || ""}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}${s.seed === undefined ? "" : `|seed:${s.seed}`}${s.parts && s.parts !== "all" ? `|parts:${s.parts}` : ""}${s.isolate ? "|isolate" : ""}${s.measureOutline ? "|mask" : ""}${s.specimenRatios ? `|size:${Object.values(s.specimenRatios)}` : ""}`;
+  const cellKey = (row: number, look: TreeLook, view: ViewName, s: Settings, fit?: FitSize) => `${row}|${s.shots?.[view] ? JSON.stringify(s.shots[view]) : ""}${s.growthModel}${s.ideal || ""}|${useBakedPine(s) ? "bp" : "std"}|${look}|${view}|${s.bare ? "B" : "L"}|${s.air ? "A" : "F"}|${s.hour}${s.sunLeft ? "L" : ""}|${s.wind}|${s.day}${s.style ? `|${JSON.stringify(s.style)}` : ""}${fit ? `|${fit.key}` : ""}${s.seed === undefined ? "" : `|seed:${s.seed}`}${s.parts && s.parts !== "all" ? `|parts:${s.parts}` : ""}${s.slope ? `|slope:${s.slope}${s.slopeGrown ? "" : "level"}` : ""}${s.isolate ? "|isolate" : ""}${s.measureOutline ? "|mask" : ""}${s.specimenRatios ? `|size:${Object.values(s.specimenRatios)}` : ""}`;
   const cells = new Map<string, Cell>();
 
   /** One thing at a time on the renderer: what asks next waits for what asked before. */
@@ -1312,6 +1324,7 @@ async function start() {
     s.isolate = ask.isolate;
     s.seed = ask.seed;
     s.specimenRatios = ask.specimenRatios;
+    if (ask.slope !== undefined) [s.slope, s.slopeGrown] = [ask.slope, ask.slopeGrown ?? true];
     return s;
   };
   const dataUrl = (blob: Blob) =>

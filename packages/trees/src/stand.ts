@@ -45,6 +45,13 @@ export interface Stand {
   openZ: number;
   canopy: number;
   gap: number;
+  /**
+   * On sloping ground, how far it rises for each metre along x and along z (in the world for a tree on the ground, in its
+   * own frame for a shape or a tree being grown): the way down is where it falls. Not given, the ground is level. A Cambium tree grows for it: its base runs down to the
+   * hill, and its crown reaches out over it (cambium/slope.ts). The other growers take no notice.
+   */
+  slopeX?: number;
+  slopeZ?: number;
 }
 
 /** A tree on open ground: nothing round it. */
@@ -65,6 +72,42 @@ const STAND_REACH = 0.8;
 const CROWN_HIDES = 0.7;
 /** The nearest a wall is taken to stand from a place, as a share of the crown's radius. */
 const WALL_NEAREST = 0.15;
+
+/** How the ground rises under a tree, in metres for each metre along x and along z. */
+export type Slope = readonly [x: number, z: number];
+
+/** Ground that rises less than this for each metre (3 degrees) is level to a tree, and none is taken to be steeper than 1. */
+const SLOPE_LEAST = 0.05, SLOPE_MOST = 1;
+
+/** The slope a stand has, held to what a tree grows for; undefined on level ground. */
+export function slopeOf(stand: Partial<Stand> | undefined): Slope | undefined {
+  const x = stand?.slopeX ?? 0, z = stand?.slopeZ ?? 0, steep = Math.hypot(x, z);
+  if (!(steep >= SLOPE_LEAST)) return undefined;
+  const held = Math.min(1, SLOPE_MOST / steep);
+  return [x * held, z * held];
+}
+
+/** A stand as it would be on level ground. */
+export function withoutSlope<S extends Partial<Stand>>(stand: S): S {
+  if (stand.slopeX === undefined && stand.slopeZ === undefined) return stand;
+  const { slopeX: _x, slopeZ: _z, ...level } = stand;
+  return level as S;
+}
+
+/** A stand without its slope: undefined for a tree that stands open on one, which grows as an open tree does. */
+export function levelStand(stand: Stand | undefined): Stand | undefined {
+  const level = stand && withoutSlope(stand);
+  return level === stand || (level && standingOf(level) !== "open") ? level : undefined;
+}
+
+/** From 10 degrees a tree is grown for its slope, and from 25 for a steep one. */
+const SLOPE_CLASSES = [0.176, 0.466];
+
+/** Which class of slope a tree is grown for: 0 for ground taken as level. */
+export function slopeClassOf(stand: Partial<Stand>): number {
+  const slope = slopeOf(stand), steep = slope ? Math.hypot(...slope) : 0;
+  return SLOPE_CLASSES.filter((s) => steep >= s).length;
+}
 
 /** How closed a tree is in a direction on the ground (unit): its stand's two terms, 0..1. */
 export function closedness(stand: Stand, ux: number, uz: number): number {
@@ -127,12 +170,12 @@ const BAND_SIN = Float64Array.from({ length: BANDS.length - 1 }, (_, b) => Math.
  * had most of its sky from its own side, keeps only what comes over or through the rest of the crown; a
  * place on the open side loses only what reached it through the crown already. A tree in an even shade
  * all over (a shrub under a wood's canopy) keeps all of its share where nothing hides its sides: what
- * shapes a crown is where its light comes from, not how much there is.
+ * shapes a crown is where its light comes from, not how much there is. On a `slope` the walls stand on the ground there.
  */
-export function standShare(stand: Stand, size: TreeSize, k: number, shell: number, x: number, y: number, z: number): number {
+export function standShare(stand: Stand, size: TreeSize, k: number, shell: number, x: number, y: number, z: number, slope?: Slope): number {
   if (stand.enclosure <= 0 && stand.lopsided <= 0) return 1;
-  const rise = stand.canopy * size.height - y;
-  if (rise <= 0) return 1;
+  const level = stand.canopy * size.height - y;
+  if (level <= 0 && !slope) return 1;
   const ry = Math.max(0.05, 0.5 * (size.height - size.crownBase));
   const rx = Math.max(0.05, size.crownRadius);
   const air = 0.18 * Math.min(rx, ry);
@@ -148,6 +191,8 @@ export function standShare(stand: Stand, size: TreeSize, k: number, shell: numbe
     const uz = SECTOR_UZ[s];
     const closed = Math.min(1, Math.max(0, stand.enclosure - stand.lopsided * ux));
     const d = Math.max(WALL_NEAREST * size.crownRadius, wall - (x * ux + z * uz));
+    // (Up a slope the neighbours stand higher, and down it lower.)
+    const rise = slope ? Math.max(0, level + wall * (slope[0] * ux + slope[1] * uz)) : level;
     // (The wall's top as seen from here, as sin² of its elevation: the share of the sky below it.)
     const below = (rise * rise) / (rise * rise + d * d);
     for (let b = 0; b < BAND_LO.length; b++) {
