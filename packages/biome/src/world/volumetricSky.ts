@@ -1,4 +1,4 @@
-// Phase 5: Tripmosphere UE5-Architecture WebGPU Volumetric Sky, Clouds,
+// Volumetric sky and clouds. The shaders come from Tripmosphere, an earlier project by the same author:
 // Hillaire (2020) Atmosphere LUTs, Live 64^3 Thermal Plumes, 512x512 BeerShadowMap,
 // Biome-Reactive Weather, and Height-Aware Valley Mist.
 //
@@ -570,7 +570,7 @@ export function selectBiomeCloudState(provinceId: ProvinceId, uplift = 0.4, prec
 }
 
 // ---------------------------------------------------------------------------
-// Ported UE5 Tripmosphere WGSL Compute & Raymarch Shaders
+// Compute and raymarch shaders in WGSL, from the author's own project Tripmosphere
 // (Strictly <= 8 storage buffers & <= 16 sampled textures per shader stage)
 // ---------------------------------------------------------------------------
 

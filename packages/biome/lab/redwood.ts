@@ -884,7 +884,7 @@ async function buildRedwoodScene(
   addTree(8.8, -1.8, 0, 46, 1.02, 13.5, 5.6, 2.6, 111); // #10: Upper-right redwood Shot 4 & Shot 5
   addTree(0.05, -20.6, 0, 42, 0.72, 8.4, 5.4, 0.4, 112); // #11: Slender twin trunk flanking left-rear of #5 for Shot 3 & Shot 6
 
-  // Sunlit understory broadleaf saplings & shrubs matching UE5 Shots 1, 2, 4, 6, 7, 8
+  // Sunlit understory broadleaf saplings & shrubs
   // Species: 3 = Vine maple (bright green Elder), 4 = Golden sapling (Rowan), 5 = Huckleberry shrub (Sea buckthorn)
   const understorySpecs: [number, number, number, number, number][] = [
     [-3.2, 0.8, 5, 2.3, 0.048], // Shot 1 left backlit green shrub atop boulder

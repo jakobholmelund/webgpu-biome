@@ -1,4 +1,4 @@
-// Tripmosphere Cloud Sanctuary, web/lab/clouds/cloud-shaders-wgsl.js.
+// From Tripmosphere, an earlier project by the same author.
 // Tileable Perlin–Worley shape, erosion and weather. The plume pass uses
 // the same RK2 backtrace, with one small grid per tick and no brush input.
 export const BAKE_NOISE_3D_WGSL = /* wgsl */ `
