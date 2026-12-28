@@ -2,7 +2,7 @@
 
 Changes in `webgpu-flora`, newest first. The release on npm before 0.5.0 was 0.4.0.
 
-## Unreleased
+## 0.5.1
 
 ### Fixed
 

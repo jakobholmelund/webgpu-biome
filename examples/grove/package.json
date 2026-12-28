@@ -18,7 +18,7 @@
   "dependencies": {
     "three": "^0.187.0",
     "webgpu-biome": "0.2.0",
-    "webgpu-flora": "0.5.0",
+    "webgpu-flora": "0.5.1",
     "webgpu-grass": "0.2.8",
     "webgpu-rocks": "0.4.0",
     "webgpu-stage": "0.2.0",
