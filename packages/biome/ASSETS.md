@@ -18,7 +18,7 @@ The same two raw PNGs also feed `buildFloraLabTile` in `tools/scans/build.mjs` t
 
 Seven tiles of ground at `1024 × 1024` (`<layer>.albedo.avif`, its colour with its height in alpha, and `<layer>.normal.avif`, relief, roughness and openness to the sky) and a sheet of loose leaves, twigs and cones (`leaves.avif`). `src/ground-scans.ts` and `src/ground-litter.ts` load them on request: nothing else does.
 
-**Origin.** Every picture is **AI-generated** (Nano Banana via Antigravity, 2026-12-26). The raw pictures are in `tools/scans/raw/ground/`. The owner's CC0 dedication above was written for the earlier pictures: it is to be given for these too before a release.
+**Origin.** Every picture is **AI-generated** (Nano Banana via Antigravity, 2026-12-26). The raw pictures are in `tools/scans/raw/ground/`. The project's owner dedicates them, and the pictures built from them, to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
 
 | Shipped files | Made from | Asked for |
 |---|---|---|
@@ -37,7 +37,7 @@ Built by `node tools/scans/build-ground.mjs` and `node tools/scans/build-litter.
 
 Ten sheets of loose things, `1024 × 1024` with their outlines in the alpha. `src/ground-maker/` cuts the things out of them, one by one, and lets them fall on a ground; its leaves come from `webgpu-trees`' own sheets, the faces of its stones from `webgpu-rocks`'. A sheet is fetched when a recipe asks for it.
 
-**Origin.** Every picture is **AI-generated** (Nano Banana via Antigravity, 2026-12-26). The raw pictures are in `tools/scans/raw/ground/bits/`. As above, the owner's CC0 dedication is to be given for these too before a release.
+**Origin.** Every picture is **AI-generated** (Nano Banana via Antigravity, 2026-12-26). The raw pictures are in `tools/scans/raw/ground/bits/`. The project's owner dedicates them, and the pictures built from them, to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
 
 Each was asked for as "nine separate" things "arranged in a neat 3 by 3 grid with wide even gaps, on a pure flat magenta background, seen from straight above, perfectly even soft overcast light, no cast shadows" (the twigs: eight, one above another).
 

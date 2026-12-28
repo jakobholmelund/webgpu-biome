@@ -50,9 +50,8 @@ cut down, their own light evened out of the colour, and their maps laid afresh; 
 shape is made by the script, the skin comes from the pictures below. The same pictures, as small tiles, are the moss, lichen, litter and grain
 laid over everything.
 
-**The pictures** are **AI-generated (Nano Banana via Antigravity, 2026-12-26)** from text prompts alone, and kept in `packages/rocks/tools/scanned/raw/`. They were made in the
-night of 26 December 2026 by an agent working for the project's owner, who has not yet said under which licence they go out; the package's
-older pictures are CC0.
+**The pictures** are **AI-generated (Nano Banana via Antigravity, 2026-12-26)** from text prompts alone, and kept in `packages/rocks/tools/scanned/raw/`. The project's
+owner dedicates them, and the pictures built from them, to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
 
 - `rocks-moss`: "Texture scan of thick old woodland moss growing on a boulder: mixed feather moss (Hypnum) and dense cushion moss, soft lumpy pads with dark hollows between them, deep olive and mid green with a few yellow-green tips and a few brown dead shoots, a pine needle or two; the frame is 50 centimetres wide, " and T
 - `rocks-gneiss`: "Texture scan of the natural weathered skin of an old grey granite-gneiss boulder in a damp woodland: rough grainy surface with small pits, shallow flaked scars, fine hairline cracks, faint brown iron stains and dark algae staining, a natural uneven grey-brown tone; no moss; the frame is 80 centimetres wide, " and T
@@ -125,7 +124,7 @@ What worked, and what did not:
 
 ### Prompts, desert
 
-**AI-generated (Nano Banana via Antigravity, 2026-12-26)**, from text prompts alone, kept in `packages/rocks/tools/scanned/raw/`; licence as for the woodland's
+**AI-generated (Nano Banana via Antigravity, 2026-12-26)**, from text prompts alone, kept in `packages/rocks/tools/scanned/raw/`; CC0 1.0 like the woodland's
 pictures above. T is "seen straight on, orthographic flat scan filling the whole frame edge to edge, perfectly even overcast light, no cast shadows, no perspective, no vignette, seamless tileable."
 
 - `rocks-desert-bedded`: "Texture scan of a weathered upright face of red desert sandstone, as in the canyons of Utah: many fine bedding laminae running dead level from the left edge to the right edge, some standing out a few millimetres and some worn back, orange to brick red with a few thin pale cream ones, sandy grain, scattered small pits, two or three shallow flaked patches; no plants, no big cracks; the frame is 100 centimetres wide, " and T
@@ -184,7 +183,7 @@ Closer than about 0.7 m two of the flints show streaks round the rim of their bl
 
 ### Prompts, coast
 
-**AI-generated (Nano Banana via Antigravity, 2026-12-26)**, from text alone, kept in `packages/rocks/tools/scanned/raw/`. T is as above. `rocks-cobbles.jpg` (above) is the skin of
+**AI-generated (Nano Banana via Antigravity, 2026-12-26)**, from text alone, kept in `packages/rocks/tools/scanned/raw/`; CC0 1.0 like the pictures above. T is as above. `rocks-cobbles.jpg` (above) is the skin of
 `seaCobbles`, and `packages/biome/tools/scans/raw/granite.png` that of `graniteTor`. A picture of beach cobbles and one of barnacles were not made: the tool's daily allowance was used up.
 
 - `rocks-coast-limestone`: "Texture scan of the natural weathered surface of a pale grey limestone outcrop on an open hillside: light silver-grey rough dissolved rock with small sharp solution pits and shallow cups, fine hairline cracks, faint darker grey algae films in the hollows, thin white and pale grey crusts of lichen in patches, a few faint warm buff spots; no moss, no plants; the frame is 100 centimetres wide, " and T
