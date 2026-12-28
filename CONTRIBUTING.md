@@ -21,14 +21,14 @@ cd webgpu-biome
 pnpm install --frozen-lockfile
 ```
 
-`--depth 1` leaves the history out, which would double the download.
+`--depth 1` leaves out the history, which is large and which you do not need for a change. To only use the libraries, install them from npm: a clone is not needed.
 
 | Folder | What is in it |
 | --- | --- |
 | `packages/` | The seven libraries, each with its source, its lab and its tests |
 | `examples/` | Small apps that use the libraries as an outside project does |
 | `tooling/` | Scripts that all packages share |
-| `docs/` | Plans, records of past work, and the pictures the checks compare with |
+| `docs/` | Plans, records of past work, and the pictures that the READMEs show and the checks compare with |
 
 `webgpu-biome` uses the other six, and `webgpu-clusters` uses `webgpu-stage`. In the repository they use each other's source as it stands.
 

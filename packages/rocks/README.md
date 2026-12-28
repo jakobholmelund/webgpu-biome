@@ -2,12 +2,12 @@
 
 Rocks for [three.js](https://threejs.org) on WebGPU, in two ways:
 
-- **`webgpu-rocks`**: 14 kinds of rock made by rule (boulders, cliffs, fallen blocks, beds of cobbles), to scatter over a landscape.
-- **`webgpu-rocks/scanned`**: 41 finely modelled stones, outcrops, logs and stumps, to look at from a metre away. Two of them, `boulderRugged` and `fallenLog`, are photo scans of real things. The other 39 were modelled for this package, with surfaces made from AI-generated pictures.
+- **`webgpu-rocks/scanned`**: 41 finely modelled stones, outcrops, logs and stumps, to look at from a metre away.
+- **`webgpu-rocks`**: 14 kinds of rock made by rule (boulders, cliffs, fallen blocks, beds of cobbles), plainer, to scatter over a landscape.
 
-![A wall of basalt columns under a blue sky](https://raw.githubusercontent.com/jakobholmelund/webgpu-biome/main/docs/pictures/rocks.jpg)
+![A mossy boulder on a slope, with a smaller stone and cobbles beside it](https://raw.githubusercontent.com/jakobholmelund/webgpu-biome/main/docs/pictures/first-rock.jpg)
 
-This wall is of the second kind; see it at [biome.graphics](https://biome.graphics).
+Despite the name `scanned`, only two of the 41 are photo scans of real things: `boulderRugged` and `fallenLog`. The other 39, all three in this picture among them, were modelled for this package by a script, with surfaces made from AI-generated pictures.
 
 ```bash
 pnpm add webgpu-rocks three@^0.187.0
@@ -19,15 +19,78 @@ With Vite, tell the dev server to leave the package beside its files, and to loa
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  optimizeDeps: { include: ["three/webgpu", "three/tsl"], exclude: ["webgpu-rocks"] },
+  optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
+    exclude: ["webgpu-rocks"],
+  },
 });
 ```
 
-**Works in** browsers with WebGPU, on a computer. We test in Chrome. There is no WebGL fallback.
+**Works in** browsers with WebGPU, on a computer. It was tested in Chrome only. There is no WebGL fallback. Where the browser lacks the WebGPU feature `indirect-first-instance`, some rocks are not drawn.
 
 ## Your first rock
 
-A whole page's script: one granite boulder on a slope. [rock-on-slope](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/rock-on-slope) is a small app of its own with the same.
+A whole page's script, and the picture above is what it draws: a boulder, a stone and some cobbles on a slope.
+
+```ts
+import * as THREE from "three/webgpu";
+import { mix, mx_fractal_noise_float, positionWorld, smoothstep, vec3 } from "three/tsl";
+import { SCANNED, createScannedRocks, packScannedRocks } from "webgpu-rocks/scanned";
+
+const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: false, reversedDepthBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.3;
+document.body.style.margin = "0";
+document.body.append(renderer.domElement);
+await renderer.init();
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#c4d3d8");
+scene.fog = new THREE.Fog("#c4d3d8", 8, 45);
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 600);
+camera.position.set(-1.2, 1.3, 4.6);
+camera.lookAt(0.25, 0.6, 0);
+
+// Your ground's height, twice: in JavaScript, to stand the stones on it, and in TSL, to bank earth up at their feet.
+const slope = 0.15;
+const heightAt = (x: number, _z: number) => slope * x;
+const earth = vec3(0.075, 0.065, 0.035);
+
+const assets = [SCANNED.boulderErratic, SCANNED.stoneAngular, SCANNED.cobbles];
+const instances = packScannedRocks([
+  { x: 0, z: 0, asset: SCANNED.boulderErratic, yaw: 0.6, moss: 1.1 },
+  { x: 1.5, z: 0.5, asset: SCANNED.stoneAngular, yaw: 2 },
+  { x: -0.7, z: 1.5, asset: SCANNED.cobbles, yaw: 1 },
+], assets, heightAt); // each laid along the slope and let down into it
+const rocks = createScannedRocks({ assets, instances, world: { ground: (xz) => xz.x.mul(slope), soil: () => earth } });
+rocks.environment.sun.set(-0.5, 0.7, 0.5).normalize(); // towards the sun
+rocks.environment.litter = 0.2; // few fallen leaves in the open
+scene.add(rocks.object);
+
+// A plain meadow, with bare earth close to the boulder.
+const xz = positionWorld.xz;
+const grain = mx_fractal_noise_float(xz.mul(40), 3).mul(0.3).add(1);
+const material = new THREE.MeshBasicNodeMaterial();
+material.colorNode = mix(earth, vec3(0.17, 0.18, 0.075), smoothstep(0.9, 2, xz.length().add(mx_fractal_noise_float(xz.mul(3), 3).mul(0.4)))).mul(grain);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), material);
+ground.rotation.z = Math.atan(slope);
+scene.add(ground);
+
+await rocks.ready; // the shapes and pictures are in
+renderer.setAnimationLoop(() => {
+  rocks.update(renderer, camera); // before each render
+  renderer.render(scene, camera);
+});
+// When you are done with it: rocks.dispose()
+```
+
+The names of all 41, and what else can be set, are [below](#the-41-to-look-at-closely).
+
+## Rocks made by rule
+
+These have no model to load: each stone is worked out from its kind and its seed. They are plainer close to, and suit a hillside seen from a few metres and on. A whole page's script again, with one granite boulder; [rock-on-slope](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/rock-on-slope) is a small app of its own with the same.
 
 ```ts
 import * as THREE from "three/webgpu";
@@ -36,6 +99,7 @@ import { ROCK_SPECIES, createRocks, packRocks } from "webgpu-rocks";
 const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: false, reversedDepthBuffer: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -69,8 +133,6 @@ renderer.setAnimationLoop(() => {
 // When you are done with it: rocks.dispose()
 ```
 
-A page that draws a smaller picture and scales it up gives its height too: `rocks.update(renderer, camera, pictureHeight)`, for the scanned rocks as well.
-
 What each placement field does:
 
 | Field | Meaning | Default |
@@ -86,7 +148,7 @@ What each placement field does:
 
 `readRock(instances, i)` reads a row back as named fields.
 
-## Your own species
+### Your own species
 
 A species is plain data, so a preset is a JSON file of one (or a list of up to 16). Start from a shipped one in the lab, change it, and export it:
 
@@ -111,28 +173,18 @@ const rocks = createRocks({ instances: packRocks([{ x: 0, z: 0, species: 0 }], s
 
 The lab's MCP server (`webgpu-rocks` in the repository's `.mcp.json`) lets an assistant do the same: `list_rock_species`, `get_rock_species`, `validate_rock_preset`, `preview_rock_preset` (shown in the open lab) and `capture_rock_views` (pictures of the asked views, with the reference plate if asked). It checks a preset with the same `parseRockSpecies` before sending it, and the lab's dev server checks it again.
 
-## The contract
+### Many of them
 
-- **Placements** are packed rows of `ROCK_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packRocks` writes them from named fields (aligning cliffs downslope when `yaw` is omitted on a slope); `scatterRocks` writes them for large scenes; `courseRocks` packs several places into one buffer and gives each place's list of rows, for `rocks.showRocks(which)` to show one of them. `rocks.setInstances(instances, species?)` replaces them all, and `rocks.moved()` says that you changed rows yourself.
-- **Unified pipelines & memory.** `createRocks` runs 2 compute passes (`rocks-reset`, `rocks-cull`) and 2 unified indirect multi-draw render meshes (`rocks-mesh`, `rocks-depth`) across 2 LOD tiers, 4 lithology cliff shapes (`bedded`, `foliated`, `columnar`, `massive`), and seeded variants (`variants?: number`). Vertex attributes (`normal`, `uv`, `aRockPart`, 16-bit indices) use half precision by default (`vertices?: "half" | "full"`), and CPU staging arrays/pixels are released on GPU upload. Call `createRocksStandIn(options)` to precompile identical render shaders ahead of scene population.
-- **Looks, runtime styles & presets.** `look?: "stylized" | "painterly" | "sculpted" | "real"` (default `"real"`) selects initial shading constants in `rocks.style`, which can be mutated each frame and checked with `checkRockStyle`. `ROCK_PRESETS` (`desktop`, `phone`) and `applyRockPreset(rocks, preset)` tune `detail` (`rangeScale`, `densityScale`, `minScreenPx`, `lodDistance`). The lab exposes `#look-seg` (`?look=`) and `#preset-seg` (`?preset=`).
-- **CPU collision.** `extractRockTrianglesCpu` and `createRockCollider` provide deterministic `heightAt`, `querySphere`, and `raycast` queries over placed outcrops, cliffs, and talus matching the GPU vertex placement.
-- **World** hooks are TSL functions of a place, and each one is optional. `ground(xz)` is the terrain height, which gives each stone a soil-and-moss collar where it meets the ground. `sun`, `sky`, and `tint` let a host's shade and canopy darken the rock. `air` applies the host's haze.
-- **Environment** (`rocks.environment`) holds the sun direction and tints, moss, lichen, wetness, snow, and water level.
-- **Scatter.** `scatterRocks({ ... })` places outcrops, cliff contours, talus feet, or streambeds on a site sampler you provide. It returns the packed `instances` and two 1 m grids: `rockCoverGrid`, where rock covers the ground, and `haloGrid`, the moisture and shelter around boulders and cliffs. The rendering library does nothing with either grid. A host decides what they mean: [webgpu-biome](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome) keeps grass off covered cells and favours ferns in the halo.
-- **Depth.** `rocks.depthGroup` holds matching hulls of the cliffs and erratics for a host's depth or occlusion prepass.
+- **A landscape.** `scatterRocks({ ... })` places outcrops, cliffs, the fallen blocks at their feet, or stream beds, from a function of yours that says what each spot is like. It also returns two grids of 1 m squares: `rockCoverGrid`, where rock covers the ground, and `haloGrid`, the damp and shelter round it. The library does nothing with them; [webgpu-biome](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome) keeps grass off the first and puts ferns in the second.
+- **Your ground.** `world` takes functions in TSL, each of them optional: `ground(xz)` is the terrain's height, `sun`, `sky` and `tint` let your shadows and trees darken the rock, and `air` lays your haze over it.
+- **The weather.** `rocks.environment` holds the sun, moss, lichen, wetness, snow and the water level. Set them at any time.
+- **Something to stand on.** `createRockCollider` answers how high the rock is at a place, whether a ball touches it, and where a ray meets it.
 
-## Pictures
+[How it works, and the rest of the settings](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/rocks/docs/DETAILS.md): the packed rows, moving and replacing rocks, levels of detail, the four looks, depth passes.
 
-Granite, slate, sandstone, limestone, basalt and moss each have two pictures in `assets/`, colour and relief, 12 in all. They are made from AI-generated ones; `ASSETS.md` lists them. They are fetched and decoded once per page, into two `DataArrayTexture`s that every `createRocks` instance shares. The last instance to be disposed disposes them, and an instance made after that has them made again from the decoded pixels, with no second fetch. Anything else drawn with them, such as a host's ground, holds them the same way through `acquireRockScanArrays()` and its `release()`. Until they arrive, rocks draw with flat placeholders. `rocks.ready` settles when the pictures are in, and `scans: false` skips loading them.
+## The 41 to look at closely
 
-The pictures are found with `new URL("./assets/…", import.meta.url)`, which a bundler's production build follows. Vite's dev server needs the lines [above](#webgpu-rocks).
-
-To rebuild them from their sources, run `node packages/biome/tools/scans/build.mjs --only rocks`, which writes them here.
-
-## Rocks and dead wood to look at closely
-
-`webgpu-rocks/scanned` has 41 things in three sets. (Despite the name, only `boulderRugged` and `fallenLog` are photo scans.) It is a subpath of its own, so a page that does not import it ships none of its pictures.
+`webgpu-rocks/scanned` is a part of its own, so a page that does not import it ships none of its pictures.
 
 | Set | What is in it |
 | --- | --- |
@@ -169,14 +221,19 @@ const [x, z] = createScannedCollider(instances, assets).push(0.5, 0.2, 0.3, heig
 console.log(x, z);
 ```
 
-- **Drawing.** One buffer holds every kind, one compute pass culls and picks one of four levels by how far each lies from the full shape in dots of the picture (`detail.tolerance`, default 1), and one indirect call draws them all. Normals are kept in the thing's own axes and shared by all levels, so a change of level changes the outline by under a dot and the shading not at all.
-- **Moss, lichen, leaves, wet.** Moss grows by the baked hollows, what faces up, how near the ground is, slow noise, and where the model itself wore some; it has its own relief and stands off the stone. `environment` scales each; a placement's `moss` scales it for one stone. At `waterLevel` a ragged dark band shines.
-- **The foot.** Where a thing goes into the ground, leaves and soil bank up on it. `world.soil(xz, leaves)` gives your ground's own colour for that, and `bed` in a placement says how high.
-- **Shadows.** `rocks.setShadowPass(true)`, `update`, render your shadow map, `setShadowPass(false)`: depth only, and coarser by `detail.shadowTolerance`.
-- **Around them.** `scannedCover(instances, assets, area)` gives the ground they take (no grass) and a halo of shelter (ferns, darker soil). `strewScanned` and `scannedGroup` lay them out from a seed.
-- **Memory.** Each sheet is two 1024 px layers, 11 MB on the card with its mips; `pictureSize: 512` takes a quarter. Only the `assets` you pass are fetched.
+- **Moss, lichen, leaves, wet.** Moss grows in the hollows, on what faces up and near the ground. `rocks.environment` sets how much there is of each, for all of them; a placement's `moss` sets it for one stone. Below `waterLevel` the stone is wet, with a dark band along the edge.
+- **The foot.** Leaves and earth bank up where a thing goes into the ground. `world.soil(xz, leaves)` gives your ground's own colour for that, and `bed` in a placement says how high.
+- **Shadows.** `rocks.setShadowPass(true)`, `rocks.update(...)`, draw your shadow map, `rocks.setShadowPass(false)`.
+- **Around them.** `scannedCover(instances, assets, area)` says which ground they take (no grass there) and where it is sheltered (ferns, darker earth). `strewScanned` and `scannedGroup` lay them out from a seed.
+- **Memory.** A thing's pictures take 11 MB on the graphics card, and some things share theirs; `pictureSize: 512` takes a quarter of that. Only the `assets` you pass are fetched.
 
-Each thing's `credit` says where it came from: photo scans from [Poly Haven](https://polyhaven.com) (CC0), or models made here by a script, with skins from AI-generated pictures. `ASSETS.md` has the list. To bake them again: `tools/scanned/bake.py` (Blender, offline).
+Either kind of rock in a page that draws a smaller picture and scales it up: give that picture's height too, `rocks.update(renderer, camera, pictureHeight)`.
+
+Each thing's `credit` says where it came from: the two photo scans from [Poly Haven](https://polyhaven.com) (CC0), the models made here by a script. [ASSETS.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/rocks/ASSETS.md) has the list.
+
+![A wall of basalt columns under a blue sky](https://raw.githubusercontent.com/jakobholmelund/webgpu-biome/main/docs/pictures/rocks.jpg)
+
+This wall is built of `basaltColumns`; walk up to it in the desert at [biome.graphics](https://biome.graphics).
 
 ## With the other libraries
 

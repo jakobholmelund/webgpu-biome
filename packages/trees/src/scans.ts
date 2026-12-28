@@ -1,4 +1,4 @@
-// The realistic look's photographs: scanned bark and leaves (assets/, made by tools/scans from CC0 scans, or
+// The realistic look's pictures: bark and leaves (assets/, made by tools/scans from CC0 scans, or
 // from generated pictures where no scan exists; assets/SOURCES.md says which), which species wears which,
 // and loading them.
 //
@@ -84,7 +84,7 @@ export type SprayKind =
 
 export const SPRAY_KINDS: readonly SprayKind[] = ["alternate", "opposite", "hanging", "weeping", "sprays", "tufts", "pinnate", "fan", "whole"];
 
-/** The realistic look's photographs for a species. */
+/** The realistic look's pictures for a species. */
 export interface ScanLook {
   /** Its bark: the set (assets/scans.json) and how much bigger or smaller its pattern is than the scan's (1). */
   bark: string;
@@ -296,7 +296,7 @@ export function bloomShare(look: ScanLook, day: number | null, bloom: number): n
   return year[year.length - 1][1];
 }
 
-/** The photographs each of the library's species wears, by name. */
+/** The pictures each of the library's species wears, by name. */
 export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   Oak: { bark: "oak", barkGrow: 2.4, leaves: "oak", leafCm: 11, spray: "alternate", perSpray: 9 },
   // (The plane's leaf on its long stalk: some 16 cm of blade.)
@@ -571,7 +571,7 @@ export function nearCardHalf(look: ScanLook): number {
 /** Where the pictures are by default: beside this module in the package (assets/), unless a host says. */
 let assetBase: string | null = null;
 /**
- * Fetch the photographs from `base` (a folder holding bark/ and leaves/, as assets/ does) instead of from
+ * Fetch the pictures from `base` (a folder holding bark/ and leaves/, as assets/ does) instead of from
  * beside the package: for a host whose bundler moves the package's modules away from its files. The default
  * for trees made without a `base` of their own (`scanSource`); one made with its own keeps to it.
  */
@@ -586,7 +586,7 @@ export function setScanBase(base: string | null): void {
 export interface ScanSource {
   /** A file of assets/ at `path` there; `here` its URL beside the package. */
   asset(path: string, here: string): string;
-  /** A photograph's URL: a bark set's or a leaf sheet's colour or surface. */
+  /** A picture's URL: a bark set's or a leaf sheet's colour or surface. */
   picture(kind: "bark" | "leaves", id: string, map: "albedo" | "normal"): string;
 }
 
@@ -631,7 +631,7 @@ export function assetUrl(path: string, here: string): string {
 /**
  * The pictures fetched, by URL and size: two sets of trees fetching from two places share none. One being fetched
  * is shared by all that ask for it meanwhile; once it came, it is held only as long as something else holds it (a
- * set of trees drawing its textures from it): a page drawing one course's trees keeps none of the photographs
+ * set of trees drawing its textures from it): a page drawing one course's trees keeps none of the pictures
  * (26 of them, 4 MB each, decoded) once its textures are on the graphics card, and fetches them again for another.
  */
 const loaded = new Map<string, Promise<Pixels> | WeakRef<Pixels>>();

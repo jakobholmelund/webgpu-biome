@@ -1,6 +1,8 @@
 # How the grass is drawn
 
-What each drawing option does, how to switch it, and what it needs. The measurements behind them are in [LIVING_FIELDS.md](../LIVING_FIELDS.md). Back to the [README](../README.md).
+What each drawing option does, how to switch it, and what it needs. The timings we have are in [LIMITS.md](LIMITS.md#timings). Back to the [README](../README.md).
+
+Only `livingFields: true` is meant for everybody. The parts under the headings after *Distance, transitions and presets* are off by default. Most were made for close-mown turf looked at from near by, and each costs shader code and textures.
 
 - [Living Fields](#living-fields)
 - [Distance, transitions and presets](#distance-transitions-and-presets)
@@ -49,13 +51,13 @@ Omitting `livingFields` gives the plain drawing.
   keep their cut height. Capped stands also keep their lean.
 - **Seed heads** (`seedHeads`) use `Species.seedShape`, under *Leaf* in
   the lab. Choose `panicle` for open branches, `spike` for a narrow ear,
-  `plume` for soft sprays or `cotton` for pale tufts. Existing species
-  without a shape read as `plain`. Keep `seedHead` and `seedShare` above
+  `plume` for soft sprays or `cotton` for pale tufts. A species
+  without a shape is drawn `plain`. Keep `seedHead` and `seedShare` above
   zero on a pointed leaf. Only the tallest flowering shoots open in the
   field, as the head spans 10 to 22 pixels. The last segment spreads
   into a cutout that bends with the stalk. Four generated 64 × 256
   layers add 256 KiB to the leaf texture array. The 16 slots for host
-  pictures remain available. Painted leaves keep their own outline.
+  pictures stay free. Painted leaves keep their own outline.
 - **Smooth transitions** (`smoothTransitions`) fade width and sample coverage
   as each plant nears its own distance cutoff. Tall grass keeps its height
   during the fade. The 84 m horizon layer leaves the width of closer tufts
@@ -91,8 +93,7 @@ Omitting `livingFields` gives the plain drawing.
 
 After `await grass.countDrawn(renderer)`, `grass.stats.bladeTriangles`
 reports the camera's submitted leaf and tuft triangles. This readback
-is for profiling and can stay out of the frame loop. See the
-[benchmark and motion checks](../LIVING_FIELDS.md) for the measurements.
+is for profiling and can stay out of the frame loop.
 
 ## Distance, transitions and presets
 
@@ -131,7 +132,6 @@ coverage falls. Tufts take over sooner on sparse rough. The ground
 keeps a filtered grain through the far-ground cache's transition. Both
 layers use the existing noise texture. The extra overlap can draw
 more of the allocated plants, especially at low camera angles.
-See the [distance checks](../LIVING_FIELDS.md#rough-at-distance).
 
 The optional asset is a deflated pair of 512 × 512 RGBA8 layers.
 To rebuild from two square overhead images, run
@@ -162,7 +162,6 @@ pixels of projected width above each plant's folded-blade threshold
 and fades out from 45 cm to 1.1 m. The shader reuses the same vertices,
 shadow map and passes. The runtime switch leaves the extra shader
 instructions compiled. Omit the construction option to exclude them.
-See [reference photos and measurements](../LIVING_FIELDS.md#macro-realism).
 
 ### Turf detail
 
@@ -200,7 +199,7 @@ directional line. Keep `look.edgeWobble` at zero and `look.mown`
 enabled for the sharp line in the distant cache with a mower source.
 Mixed maps resolve their own vegetation and omit the line. The lighting
 uses local height and sun direction. Terrain shadows and individual
-blade shadow maps remain independent. See the [lab measurements](../LIVING_FIELDS.md#mowing-edges).
+blade shadow maps remain independent.
 
 ## Course Scale
 
@@ -284,8 +283,7 @@ export function stripedLawn(options: GrassOptions) {
   `await grass.bakeCanopy(renderer)`. This does not fill the
   view-dependent clipmap extents until the first enabled update.
 
-See the [Course Scale measurements](../LIVING_FIELDS.md#mowing-heights-at-cut-lines)
-for costs and limitations.
+[LIMITS.md](LIMITS.md#timings) says what it saves.
 
 ## Ground Truth
 
@@ -314,8 +312,6 @@ history after a switch if the host accumulates frames.
 - **Lighting.** Cut blades gain backlit tips, green bounce near the
   roots, contact shade and narrower wet highlights. Nearby objects
   registered with `setThings` darken both shoots and ground.
-
-See [paired timings and motion checks](../LIVING_FIELDS.md#ground-truth).
 
 ## Stillwater
 
@@ -369,7 +365,6 @@ The latest 12 strokes persist in world space. Compression recovers
 over 1.1–3.5 seconds depending on wetness. Wiped dew fades over four
 minutes. A stroke with `damage` keeps its exposed soil until replaced,
 cleared with `grass.setImprints([])` or reset with `grass.moved()`.
-See [the timings and motion checks](../LIVING_FIELDS.md#stillwater).
 
 ## Where its light and wind come from
 

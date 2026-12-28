@@ -1,6 +1,6 @@
 # Limits
 
-What the grass does not do, and how far each part goes. Back to the [README](../README.md).
+What the grass does not do, how far each part goes, and [the timings](#timings) we have. Back to the [README](../README.md).
 
 - **Light.** Leaves are unlit materials, coloured in the compute pass by a
   sun tint and a shade tint. three's own lights and shadows do nothing to
@@ -101,13 +101,8 @@ What the grass does not do, and how far each part goes. Back to the [README](../
   the sun, and takes some of the sky from what stands beside it. It knows nothing of the terrain's own slopes or of trees: a host hands those in through `world.sun` and `world.sky`. three's lights and shadow maps do nothing here. The shadow is five steps long (1.2 m),
   so the tallest grass at the lowest sun is cut short.
 - **A specimen's wind.** It sways on a plain sine, not the field's gusts.
-- **Cost on anything but one machine.** *Measure* in the lab times the
-  graphics card's own passes over five fixed views. On an Apple M-series
-  laptop at 2,048 by 1,536, a frame of grass and ground is 7 to 13 ms:
-  under 1 ms of compute, about 2 ms of ground, the rest leaves. Two runs
-  differ by up to a fifth. Only plants that grow and are in view are drawn
-  (the compute pass compacts them and counts them into the draw's own arguments). No phone and no
-  other card has been measured.
+- **Cost on anything but Apple laptops.** The [timings](#timings) below are all there is. No other
+  graphics card and no phone has been measured.
 - **The near squares' leaves.** Close to the ground three finer squares of
   leaves switch on (2, 5 and 10 mm apart, a mown sward's own density) and
   off again as the eye rises. A species' density above 1 (more leaves to
@@ -116,3 +111,22 @@ What the grass does not do, and how far each part goes. Back to the [README](../
   a half up. Lower, the host must aim them at the foreground (`lookAt`), as
   the lab does; inside grass taller than the eye it is a thicket of broad
   leaves.
+
+## Timings
+
+One frame of grass and its ground, nothing else in the picture. All were taken on Apple laptops, so read them as what costs more than what, not as what your page will take. The eye matters most: close to tall grass costs far more than standing over it.
+
+**The plain drawing**, on an Apple M-series laptop at 2,048 × 1,536: 7 to 13 ms over five fixed views. Under 1 ms of that is compute and about 2 ms is ground; the rest is leaves. Two runs differ by up to a fifth. These are the graphics card's own times, from *Measure* in the lab.
+
+**With `livingFields: true`**, on an Apple M3 Max in Chrome without a window, at 1,280 × 720, on flat ground with one species, in still air. Each figure is the median of ten batches of 40 frames, timed until the graphics card was done. `desktop` and `phone` are the two presets; both ran on that same computer.
+
+| Grass, and where the eye is | `desktop`, plain | `desktop`, Living Fields | `phone`, plain | `phone`, Living Fields |
+| --- | ---: | ---: | ---: | ---: |
+| `rough`, 45 cm up | 9.97 ms | 5.51 ms | 4.01 ms | 3.02 ms |
+| `fescueInSeed`, 45 cm up | 10.25 ms | 5.90 ms | 4.10 ms | 2.95 ms |
+| `hayMeadow`, 45 cm up | 10.24 ms | 9.50 ms | 3.62 ms | 3.43 ms |
+| `rough`, 1.7 m up | 3.22 ms | 2.78 ms | 2.45 ms | 2.31 ms |
+| `fescueInSeed`, 1.7 m up | 2.40 ms | 2.69 ms | 2.15 ms | 2.21 ms |
+| `hayMeadow`, 1.7 m up | 3.26 ms | 3.25 ms | 2.24 ms | 2.09 ms |
+
+**With `courseScale`**, on the same computer at 1,920 × 1,080, over a large mown ground. The camera flies 16 m up, 100 frames, and the figure is the median of five flights: 5.49 ms a frame without it, 1.43 ms with it.

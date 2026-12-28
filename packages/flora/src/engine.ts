@@ -71,6 +71,7 @@ import { type FloraPoolRecipe, type FloraVariantSet, floraPoolFromRecipe } from 
 import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
 import { type HerbLayer, createHerbLayer, herbHabitsOf } from "./herbLayer.ts";
 import { type FloraQualityTier, resolveFloraQualityScan } from "./presets.ts";
+import { warnOfLostDraws } from "./lostDraws.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
 import { FLORA_ARCHETYPES, type FloraArchetype, type FloraSpecies, MAX_FLORA_SPECIES, SEASON_CODE } from "./species.ts";
@@ -232,7 +233,7 @@ export interface FloraOptions {
   /** Rendering look preset (`"stylized" | "painterly" | "sculpted" | "real"`, default `"real"`). */
   look?: FloraLook;
   /**
-   * Ferns cut from photographed leaflets, and a foxglove of modelled leaves and bells, in place of the simple shapes of
+   * Ferns cut from pictures of leaflets, and a foxglove of modelled leaves and bells, in place of the simple shapes of
    * 0.4 (default `false`: a scene made with those keeps its picture). For the realistic look alone: beside the drawn
    * looks' broad shapes the fine ones stand thin and dark.
    */
@@ -3253,6 +3254,7 @@ export function createFlora(options: FloraOptions): Flora {
     update(renderer, camera, timeS, pictureHeight) {
       if (disposed) return;
       toCard.sweep(renderer);
+      warnOfLostDraws(renderer, drawArgs.array);
       Object.assign(detail, resolveFloraDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
       uLodDist.value = detail.lodDistance;

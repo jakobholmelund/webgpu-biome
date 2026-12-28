@@ -1,19 +1,22 @@
 # Trees for Blender, Godot, Unity, Unreal and other engines
 
-A tree grown by Cambium can leave this library as a `.glb`, the file every 3D program and game engine opens: its wood
-as a mesh with the photographed bark, its crown as cards with its own leaves drawn on them, at four levels of detail,
-and the numbers a wind shader needs. One shape is one tree at rest, in metres, y up, its foot at the origin.
+A tree grown by Cambium can leave this library as a `.glb`, the file most 3D programs and game engines open. It has the
+wood as a mesh with its bark, the crown as cards with the tree's own leaves on them, four levels of detail, and the numbers
+a wind shader needs. A file holds one tree at rest, in metres, y up, its foot at the origin. Back to the
+[README](../README.md).
 
-What the library draws of a tree while it runs stays here: moss, rain, its own wind, the seasons going by. A file holds one
-day of the year.
+Moss, rain, the wind and the change of the seasons are drawn by the library as it runs, and do not come along. A file holds
+one day of the year.
 
-`webgpu-biome` takes its plants, rocks and grounds away in the same way, and its studio (`/lab/studio.html`) has all of them
-on one page: see [its README](../../biome/README.md#taking-things-away).
+**55 of the 59 species can be exported.** The four palms cannot, because their crowns are made in another way;
+`exportTreeGlb` says so. Nor can trees of the two older growers, or a pack baked without its sprays.
 
-**Palms cannot be exported.** They have no sprays to draw a crown from, and `exportTreeGlb` says so. Nor can trees of the
-older growers, or a pack baked without its sprays.
+`webgpu-biome` exports plants, rocks and grounds in the same way: see
+[its README](../../biome/README.md#taking-things-away). [The studio](https://biome.graphics/studio) has them on one page.
 
 ## From the command line
+
+In a clone, from `packages/trees`:
 
 ```sh
 node tools/cook-trees.mjs ...                                  # bakes a pack: LOADING.md, "Baking a set of shapes"
@@ -23,10 +26,10 @@ node tools/export-glb.mjs forest.ctrees --all --out trees/     # every shape
 ```
 
 Each level is a file of its own: `oak.glb` is the tree at its best, then `oak_LOD1.glb`, `oak_LOD2.glb` and
-`oak_LOD3.glb`. The tool is in the repository, not in the npm package, and needs `ffmpeg` on the path, which reads the
-photographs.
+`oak_LOD3.glb`. The tool is in the repository, not in the npm package, and needs `ffmpeg` on the path to read the
+pictures of bark and leaves.
 
-| Option | |
+| Option | What it does |
 | --- | --- |
 | `--shape N`, `--all` | which of the pack's shapes |
 | `--out` | a file, or a folder |
@@ -92,7 +95,7 @@ Where a level's triangles cannot follow wood that thin, the thinnest goes first 
 
 Two spare sets of picture coordinates hold four numbers a vertex, each from 0 to 1:
 
-| | | |
+| Where | What | From 0 to 1 |
 | --- | --- | --- |
 | `TEXCOORD_1` x | sway of the whole tree | 0 at its foot, 1 at its top |
 | `TEXCOORD_1` y | sway of its branch | 0 at the trunk, 1 at the end of the longest |
@@ -139,8 +142,8 @@ a film use `--leaves mesh`.
 ## Godot
 
 Tested in 4.6, as far as it goes without a window: every level imports without an error or a warning, with its pictures,
-cut-outs (alpha scissor 0.5), vertex colour as albedo, tangents and both sets of wind numbers. **How it looks there has
-not been looked at.** Drop the files in the project. `TEXCOORD_1` is `UV2`, and `TEXCOORD_2` is `CUSTOM0.xy`. Godot also
+cut-outs (alpha scissor 0.5), vertex colour as albedo, tangents and both sets of wind numbers. **Nobody has looked at how it
+looks there.** Drop the files in the project. `TEXCOORD_1` is `UV2`, and `TEXCOORD_2` is `CUSTOM0.xy`. Godot also
 makes levels of its own from each mesh, which thins a crown: turn off *Generate LODs* in the import settings of `LOD1` to
 `LOD3`, and change between the four with each node's *Visibility Range*. In a shader of your own add
 `BACKLIGHT` for light through the leaves.

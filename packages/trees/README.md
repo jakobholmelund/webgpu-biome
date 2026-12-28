@@ -2,7 +2,7 @@
 
 Trees for three.js on WebGPU, written in TSL. 59 species, from a gorse bush to a Douglas fir, are grown from botanical data: every shape has a trunk, limbs, twigs and leaves of its own, and trees of a kind share a few shapes. A compute pass picks the trees in view and draws near ones as wood and leaves, far ones as pictures of themselves. Wind, season, rain and snow are inputs you set.
 
-![A beech and a Scots pine on a meadow, drawn by the code below](./docs/images/readme-trees.webp)
+![A beech and a Scots pine on a meadow, drawn by the code below](https://raw.githubusercontent.com/jakobholmelund/webgpu-biome/main/packages/trees/docs/images/readme-trees.webp)
 
 It imports only `three`. The picture is what the first sample below draws.
 
@@ -13,18 +13,28 @@ pnpm add webgpu-trees three@^0.187.0
 pnpm add -D @types/three@^0.187.0   # for TypeScript
 ```
 
-`three` is a peer dependency, r187. The bark and leaf pictures come with the package and are found with `new URL("../assets/...", import.meta.url)`, which a production build follows. Vite's dev server moves the module away from them unless you say so:
+`three` is a peer dependency, r187.
 
-```ts
-// vite.config.ts
+With Vite, tell the dev server to leave the package beside its files (without this the trees have no bark), and to load three.js once only, in `vite.config.js`:
+
+```js
 import { defineConfig } from "vite";
 
-export default defineConfig({ optimizeDeps: { exclude: ["webgpu-trees"] } });
+export default defineConfig({
+  optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
+    exclude: ["webgpu-trees"],
+  },
+});
 ```
+
+A production build needs nothing: it follows the `new URL("../assets/...", import.meta.url)` by which the bark and leaf pictures are found.
+
+**Works in** browsers with WebGPU, on a computer. It was tested in Chrome only. There is no WebGL fallback.
 
 ## Your first trees
 
-A Scots pine and a beech in a meadow. This is a whole page's script. [examples/one-tree](../../examples/one-tree) is a project you can run.
+A Scots pine and a beech in a meadow. This is a whole page's script. [examples/one-tree](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/one-tree) is a project you can run.
 
 ```ts
 import * as THREE from "three/webgpu";
@@ -163,7 +173,7 @@ For many trees, `scatterTrees` lays them out from a seed, a spacing and your ter
 | Pacific madrone | *Arbutus menziesii* | broadleaf | 14 | 6.4 | 10 to 38 |
 | Grey willow | *Salix cinerea* | shrub | 3.6 | 2.7 | 2 to 10 |
 
-A species is plain data, so you can copy a row and change it. [GROWING.md](./docs/GROWING.md#what-a-species-says) explains the fields, and [MORPHOLOGY.md](./docs/MORPHOLOGY.md) gives the botanical sources behind them.
+A species is plain data, so you can copy a row and change it. [GROWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/GROWING.md#what-a-species-says) explains the fields, and [MORPHOLOGY.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/MORPHOLOGY.md) gives the botanical sources behind them.
 
 ## Main options
 
@@ -173,7 +183,7 @@ Given to `createTrees` or `createTreesAsync`. The second grows the trees in a wo
 | --- | --- | --- |
 | `look` | `"real"`, `"stylized"`, `"painterly"` or `"sculpted"`. | `"stylized"` |
 | `growthModel` | `"cambium"` simulates growth year by year. `"seasonal"` and `"classic"` are the older growers. | `"classic"` |
-| `variants` | How many shapes are grown per species. Trees of a kind share them. | See [DRAWING.md](./docs/DRAWING.md) |
+| `variants` | How many shapes are grown per species. Trees of a kind share them. | See [DRAWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/DRAWING.md) |
 | `world` | Your scene's hooks in TSL: `sun`, `ground`, `air`, `windShelter` and more. | Open, flat ground |
 | `scans` | `false` loads no pictures. `{ base: "/where/" }` loads them from your own folder. | The package's `assets/` |
 | `cooked`, `shapes` | Shapes grown beforehand, so nothing grows in the page. | None |
@@ -193,31 +203,31 @@ Given to `createTrees` or `createTreesAsync`. The second grows the trees in a wo
 ## What it costs
 
 - **Download.** `assets/` is 36 MB on disk. A page fetches only the pictures its species wear, but a bundler copies the whole folder into your build.
-- **Growing.** Cambium trees take time to grow. For a page that must start fast, grow them once with `cookTrees` and ship the file. A mature oak with its meshes is 14.5 MB, 3.9 MB with the package's own `squeezeCookedTrees`. See [LOADING.md](./docs/LOADING.md#baking-a-set-of-shapes).
-- **Drawing.** Many detailed trees near the camera are the expensive case. In a woodland meadow of 950 trees at 1600 x 900 on an Apple M3 Max, `trees.detail.twigReach = 0.7` took a frame from 23.4 ms to 19.8 ms. That is the whole scene, not the trees alone.
+- **Growing.** Cambium trees take time to grow. For a page that must start fast, grow them once with `cookTrees` and ship the file. A mature oak with its meshes is 14.5 MB, 3.9 MB with the package's own `squeezeCookedTrees`. See [LOADING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/LOADING.md#baking-a-set-of-shapes).
+- **Drawing.** Many detailed trees near the camera are the expensive case. `trees.detail.twigReach`, from 0.05 to 1, says how far their full twigs reach: set it lower in a dense wood. The trees have not been timed alone. Frame times of whole scenes with them are in [webgpu-biome's README](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome#levels-of-detail), from the one computer that has been measured, an Apple M3 Max.
 
-No other graphics card has been measured. Measure your own scene on the machines you care about.
+Measure your own scene on the machines you care about.
 
 ## With the other packages
 
-- **Grass**: give [webgpu-grass](../grass) the trees' shade with `world: { sun: (xz) => trees.sunAt(xz) }`. Its README has [a complete page with both](../grass/README.md#with-trees).
-- **Rocks and undergrowth**: [webgpu-rocks](../rocks) and [webgpu-flora](../flora) are used the same way. [examples/woodland-by-hand](../../examples/woodland-by-hand) puts all four together.
-- **A whole landscape**: [webgpu-biome](../biome) places trees, grass, rocks and flora for you from a recipe.
-- **Other engines**: `exportTreeGlb` writes a tree with its levels of detail as `.glb` files. Palms cannot be exported yet. See [EXPORT.md](./docs/EXPORT.md).
+- **Grass**: give [webgpu-grass](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/grass) the trees' shade with `world: { sun: (xz) => trees.sunAt(xz) }`. Its README has [a complete page with both](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/README.md#with-trees).
+- **Rocks and undergrowth**: [webgpu-rocks](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/rocks) and [webgpu-flora](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/flora) are used the same way. [examples/woodland-by-hand](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/woodland-by-hand) puts all four together.
+- **A whole landscape**: [webgpu-biome](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome) places trees, grass, rocks and flora for you from a recipe.
+- **Other engines**: `exportTreeGlb` writes a tree with its levels of detail as `.glb` files. It takes 55 of the 59 species: the four palms cannot be exported yet. See [EXPORT.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/EXPORT.md).
 
 ## More
 
 | Document | What is in it |
 | --- | --- |
-| [LOADING.md](./docs/LOADING.md) | Growing in a worker, stand-ins, cooked trees, changing the trees |
-| [GROWING.md](./docs/GROWING.md) | What a species says, the three growers, palms, stands |
-| [DRAWING.md](./docs/DRAWING.md) | Looks, seasons, wind, levels of detail, foliage modes, what is left out |
-| [TREE_FEET.md](./docs/TREE_FEET.md) | Trunk feet and roots as numbers, for collision |
-| [EXPORT.md](./docs/EXPORT.md) | `.glb` export for Blender, Godot, Unity, Unreal and three.js |
-| [LAB.md](./docs/LAB.md) | The lab: `pnpm lab:trees` in the workspace, then http://localhost:5173/lab/ |
+| [LOADING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/LOADING.md) | Growing in a worker, stand-ins, cooked trees, changing the trees |
+| [GROWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/GROWING.md) | What a species says, the three growers, palms, stands |
+| [DRAWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/DRAWING.md) | Looks, seasons, wind, levels of detail, foliage modes, what is left out |
+| [TREE_FEET.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/TREE_FEET.md) | Trunk feet and roots as numbers, for collision |
+| [EXPORT.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/EXPORT.md) | `.glb` export for Blender, Godot, Unity, Unreal and three.js |
+| [LAB.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/LAB.md) | The lab: `pnpm lab:trees` in the workspace, then http://localhost:5173/lab/ |
 
 The workspace's `.mcp.json` also lists an MCP server, `webgpu-trees`, that lets an assistant work with the open lab.
 
 ## Licence
 
-The code is MIT ([LICENSE](./LICENSE)). The bark and leaves are made from AI-generated pictures, plus bark and leaf scans from ambientCG and Poly Haven. Each is listed with its source and terms in [assets/SOURCES.md](./assets/SOURCES.md).
+The code is MIT ([LICENSE](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/LICENSE)). The bark and leaves are made from AI-generated pictures, plus bark and leaf scans from ambientCG and Poly Haven. Each is listed with its source and terms in [assets/SOURCES.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/assets/SOURCES.md).

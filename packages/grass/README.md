@@ -2,7 +2,7 @@
 
 Grass for three.js on WebGPU, written in TSL. Every leaf near the camera is geometry, placed by a compute pass on your terrain from a map of what grows where. It runs from close-mown lawn to flowering meadow and dune grass 80 cm tall, and it bends in the wind and under what lies in it.
 
-![A mown path through a flowering meadow, drawn by the code below](./docs/images/readme-grass.webp)
+![A mown path through a flowering meadow, drawn by the code below](https://raw.githubusercontent.com/jakobholmelund/webgpu-biome/main/packages/grass/docs/images/readme-grass.webp)
 
 It imports only `three`. The picture is what the first sample below draws.
 
@@ -13,11 +13,26 @@ pnpm add webgpu-grass three@^0.187.0
 pnpm add -D @types/three@^0.187.0   # for TypeScript
 ```
 
-`three` is a peer dependency, r187. Nothing is fetched unless you call `loadRoughMaterial()`. If you do, exclude the package from Vite's pre-bundling (`optimizeDeps: { exclude: ["webgpu-grass"] }`), so the module stays beside its file.
+`three` is a peer dependency, r187.
+
+With Vite, tell the dev server to leave the package beside its files, and to load three.js once only, in `vite.config.js`:
+
+```js
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
+    exclude: ["webgpu-grass"],
+  },
+});
+```
+
+**Works in** browsers with WebGPU, on a computer. It was tested in Chrome only. There is no WebGL fallback.
 
 ## Your first grass
 
-A mown path through a hay meadow on rolling ground. This is a whole page's script. [examples/grass-patch](../../examples/grass-patch) is a project you can run.
+A mown path through a hay meadow on rolling ground. This is a whole page's script. [examples/grass-patch](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/grass-patch) is a project you can run.
 
 ```ts
 import * as THREE from "three/webgpu";
@@ -139,7 +154,7 @@ paleMeadow.height = 0.4; // metres
 export const species = [paleMeadow, GRASSES.kikuyuRough];
 ```
 
-`mixedMap` grows several species in one stand. [SPECIES.md](./docs/SPECIES.md) covers mixes, flowers and the sources of the numbers.
+`mixedMap` grows several species in one stand. [SPECIES.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/SPECIES.md) covers mixes, flowers and the sources of the numbers.
 
 ## Main options
 
@@ -150,10 +165,12 @@ Given to `createGrass`:
 | `height` | Your terrain's height, from `heightGrid`. Required. |
 | `map` | Which species grows where, from `speciesMap`, or `fieldMap` for exact outlines. Required. |
 | `species` | The rows, up to 16. Required. |
-| `livingFields` | `true`, or an object that switches on single parts. See [DRAWING.md](./docs/DRAWING.md). |
+| `livingFields` | `true`, or an object that switches on single parts. See [DRAWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/DRAWING.md). |
 | `world` | Your scene's hooks in TSL: `sun`, `sky`, `tint`, `wear`, `air`, `windShelter` and more. |
 | `mow` | Mowing stripes, from `mowStripes`. Shown when `grass.look.mown` is on. |
 | `transitions`, `distance` | How far each way of drawing reaches. |
+
+The grass fetches nothing by itself. One option can use a file that comes with the package (1.3 MB): with `livingFields: { livingRough: true }`, mown grass of 4 to 10 cm gets a finer ground between its blades once you call `await grass.loadRoughMaterial()`. Without that option the call does nothing. [DRAWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/DRAWING.md#living-rough) says more.
 
 What you can change while it runs:
 
@@ -170,7 +187,7 @@ Leaves thin into tufts that reach 48 m, and sparser blades carry on to 84 m. Bey
 
 ## What it costs
 
-On an Apple M-series laptop at 2,048 x 1,536, a frame of grass and ground took 7 to 13 ms over five fixed views: under 1 ms of compute, about 2 ms of ground, the rest leaves. This was measured without `livingFields`. No other graphics card has been measured. More timings, with their conditions, are in [LIVING_FIELDS.md](./LIVING_FIELDS.md).
+On an Apple M-series laptop at 2,048 x 1,536, a frame of grass and ground took 7 to 13 ms over five fixed views: under 1 ms of compute, about 2 ms of ground, the rest leaves. This was measured without `livingFields`. No other graphics card has been measured. [LIMITS.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/LIMITS.md#timings) has a few more timings, `livingFields` among them, and how they were taken.
 
 The view matters most: an eye close to tall grass costs far more than one standing over it. For a weaker graphics card, start from the lighter preset. It draws half the plants and no leaf shadows:
 
@@ -184,9 +201,9 @@ It is named `phone`, but it has not been measured on one.
 
 ## With trees
 
-![Beeches and Scots pines over a mown path in a meadow, drawn by the code below](./docs/images/readme-trees-and-grass.webp)
+![Beeches and Scots pines over a mown path in a meadow, drawn by the code below](https://raw.githubusercontent.com/jakobholmelund/webgpu-biome/main/packages/grass/docs/images/readme-trees-and-grass.webp)
 
-[webgpu-trees](../trees) and the grass share one terrain, one sun and one wind. The trees' shade falls on the grass through `world.sun`. Add `webgpu-trees` to `optimizeDeps.exclude` if you use Vite.
+[webgpu-trees](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/trees) and the grass share one terrain, one sun and one wind. The trees' shade falls on the grass through `world.sun`. With Vite, add it to the list in `vite.config.js`: `exclude: ["webgpu-grass", "webgpu-trees"]`.
 
 ```ts
 import * as THREE from "three/webgpu";
@@ -276,21 +293,21 @@ renderer.setAnimationLoop((ms) => {
 });
 ```
 
-- **Rocks and undergrowth**: [webgpu-rocks](../rocks) and [webgpu-flora](../flora) are used the same way. [examples/woodland-by-hand](../../examples/woodland-by-hand) puts all four together.
-- **A whole landscape**: [webgpu-biome](../biome) places grass, trees, rocks and flora for you from a recipe.
+- **Rocks and undergrowth**: [webgpu-rocks](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/rocks) and [webgpu-flora](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/flora) are used the same way. [examples/woodland-by-hand](https://github.com/jakobholmelund/webgpu-biome/tree/main/examples/woodland-by-hand) puts all four together.
+- **A whole landscape**: [webgpu-biome](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome) places grass, trees, rocks and flora for you from a recipe.
 
 ## More
 
 | Document | What is in it |
 | --- | --- |
-| [DRAWING.md](./docs/DRAWING.md) | Living Fields and the other drawing options, distance, light and wind |
-| [SPECIES.md](./docs/SPECIES.md) | Heights of cut, more grasses, mixes, flowers, sources |
-| [HOST.md](./docs/HOST.md) | Shade, haze and ground from your scene, things in the grass, moving to other ground |
-| [LIMITS.md](./docs/LIMITS.md) | What it does not do |
-| [LAB.md](./docs/LAB.md) | The lab: `pnpm lab:grass` in the workspace, then http://localhost:5174/lab/ |
+| [DRAWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/DRAWING.md) | Living Fields and the other drawing options, distance, light and wind |
+| [SPECIES.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/SPECIES.md) | Heights of cut, more grasses, mixes, flowers, sources |
+| [HOST.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/HOST.md) | Shade, haze and ground from your scene, things in the grass, moving to other ground |
+| [LIMITS.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/LIMITS.md) | What it does not do, and timings |
+| [LAB.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/docs/LAB.md) | The lab: `pnpm lab:grass` in the workspace, then http://localhost:5174/lab/ |
 
 The workspace's `.mcp.json` also lists an MCP server, `webgpu-grass`, that lets an assistant work with the open lab.
 
 ## Licence
 
-The code is MIT ([LICENSE](./LICENSE)).
+The code is MIT ([LICENSE](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/grass/LICENSE)). The grass is drawn from numbers and carries no pictures but one: `src/rough.bin`, the ground texture that `loadRoughMaterial()` fetches. Where that one came from is not written down yet.

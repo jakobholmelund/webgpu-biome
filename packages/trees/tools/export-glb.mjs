@@ -34,7 +34,7 @@ async function ffmpeg(args, input) {
   try {
     return (await job).stdout;
   } catch (e) {
-    if (e.code === "ENOENT") throw new Error("ffmpeg was not found: it reads the bark and leaf photographs (AVIF). Install it, or export from a page with exportTreeGlb.");
+    if (e.code === "ENOENT") throw new Error("ffmpeg was not found: it reads the bark and leaf pictures (AVIF). Install it, or export from a page with exportTreeGlb.");
     throw e;
   }
 }
@@ -42,7 +42,7 @@ async function ffmpeg(args, input) {
 /** An AVIF's texels as the browser gives them: RGBA, its alpha (a picture of its own in the file) in place. */
 export async function readAvif(path) {
   const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", path]).catch((e) => {
-    throw e.code === "ENOENT" ? new Error("ffprobe was not found: it comes with ffmpeg, which reads the bark and leaf photographs (AVIF).") : e;
+    throw e.code === "ENOENT" ? new Error("ffprobe was not found: it comes with ffmpeg, which reads the bark and leaf pictures (AVIF).") : e;
   });
   const streams = stdout.trim().split("\n");
   const [width, height] = streams[0].split(",").map(Number);

@@ -17,6 +17,7 @@ import { halfAttribute, indexAttribute } from "./half.ts";
 import { HERB_SHADE, HERB_SHADES, HERB_SETUP, growHerb, herbSheets } from "./herbs.ts";
 import { wildYear } from "./herbs/wildSpecies.ts";
 import { type HerbAtlas, acquireHerbAtlas, placeholderHerbAtlas, planHerbAtlas } from "./herbScans.ts";
+import { warnOfLostDraws } from "./lostDraws.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { FLORA_STRIDE } from "./scatter.ts";
 import { FLORA_ARCHETYPES, FLORA_SPECIES, type FloraHabit, type FloraSpecies, MAX_FLORA_SPECIES, WOODY_HABITS, evalFloraSeason } from "./species.ts";
@@ -69,10 +70,10 @@ export interface HerbLayer {
 const TIERS = 3;
 /** Shapes grown of each kind. */
 export const HERB_VARIANTS = 4;
-/** The species a habit's photographs and sizes were made for: the shipped one. */
+/** The species a habit's pictures and sizes were made for: the shipped one. */
 const HABIT_MODEL = new Map<FloraHabit, FloraSpecies>((Object.values(FLORA_SPECIES) as FloraSpecies[]).filter((s) => s.habit).map((s) => [s.habit!, s]));
 export const herbModel = (habit: FloraHabit): FloraSpecies | undefined => HABIT_MODEL.get(habit);
-/** What a photograph's colour is multiplied by, linear, for a species of colour `wanted` where the habit's own has `shipped`. */
+/** What a picture's colour is multiplied by, linear, for a species of colour `wanted` where the habit's own has `shipped`. */
 export function herbTint(wanted: string, shipped: string): [number, number, number] {
   const p = new THREE.Color(wanted), q = new THREE.Color(shipped), k = (x: number, y: number) => Math.min(5, Math.max(0.1, (x + 0.004) / (y + 0.004)));
   return [k(p.r, q.r), k(p.g, q.g), k(p.b, q.b)];
@@ -143,7 +144,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
   const uLeaf = uniformArray(leafRow, "vec4"), uStem = uniformArray(stemRow, "vec4"), uHead = uniformArray(headRow, "vec4"), uYear = uniformArray(yearRow, "vec4"), uTell = uniformArray(tellRow, "vec4"), uSize = uniformArray(sizeRow, "vec4");
   const row = (u: typeof uLeaf, i: THREE.Node<"int">) => u.element(i) as unknown as Vec4;
 
-  // --- the photographs ---
+  // --- the pictures ---
   let atlas: HerbAtlas = placeholderHerbAtlas(plan), gone = false;
   const uv0 = uv() as unknown as Vec2;
   const albedoAt = texture(atlas.albedo, uv0), bumpsAt = texture(atlas.normal, uv0);
@@ -292,7 +293,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       If(shadowPass.lessThan(0.5), () => {
         const view = normalize(camPos.sub(vAt)).toConst(), n0 = normalize(vNormal).toConst(), under = isLeaf.or(isFlower).or(isWool).and(frontFacing.not());
         const face = select(isSpine, normalize(n0.add(view)), select(under.or(isStem.not().and(isLeaf.not()).and(isFlower.not()).and(dot(n0, view).lessThan(0))), n0.negate(), n0)).toConst();
-        // The photograph's own ribs and folds, laid on the surface (its directions from the picture's place on it).
+        // The picture's own ribs and folds, laid on the surface (its directions from the picture's place on it).
         const across = cross(dpy, face), along = cross(face, dpx), tu = across.mul(dux.x).add(along.mul(duy.x)), tv = across.mul(dux.y).add(along.mul(duy.y)), big = max(max(dot(tu, tu), dot(tv, tv)), float(1e-20)), rib = bumps.xy.sub(0.5).mul(1.5);
         const n = normalize(face.add(tu.mul(rib.x).add(tv.mul(rib.y)).div(sqrt(big)))).toConst();
 
@@ -409,6 +410,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       uYear.needsUpdate = true; uTell.needsUpdate = true;
       object.visible = any && count > 0;
       toCard.sweep(renderer);
+      if (object.visible) warnOfLostDraws(renderer, drawArgs.array);
       return object.visible ? [reset, cull] : [];
     },
     dispose() {

@@ -1,9 +1,8 @@
 // The grass itself: squares of plants that follow the camera, each plant
 // placed, grown and lit by a compute pass and stood up as leaves.
 //
-// It began as Couch Golf Club's WebGPU grass (src/webgpu/vegetation.ts in
-// that game) with the golf taken out and every number that describes a kind
-// of grass moved into the species table (species.ts).
+// Every number that describes a kind of grass is in the species table
+// (species.ts).
 //
 // What is drawn, from the eye outward:
 //
@@ -208,12 +207,12 @@ export interface GrassLayers {
 }
 
 /**
- * The squares as the game draws them. Far: 62,500 tufts of eight blades,
+ * The squares by default. Far: 62,500 tufts of eight blades,
  * 22 cm apart, to 48 m. Peak and mid: 110,000 plants of three leaves each,
  * 2 cm and 3.9 cm apart: 7,200 and 2,000 leaves to the square metre at
  * their centres.
  *
- * Near (not the game's): the same number of plants 5 mm and 1 cm apart,
+ * Near: the same number of plants 5 mm and 1 cm apart,
  * 120,000 and 29,000 leaves to the square metre, which is what a mown sward
  * has. From standing height that is far more than can be seen, so each is
  * drawn only while the eye is within a stride or two of it. Their plants

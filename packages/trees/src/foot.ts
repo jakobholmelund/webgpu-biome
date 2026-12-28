@@ -1,6 +1,6 @@
 // Plain-number trunk/clump foot descriptors (`TreeFoot`), pure per-tree predictor (`footOf`),
 // binary vec4 packing for WebGPU & hosts, species metadata (`speciesFootFacts`), and exact
-// analytical surface/normal/SDF evaluators mirrored in WGSL (engine.ts) and documented in README.md.
+// analytical surface/normal/SDF evaluators mirrored in WGSL (engine.ts) and documented in docs/TREE_FEET.md.
 //
 // Zero DOM, zero Three.js, zero WebGPU: safe in Node, browsers, workers, and offline course packers.
 
@@ -735,7 +735,7 @@ export function evalStemCenter(stem: TreeStemFoot, h: number): [cx: number, cz: 
 
 /**
  * Exact radial distance `r(h, theta)` from stem centerline and partial derivatives `(dr/dh, dr/dtheta)`.
- * Matches the WGSL shader in `engine.ts` and the Rust reference formula in `README.md`.
+ * Matches the WGSL shader in `engine.ts` and the Rust reference formula in `docs/TREE_FEET.md`.
  */
 export function evalStemRadiusAndGrad(
   stem: TreeStemFoot,

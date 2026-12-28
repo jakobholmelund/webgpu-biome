@@ -3,9 +3,9 @@ import { describe, it } from "node:test";
 import * as THREE from "three/webgpu";
 import { snapOrthoShadowCamera } from "../src/index.ts";
 
-// The shadow camera's basis must stay put while a real sun climbs: Couch Golf's sun reaches
-// ~80° (Riviera, Torrey Pines), and a 90° turn of the texel grid in one frame is visible.
-// Rule (as in the game before the split): up = +Y unless |+Y × sun| < 0.01, i.e. the sun
+// The shadow camera's basis must stay put while a real sun climbs: at the latitude of Los Angeles it
+// reaches ~80°, and a 90° turn of the texel grid in one frame is visible.
+// Rule: up = +Y unless |+Y × sun| < 0.01, i.e. the sun
 // is within ~0.57° of the zenith, then up = -Z.
 
 const Y = new THREE.Vector3(0, 1, 0);

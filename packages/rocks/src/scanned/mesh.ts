@@ -49,7 +49,36 @@ export function readScannedMesh(raw: Uint8Array, asset: Pick<ScannedAsset, "name
     v0 += l.vertices;
     c0 += l.corners;
   }
+  faceTheLost(place, normal, index, levels);
   return { place, map, normal, index, levels };
+}
+
+/**
+ * The way corners face that have none in the file, from the triangles they are of. (Far off, a small stone may be worn down
+ * to one triangle seen from both sides: the two sides' ways cancelled out where the file was made, and 0 long is no way.)
+ */
+function faceTheLost(place: Int16Array, normal: Int8Array, index: Uint16Array, levels: ScannedMesh["levels"]): void {
+  const lost = (v: number) => normal[v * 4] === 0 && normal[v * 4 + 1] === 0 && normal[v * 4 + 2] === 0;
+  const found = new Map<number, [number, number, number]>();
+  for (let v = 0; v < normal.length / 4; v++) if (lost(v)) found.set(v, [0, 0, 0]);
+  if (found.size === 0) return;
+  // (Whether the triangles run counter-clockwise seen from outside, by what most of the other corners say.)
+  let outward = 0;
+  for (const l of levels) for (let t = l.firstCorner; t < l.firstCorner + l.corners; t += 3) {
+    const tri = [index[t] + l.firstVertex, index[t + 1] + l.firstVertex, index[t + 2] + l.firstVertex], [a, b, c] = tri;
+    const e = [0, 1, 2].map((k) => place[b * 4 + k] - place[a * 4 + k]), f = [0, 1, 2].map((k) => place[c * 4 + k] - place[a * 4 + k]);
+    const way = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+    for (const v of tri) {
+      const sum = found.get(v);
+      if (sum) for (let k = 0; k < 3; k++) sum[k] += way[k];
+      else outward += Math.sign(way[0] * normal[v * 4] + way[1] * normal[v * 4 + 1] + way[2] * normal[v * 4 + 2]);
+    }
+  }
+  for (const [v, sum] of found) {
+    const long = Math.hypot(...sum), by = (outward < 0 ? -127 : 127) / (long || 1);
+    if (long > 0) for (let k = 0; k < 3; k++) normal[v * 4 + k] = Math.round(sum[k] * by);
+    else normal[v * 4 + 1] = 127;
+  }
 }
 
 export async function loadScannedMesh(asset: ScannedAsset): Promise<ScannedMesh> {

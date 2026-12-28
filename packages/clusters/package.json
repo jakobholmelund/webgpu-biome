@@ -1,7 +1,7 @@
 {
   "name": "webgpu-clusters",
   "version": "0.1.0",
-  "description": "Virtualized Cluster-LOD meshlet DAG renderer for WebGPU: BVH4 indirect traversal, hardware VisBuffer, analytic barycentric resolve, and debug visualizers.",
+  "description": "Draws meshes of very many triangles in three.js on WebGPU, by showing only as many of them as the picture needs.",
   "license": "MIT",
   "repository": {
     "type": "git",

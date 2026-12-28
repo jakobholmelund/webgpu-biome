@@ -201,7 +201,7 @@ const emptyCost = (): ViewCost => ({ trees: [0, 0, 0, 0], cards: [0, 0, 0, 0], c
 /**
  * A rough guess at what a view cost takes of the graphics card (ms), from what was measured on this Mac: a
  * vertex of the wood about 0.45 ms a million (the lab's grove, the wood's 0.7 ms for its 1.57 million vertices,
- * its pixels and all: README, *How a course's trees are drawn*), a dab's or a frond's taken as one (each
+ * its pixels and all), a dab's or a frond's taken as one (each
  * marches the same box of light); a dab's pixel a third of the rest of Riviera's 1st tee's 0.8 ms (the trees
  * against `?trees=none`, d8bd96b) over its 26 Mpx, and a pixel of wood twice that (its bark is drawn pixel by
  * pixel). It counts vertices and pixels only, not what a shader does with them.

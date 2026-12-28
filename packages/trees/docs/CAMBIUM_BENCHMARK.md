@@ -1,5 +1,7 @@
 # Cambium visual benchmark
 
+A working record for people who change the Cambium grower: how its trees are measured against pictures, and what each change did. To use the library you do not need it. How Cambium works is in [GROWING.md](GROWING.md#the-cambium-grower).
+
 Run from packages/trees with the workspace dependencies, Node 22.20 or later and local WebGPU Chrome. The gallery runs headless and muted. No image generation service, account or external upload is involved. The benchmark uses the local catalogue and AI-generated reference pictures.
 
     pnpm cambium:benchmark --out /tmp/cambium-study --seed 61823047 --count 6

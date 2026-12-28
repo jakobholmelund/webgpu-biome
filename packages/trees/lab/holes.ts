@@ -3,7 +3,7 @@
 // the shaders made in each hole's first frame counted. `?mode=pictures` draws each hole as 0.2.4 drew it and as
 // this library draws it, and tells how far the two differ.
 //
-// The holes come from the game (Couch Golf Club), saved by hand into lab/holes/out/ (not in git: a course's
+// The holes come from a golf game, saved by hand into lab/holes/out/ (not in git: a course's
 // trees are the course's data): `<course>-species.json`, the species list as the game hands it over, and
 // `<course>-hNN.json`, a hole's `{ list, swell }`. 0.2.4's source is put beside them, also not in git:
 //   git archive 53e0f20 src | tar -x -C lab/holes/base-0.2.4 && ln -s ../../../assets lab/holes/base-0.2.4/assets
@@ -46,7 +46,7 @@
 //                      `cores=4`: the page told it has so many cores, so the library makes cores - 2 workers;
 //                      `keep=1`: kept for the next visit, as the game makes it, the store emptied first; `keep=reload`:
 //                      not emptied, so a step after the first is a second visit; `standin=1`: a stand-in asked for
-//                      after the set, as the README has it, the hold from when both have said `dealt`)
+//                      after the set, the hold from when both have said `dealt`)
 //   mode=same          a set made each way it can be (`createTrees`, and `createTreesAsync` in workers, kept, taken
 //                      from what was kept, on the page; `base=0.5.2`: and the base's, each way), every typed array
 //                      it holds (geometry, textures, uniforms) compared byte for byte with `createTrees`'s, once its
@@ -502,7 +502,7 @@ async function main() {
             }
           : {}),
       };
-      // (`standin=1`: a stand-in asked for after the set, as the README has it, and waited on with it.)
+      // (`standin=1`: a stand-in asked for after the set, and waited on with it.)
       const making = lib.createTreesAsync(opts, make);
       const standIn = q.has("standin") ? await lib.createTreesStandIn(opts, { cache: make.cache, ...(make.workers !== undefined ? { workers: make.workers } : {}), ...(make.dealt ? { dealt: make.dealt } : {}) }) : null;
       const set = await making;

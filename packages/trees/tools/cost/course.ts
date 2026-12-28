@@ -4,8 +4,9 @@
 // through the engine's cull from the game's bench camera (4 m behind the tee, looking at the pin).
 //
 //   node tools/cost/course.ts [c01 c03 …] [--hole 1] [--lib <checkout>] [--mix-lib <checkout>]
-//                             [--game <worldgolf checkout>] [--within 150] [--json] [--species]
+//                             --game <checkout> [--within 150] [--json] [--species]
 //
+// --game      the checkout of the golf game whose courses are read (not part of this repository)
 // --lib       the library checkout whose trees are grown and counted (default: this one)
 // --mix-lib   the checkout whose species choose which tree is which (default: --lib), to hold a course's mix
 //             still while the growing changes
@@ -29,7 +30,11 @@ const valued = new Set(["--hole", "--lib", "--mix-lib", "--game", "--within"].ma
 const ids = args.filter((a) => /^c\d\d$/.test(a) && !valued.has(a));
 const libDir = resolve(option("--lib") ?? here);
 const mixDir = resolve(option("--mix-lib") ?? libDir);
-const gameDir = resolve(option("--game") ?? "/Users/jakob/Dev/worldgolf/.claude/worktrees/trees-in-game");
+const gameDir = option("--game") ? resolve(option("--game")!) : null;
+if (!gameDir) {
+  console.error("give the golf game's checkout, which holds the course: --game <folder>");
+  process.exit(1);
+}
 const holeNum = Number(option("--hole") ?? 1);
 const within = Number(option("--within") ?? 150);
 

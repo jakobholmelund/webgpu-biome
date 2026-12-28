@@ -38,7 +38,7 @@ export interface PlainPlantLevel {
   index: Uint32Array;
 }
 
-/** One photograph on the plant's picture: where it is cut from (texels of its sheet), where its place begins, as large as it was, and what becomes of it. */
+/** One cut-out on the plant's picture: where it is cut from (texels of its sheet), where its place begins, as large as it was, and what becomes of it. */
 export interface PlainPlantCell {
   cell: HerbCell;
   x: number;
@@ -65,7 +65,7 @@ export const PLAIN_FLORA_SPECIES: readonly FloraSpecies[] = [...ALL_FLORA_SPECIE
 
 export interface PlainPicture { width: number; height: number; data: Uint8Array }
 
-/** Texels inside the edge of a photograph's place that run on in the photograph's own edge, so that a smaller size of the picture mixes in no other. */
+/** Texels inside the edge of a cut-out's place that run on in the cut-out's own edge, so that a smaller size of the picture mixes in no other. */
 const GUTTER = 6;
 /** The thinnest a stem is made (radius, m). */
 const THINNEST = 0.0012;
@@ -133,7 +133,7 @@ export function packCells(sizes: readonly { w: number; h: number }[]): { width: 
   return best;
 }
 
-/** Which photograph each vertex wears. */
+/** Which cut-out each vertex wears. */
 function cellsWorn(m: HerbMesh): HerbCell[] {
   return m.sheet.map((sheet, i) => {
     const x = m.uv[i * 2] * 512, y = m.uv[i * 2 + 1] * 512, c = CELLS.find((c) => c.sheet === sheet && x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
@@ -171,7 +171,7 @@ export function plainPlant(species: FloraSpecies, { seed = 1, day = bestDayOf(sp
   const leafTint = herbTint(species.foliageColor, model.foliageColor), stemTint = herbTint(species.baseColor, model.baseColor), headTint = herbTint(species.accentColor, model.accentColor);
   const bloom = species.accentShare > 0 ? year.bloom : 0, young = smooth(0.3, 0.6, model.height);
 
-  /** What the photograph's colour is multiplied by at a vertex, on the leaf's upper side or its lower. */
+  /** What the cut-out's colour is multiplied by at a vertex, on the leaf's upper side or its lower. */
   const colourAt = (shade: number, own: number, open: number, y: number, mean: V3, dead: number, under: boolean): V3 => {
     const isLeaf = shade === S.leaf, isStem = shade === S.stem || shade === S.skin, isFlower = shade === S.flower;
     const high = Math.min(1.1, Math.max(0, y / Math.max(model.height, 0.05)));
@@ -239,7 +239,7 @@ export function plainPlant(species: FloraSpecies, { seed = 1, day = bestDayOf(sp
     return { out, m, worn };
   });
 
-  // Each photograph once, as light as the lightest that wears it; the vertices hold how much darker each of the others is.
+  // Each picture once, as light as the lightest that wears it; the vertices hold how much darker each of the others is.
   const used = [...new Set(raw.flatMap((r) => r.out.from.map((i) => r.worn[i])))], tint = new Map<HerbCell, V3>(used.map((c) => [c, [1e-3, 1e-3, 1e-3]])), rough = new Map<HerbCell, number>(used.map((c) => [c, 1]));
   for (const { out, m, worn } of raw) out.from.forEach((i, v) => {
     const c = worn[i], most = tint.get(c)!, w = m.part[i * 4 + 3], waxy = Math.floor(m.part[i * 4] / HERB_SHADES + 0.01) === HERB_SETUP.plain && w < 0 ? Math.min(1, -w) : 0;

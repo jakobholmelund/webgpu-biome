@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Biome trees for three.js</title>
-    <meta name="description" content="53 kinds of tree for three.js on WebGPU, grown branch by branch to the size you ask for. Take them home as files." />
+    <meta name="description" content="59 kinds of tree for three.js on WebGPU, grown branch by branch to the size you ask for. Take 53 of them home as files." />
     <meta name="theme-color" content="#141a15" />
     <meta property="og:title" content="Biome trees for three.js" />
-    <meta property="og:description" content="53 kinds of tree for three.js on WebGPU, grown branch by branch to the size you ask for. Take them home as files." />
+    <meta property="og:description" content="59 kinds of tree for three.js on WebGPU, grown branch by branch to the size you ask for. Take 53 of them home as files." />
     <meta property="og:url" content="https://biome.graphics/trees" />
     <meta property="og:image" content="https://biome.graphics/share/trees.jpg" />
     <meta property="og:image:alt" content="The thick limbs of an old oak against morning mist" />
@@ -21,7 +21,7 @@
       <picture><img src="./lab/assets/front/trees-1600.avif" srcset="./lab/assets/front/trees-1600.avif 1600w, ./lab/assets/front/trees-2560.avif 2560w" sizes="100vw" width="2560" height="1440" fetchpriority="high" alt="The thick limbs of an old oak against morning mist, with birches on the far side of the clearing" /></picture>
       <div class="name">
         <h1>Trees</h1>
-        <p>53 kinds of tree for three.js on WebGPU. Each is grown branch by branch to the size you ask for, so no two are alike.</p>
+        <p>59 kinds of tree for three.js on WebGPU. Each shape is grown branch by branch, and trees of a kind share a few shapes.</p>
         <nav aria-label="Start here"><a class="button main" href="./studio.html#tree/Oak">Open the studio</a><a class="button" href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/trees">Read the code</a></nav>
       </div>
     </header>
@@ -29,7 +29,7 @@
     <main>
       <section aria-labelledby="choose">
         <h2 id="choose">Choose a tree</h2>
-        <p class="lead">Press one to turn it round in the studio, change its shape and take it home as a <code>.glb</code> with its bark, its leaves and four levels of detail.</p>
+        <p class="lead">These 53 can be taken home. Press one to turn it round in the studio, change its shape and take it as a <code>.glb</code> with its bark, its leaves and up to four levels of detail.</p>
         <div id="shelf"></div>
         <noscript><p class="lead">The trees are laid out here by JavaScript, which is off in this browser.</p></noscript>
       </section>
@@ -41,9 +41,12 @@
           <p>Leaves turn and fall with the day of the year, the crowns move in the wind you set, and a tree far away costs a small part of what a near one does.</p>
           <p class="all"><a href="https://www.npmjs.com/package/webgpu-trees">webgpu-trees on npm</a></p>
         </div>
-        <pre tabindex="0" aria-label="The code"><code>pnpm add webgpu-trees three@^0.187.0
-
-<!-- sample trees --></code></pre>
+        <div class="code">
+          <pre tabindex="0" aria-label="How to install it"><code>pnpm add webgpu-trees three@^0.187.0</code></pre>
+          <!-- vite -->
+          <p>And this is a whole page's script:</p>
+          <pre tabindex="0" aria-label="The code"><code><!-- sample trees --></code></pre>
+        </div>
       </section>
     </main>
 

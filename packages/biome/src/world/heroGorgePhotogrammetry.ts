@@ -70,7 +70,8 @@ interface CachedPhotogrammetryCpuData {
 const cpuCache = new Map<string, Promise<CachedPhotogrammetryCpuData | null>>();
 
 function defaultBaseUrl(): string {
-  return new URL("../../lab/assets/photogrammetry", import.meta.url).href.replace(/\/$/, "");
+  // (Not shipped, so a bundler is told not to look for it: without these files `null` comes back.)
+  return new URL(/* @vite-ignore */ "../../lab/assets/photogrammetry", import.meta.url).href.replace(/\/$/, "");
 }
 
 async function loadImagePixels(url: string, size: number): Promise<Uint8ClampedArray> {

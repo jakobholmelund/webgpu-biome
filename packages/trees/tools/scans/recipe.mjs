@@ -1,4 +1,4 @@
-// What the realistic look's photographs are made from: every scanned source (a bark, a sheet of leaves, a
+// What the realistic look's bark and leaf pictures are made from: every source (a bark, a sheet of leaves, a
 // conifer's twig cards), where it is published, who made it and under what licence, and how it is cut,
 // cleaned and packed into what the library loads (assets/). The scans are all CC0 (public domain), from
 // ambientCG and Poly Haven; where no scan exists, a picture was generated (CC0 too, dedicated by the owner). All are

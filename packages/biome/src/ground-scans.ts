@@ -1,4 +1,4 @@
-// The ground, photographed: seven layers (leaf litter, needles, moss, a path, a meadow's thatch, a pond's edge, soil),
+// The ground from pictures: seven layers (leaf litter, needles, moss, a path, a meadow's thatch, a pond's edge, soil),
 // each its colour, its height, its relief, how rough it is and how open to the sky, in two texture arrays. A host says how
 // much of each lies at a place, and `lay` lays them into each other by their heights: leaves fill the hollows of the path,
 // stones stand out of the mud. No layer shows its tile: every one is laid twice, by drifts of a stride or two.
@@ -35,10 +35,19 @@ const urls = {
   soil: [new URL("./assets/ground/soil.albedo.avif", import.meta.url), new URL("./assets/ground/soil.normal.avif", import.meta.url)],
 } satisfies Record<GroundLayer, [URL, URL]>;
 
+/** A picture's file. One that does not come, or breaks off, is asked for once more. */
+async function fileAt(url: URL): Promise<Blob> {
+  for (let last = false; ; last = true) {
+    try {
+      const answer = await fetch(url);
+      if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+      return await answer.blob();
+    } catch (why) { if (last) throw why; }
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+}
 async function texels(url: URL, size: number, into: Uint8Array): Promise<void> {
-  const answer = await fetch(url);
-  if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
-  const picture = await createImageBitmap(await answer.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none", resizeWidth: size, resizeHeight: size, resizeQuality: "high" });
+  const picture = await createImageBitmap(await fileAt(url), { premultiplyAlpha: "none", colorSpaceConversion: "none", resizeWidth: size, resizeHeight: size, resizeQuality: "high" });
   const ctx = new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(picture, 0, 0);
   picture.close();
@@ -77,7 +86,7 @@ export interface GroundScans {
   dispose(): void;
 }
 
-/** The ground's photographs, on the card once drawn. `size`: 1024 as they were made, 512 for a phone (a quarter of the memory: 20 MB). */
+/** The ground's pictures, on the card once drawn. `size`: 1024 as they were made, 512 for a phone (a quarter of the memory: 20 MB). */
 export async function loadGroundScans(size = 1024): Promise<GroundScans> {
   const n = GROUND_LAYERS.length, bytes = size * size * 4;
   const data = [new Uint8Array(bytes * n), new Uint8Array(bytes * n)];

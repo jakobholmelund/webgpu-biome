@@ -1,5 +1,7 @@
 # Checking Cambium against photographs
 
+A working record for people who change the Cambium grower. To use the library you do not need it.
+
 Five species have measured silhouettes in [the outline dataset](../test/outlines.json). Each entry links to its original photograph and gives the photographer and licence. The [gallery reference list](../lab/REFERENCE.md) also links to photographs of other trees and foliage for visual inspection. The gallery’s four-view [studio sets](../lab/references/SOURCES.md) are generated artwork. They have no weight in Cambium’s photo score.
 
 ## Visual comparisons with AI reference images

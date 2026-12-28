@@ -7,6 +7,7 @@ import treeCards from "./assets/ground/trees.avif";
 import type { TakeOrder } from "./ground/take-worker.ts";
 import { SHOWN, type Shown, createView } from "./ground/view.ts";
 import { EXTRAS, SHELVES, moreOf, nameOf } from "./ground/words.ts";
+import { didNotCome } from "./came.ts";
 import { shut } from "./shut.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -78,7 +79,12 @@ async function make(): Promise<void> {
     }
   } catch (e) {
     if (signal.aborted) return;
-    about.textContent = `That did not work: ${e instanceof Error ? e.message : e}`;
+    console.warn("ground maker:", e);
+    if (didNotCome(e)) {
+      const again = made("button", { type: "button", className: "button", textContent: "Try again" });
+      again.addEventListener("click", () => void make());
+      about.replaceChildren("Some files did not arrive.", again);
+    } else about.textContent = at.from === "photo" ? "This picture could not be read. Choose another." : "This ground could not be made. Choose another, or load the page again.";
     document.documentElement.dataset.ground = "failed";
     return;
   }
@@ -174,7 +180,8 @@ for (const r of document.querySelectorAll<HTMLInputElement>('input[name="from"]'
 
 let shown = "";
 const take = (file: Blob | null | undefined, name: string) => {
-  if (!file?.type.startsWith("image/")) return;
+  if (!file) return;
+  if (!file.type.startsWith("image/")) { $("about").textContent = `${name ? `“${name}”` : "This"} is not a picture. Choose a photo of the ground.`; return; }
   const drop = $("drop");
   URL.revokeObjectURL(shown);
   drop.style.backgroundImage = `url("${(shown = URL.createObjectURL(file))}")`;
@@ -186,7 +193,7 @@ $<HTMLInputElement>("file").addEventListener("change", (e) => { const f = (e.tar
 addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("over"); });
 addEventListener("dragleave", () => document.body.classList.remove("over"));
 addEventListener("drop", (e) => { e.preventDefault(); document.body.classList.remove("over"); const f = e.dataTransfer?.files[0]; take(f, f?.name ?? ""); });
-addEventListener("paste", (e) => { const f = e.clipboardData?.files[0]; take(f, "Pasted picture"); });
+addEventListener("paste", (e) => { const f = e.clipboardData?.files[0]; take(f, f?.type.startsWith("image/") ? "Pasted picture" : (f?.name ?? "")); });
 
 // --- taking it home ---
 
@@ -195,10 +202,18 @@ for (const as of ["zip", "glb"] as const) $(as).addEventListener("click", () => 
   if (!scan) return;
   const button = $<HTMLButtonElement>(as), says = button.textContent, name = (recipe?.id ?? at.photo.name).replace(/\W+/g, "_") || "ground";
   packer ??= new Worker(new URL("./ground/take-worker.ts", import.meta.url), { type: "module" });
-  button.disabled = true; button.textContent = "Packing";
-  packer.onmessage = ({ data }: MessageEvent<{ bytes?: Uint8Array<ArrayBuffer>; why?: string }>) => {
+  const failed = (why: string) => {
+    console.warn("ground maker:", why || "the packing worker's script did not come");
+    packer?.terminate(); packer = null;
     button.disabled = false; button.textContent = says;
-    if (!data.bytes) { $("about").textContent = `It could not be packed: ${data.why}`; return; }
+    $("about").textContent = didNotCome(why) ? "It could not be packed: a file did not arrive. Try again." : "It could not be packed. Try again, or load the page again.";
+  };
+  packer.onerror = (e) => { e.preventDefault(); failed(e.message); };
+  button.disabled = true; button.textContent = "Packing";
+  $("about").textContent = wide(scan);
+  packer.onmessage = ({ data }: MessageEvent<{ bytes?: Uint8Array<ArrayBuffer>; why?: string }>) => {
+    if (!data.bytes) return failed(data.why ?? "");
+    button.disabled = false; button.textContent = says;
     const url = URL.createObjectURL(new Blob([data.bytes], { type: as === "zip" ? "application/zip" : "model/gltf-binary" })), link = made("a", { href: url, download: `${name}.${as}` });
     link.click();
     document.documentElement.dataset.took = `${name}.${as} ${data.bytes.length}`;

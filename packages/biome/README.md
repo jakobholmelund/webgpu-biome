@@ -27,11 +27,11 @@ export default defineConfig({
 });
 ```
 
-**Works in** browsers with WebGPU, on a computer. We test in Chrome, and have not tested Firefox or Safari. There is no WebGL fallback, and it is not made for phones.
+**Works in** browsers with WebGPU, on a computer. It was tested in Chrome only, not in Firefox or Safari. There is no WebGL fallback, and it is not made for phones. Where the browser lacks the WebGPU feature `indirect-first-instance`, some plants and rocks are not drawn.
 
 ## Your first landscape
 
-This is a whole page's script.
+This is a whole page's script. It gives a simpler scene than the places in the pictures above: those are put together by hand from the same libraries, each in a file of its own, for example [the lake](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/biome/lab/places/lake.ts).
 
 ```ts
 import * as THREE from "three/webgpu";
@@ -42,6 +42,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.6;
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -152,7 +153,7 @@ It takes a second or two and gives the same range for the same options, in a pag
 
 ## Taking things away
 
-Every tree, most plants, the 41 detailed rocks and logs, and every ground can leave as a `.glb` for Blender, Godot, Unity, Unreal or your own page. [The studio](https://biome.graphics/studio) does it with buttons. In code:
+Most trees and plants, the 41 detailed rocks and logs, and every ground can leave as a `.glb` for Blender, Godot, Unity, Unreal or your own page. [The studio](https://biome.graphics/studio) does it with buttons. In code:
 
 ```ts
 import { FLORA_SPECIES } from "webgpu-flora";
@@ -169,7 +170,7 @@ const all: Uint8Array = parsley.together(); // all of its levels in one file, by
 
 This runs in a browser.
 
-- **Trees**: `exportTreeGlb` of `webgpu-trees`, four levels, for 53 of its 59 kinds (not the palms). [Its notes](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/EXPORT.md) say what is in a file and how to make a wind from it; plants keep to the same rules.
+- **Trees**: `exportTreeGlb` of `webgpu-trees`, four levels, for 55 of its 59 kinds: all but the four palms. The studio has 53 of them on its shelf. [Its notes](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/EXPORT.md) say what is in a file and how to make a wind from it; plants keep to the same rules.
 - **Plants**: `plantGlb`, three levels, for 61 of the 83 kinds (`PLAIN_FLORA_SPECIES` in `webgpu-flora`). The other 22, such as heather, bluebell, the mushrooms, moss and ivy, are drawn in another way, and `plantGlb` says so.
 - **Rocks and dead wood**: `rockGlb`, four levels. The grain, moss and lichen that the library adds as it draws are baked into the rock's pictures, and the file says where the rock came from.
 - **Grounds**: `groundGlb`, or its pictures alone: see above.
@@ -178,14 +179,23 @@ This runs in a browser.
 
 `detail` takes the name of a level or changes to one: `createBiome({ detail: "medium" })`, `createBiome({ detail: { preset: "low", grass: { amount: 0.7 } } })`. `biome.setDetail()` takes the same at any time. The place is the same at each level; what changes is how far twigs, grass and plants are drawn in full, and what the light and the finished picture get.
 
-| Level | Meant for | One frame of `woodlandMeadow` |
+| Level | What it draws | One frame of `woodlandMeadow` |
 | --- | --- | --- |
-| `ultra` | a desktop card with power to spare: ambient occlusion, sun shafts, mirrored water | 30 to 32 ms |
-| `high` (the default) | a strong laptop or desktop | 28 ms |
-| `medium` | a light laptop | 16 ms |
-| `low` | a weak laptop: baked shade, no terrain subdivision | 11 ms |
+| `ultra` | the most, with ambient occlusion, contact shadows, sun shafts and mirrored water | 30 to 32 ms |
+| `high` (the default) | all the grass and plants, without those effects | 28 ms |
+| `medium` | fewer grass plants and plainer ground, and less far off | 16 ms |
+| `low` | about half the grass, baked shadows only, and ground without extra relief | 11 ms |
 
-Measured in December 2026 on an Apple M3 Max at 1600 × 900. The four places on the site run faster than this, because they draw fewer dots and fill in the rest from the frames before; `createBiome` does not do that. `biomeDetailForPreset(name)` gives a level's numbers and `BIOME_QUALITY_PRESETS` the names.
+Measured in December 2026 on an Apple M3 Max, in Chrome, at 1600 × 900. No other computer has been measured, so `medium` and `low` are lighter, but nobody has tried how a weaker graphics card does with them. `biomeDetailForPreset(name)` gives a level's numbers and `BIOME_QUALITY_PRESETS` the names.
+
+The four places on the site have three settings of their own. They draw fewer pixels and fill in the rest from the frames before, which `createBiome` does not do. One frame of each, in milliseconds, the slowest of six views on the same computer at the same size:
+
+| Place | High | Medium | Low |
+| --- | --- | --- | --- |
+| The grove | 10.6 | 7.5 | 5.5 |
+| The jungle | 11.0 | 7.7 | 6.1 |
+| The lake | 6.3 | 4.9 | 4.5 |
+| The desert | 4.0 | 3.3 | 3.0 |
 
 ## More pieces
 
@@ -211,7 +221,7 @@ The last needs `magick`, `avifdec` and `avifenc` on the path. Without the ground
 
 Each place is one file in `lab/places/` that says how its land lies, and which grounds, stones, plants, grass and trees it has: a good start for a place of your own.
 
-`pnpm build:site` builds the site alone into `dist-site/`.
+`pnpm build:site` builds the site alone into `dist-site/`. It stops with an error when the trees of the grove, the jungle or the lake have not been made yet; `BIOME_SITE_WITHOUT_PLACES=1 pnpm build:site` builds without those places.
 
 ## Licence
 

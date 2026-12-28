@@ -7,6 +7,7 @@ const renderer = new THREE.WebGPURenderer({
   reversedDepthBuffer: true, // or leaves close together flicker
 });
 renderer.setSize(innerWidth, innerHeight);
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 

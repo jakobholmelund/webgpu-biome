@@ -10,7 +10,20 @@ What a [three.js](https://threejs.org) scene on WebGPU needs round its things: s
 pnpm add webgpu-stage three@^0.187.0
 ```
 
-**Works in** browsers with WebGPU, on a computer. We test in Chrome, with three.js r187. There is no WebGL fallback.
+With Vite, tell the dev server to leave the package beside its files, and to load three.js once only, in `vite.config.js`:
+
+```js
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
+    exclude: ["webgpu-stage"],
+  },
+});
+```
+
+**Works in** browsers with WebGPU, on a computer. It was tested in Chrome only, with three.js r187. There is no WebGL fallback.
 
 ## A sky with clouds
 
@@ -22,6 +35,8 @@ import { color, mix, normalize, positionLocal, vec4 } from "three/tsl";
 import { bootWebGpu, createCloudLayer, createSkyDomeMesh } from "webgpu-stage";
 
 const canvas = document.createElement("canvas");
+canvas.style.display = "block";
+document.body.style.margin = "0";
 document.body.append(canvas);
 const { renderer, device } = await bootWebGpu(canvas, { alpha: false }); // throws where there is no WebGPU
 
@@ -47,7 +62,7 @@ renderer.setAnimationLoop((ms) => {
 });
 ```
 
-`bootWebGpu` asks the graphics card for what the libraries use, sets three.js' reversed depth, and builds shaders in the background instead of stopping the page. `dispose()` in its result takes the renderer and the device down.
+`bootWebGpu` asks the graphics card for what the libraries use (without the WebGPU feature `indirect-first-instance`, some plants and rocks of the other libraries are not drawn), sets three.js' reversed depth, and builds shaders in the background instead of stopping the page. `dispose()` in its result takes the renderer and the device down.
 
 ## What is in it
 

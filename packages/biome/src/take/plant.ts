@@ -10,7 +10,7 @@ const CUT = 0.4;
 export interface PlantGlbOptions extends PlainPlantOptions {
   /** Its name in the file (its species' id). */
   name?: string;
-  /** Where its photographs come from; left out they are fetched, which needs a browser. */
+  /** Where its pictures come from; left out they are fetched, which needs a browser. */
   read?: (sheet: string) => Promise<HerbSheetPixels>;
 }
 

@@ -1,4 +1,4 @@
-// WebGPU TSL port of Couch Golf's single-draw-call depth-tested wind-driven rain streaks.
+// Rain streaks driven by the wind and tested against depth, in one draw call.
 // Uses zero textures and zero storage buffers (`<= 16` textures & `<= 8` storage buffers).
 
 import * as THREE from "three/webgpu";

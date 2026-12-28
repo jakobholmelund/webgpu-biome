@@ -122,7 +122,7 @@ interface Layer {
   tone: Float32Array;
   own: Float32Array;
   cover: Float32Array;
-  /** How warm each texel of a photograph is beside its sheet's mean (0.5 as warm), where it is kept. The same atlas channel stores light transmission on close leaf blades. */
+  /** How warm each texel of a leaf picture is beside its sheet's mean (0.5 as warm), where it is kept. The same atlas channel stores light transmission on close leaf blades. */
   warm?: Float32Array;
   /** How far each texel is a flower (its look's `flowers`: a gorse sprig's yellow pea flowers), 0..1, where it keeps them. */
   flower?: Float32Array;
@@ -526,7 +526,7 @@ function along(pts: Twig["pts"], s: number): { x: number; y: number; a: number }
 const UP = Math.PI / 2;
 
 /** Alternate or opposite leaves along a shoot, closer together towards the terminal bud.
- * Both the photographed sprays and the walk-up wood use these attachment positions in metres. `gather`: `ScanLook.gather`. */
+ * Both the sprays drawn from pictures and the walk-up wood use these attachment positions in metres. `gather`: `ScanLook.gather`. */
 export function broadleafNodes(leafLength: number, shootLength: number, main: boolean, paired: boolean,
   perSpray: number | undefined, rnd: () => number, put: (at: number, angle: number, length: number) => void, gather = 0): void {
   let at = (main ? 0.22 : 0.12) + rnd() * 0.06;

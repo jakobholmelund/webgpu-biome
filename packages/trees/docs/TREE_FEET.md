@@ -6,15 +6,15 @@ A trunk's foot is not round: it flares, stands on ridges and has hollows between
 
 Three options replace what the library draws at the ground:
 
-- `ownRoots` (`true` by default, or `false`, or per-tree `Uint8Array` / `boolean[]` / `TreeInstance.ownRoots`): hides the library's procedural surface roots so nothing is drawn beyond the trunk's foot. Any tree referenced in `roots` also suppresses procedural roots automatically.
-- `roots` / `trees.setRoots(roots)` (`TreeRoot[]` or `ROOT_STRIDE = 18` packed `Float32Array` via `packRoots`): draws straight 3D tapered-capsule surface roots along 2–4 world-space `[x, y, z, radius]` points per root, circular around the spine (top at `y + r`) with rounded joints, rounded tip `r_last`, and an underground skirt, within `< 5 mm` of the capsule surface and using the owning tree's bark and stand/canopy light without reading `world.ground`.
-- `stump` (`number` e.g. `0.128`, or per-tree `Float32Array` / `TreeInstance.stump`): widens trunked trees below breast height (`1.3716 m`) inside Raile's (1982, USDA FS NC-224 eq. 2) upright axis-symmetric envelope `r(h) = trunkRadius * (1 + B * (1.3716 - clamp(h, 0, 1.3716)) / (clamp(h, 0, 1.3716) + 0.3048))` (`0 mm` outside, `0..5 mm` inward fluting), with single-stem variants and lean held at `0` up to `max(1.3716, crownBase)`. Shrubs (`architecture: "shrub"`) and `trunkRadius: NaN` trees keep no stump.
+- `ownRoots: false` leaves out the library's own surface roots, so that nothing is drawn beyond the trunk's foot. It can be said of single trees too (`TreeInstance.ownRoots`). A tree with `roots` of yours loses the library's by itself.
+- `roots` / `trees.setRoots(roots)` (a list of `TreeRoot`, or packed numbers from `packRoots`) draws roots of yours. A root is two to four points in the world, each `[x, y, z, radius]`, with straight round pieces between them that get thinner. What is drawn keeps within 5 mm of that shape, wears the tree's bark and stands in its light. It does not look at your ground, so give the heights yourself.
+- `stump` (a number such as `0.128`, for all trees or one by one) gives the trunk's foot a simple round shape that a collider can work out: that of Raile (1982, USDA Forest Service NC-224, eq. 2), where `B` is the number and `h` the height up to 1.3716 m: `r(h) = trunkRadius * (1 + B * (1.3716 - h) / (h + 0.3048))`. The drawn trunk is never outside it, and at most 5 mm inside. Such a tree has one stem and stands upright up to its crown. Shrubs have no stump.
 
 The library's own surface roots know nothing of your scene: a mature near stem with a flared foot grows three to six along its strongest ridges, and one can lie across a path. Turn them off (`ownRoots: false`) and pass your own if that matters. What is still missing from host-supplied roots is in the [roadmap](ROADMAP.md).
 
 ## The foot as numbers
 
-For deterministic physics engines and level editors that need exact uneven trunk feet, buttress ridges, concave hollows, and multi-stem clumps (`birch`, `alder`, `willow`, `sycamore`, `eucalyptus`, shrubs, etc.) as plain versioned data:
+`footOf` gives the foot of any tree as plain data, with its ridges, its hollows and all its stems if it has several:
 
 ```ts
 import { type TreeInstance, type TreeSpecies, createTrees, footOf, speciesFootFacts } from "webgpu-trees";
@@ -30,7 +30,7 @@ export function treeWithItsFoot(species: TreeSpecies[], tree: TreeInstance) {
 }
 ```
 
-When `TreeInstance.foot` (or `TreesOptions.feet`) is provided, the shader renders that exact `TreeFoot` without regenerating, holds each stem pinned against wind and terrain-drape shear below `stem.top` (`<= 1.4 m`), and keeps a saved level unchanged when a later version of the library grows its feet otherwise.
+A tree that you give a `foot` is drawn with exactly that foot, and the wind does not move it below `stem.top` (at most 1.4 m). So a saved level keeps its feet, even if a later version of the library would make others.
 
 ### Data shape (`version = 1`)
 
@@ -56,7 +56,7 @@ $$r_{\text{ridges}}(h, \theta) = \sum_{\substack{k \\ h < H_k}} \text{out}_k \le
 
 $$R(h, \theta) = \max\!\left(0.002,\;\; r_{\text{axis}}(h) - \text{hol}(h) + r_{\text{ridges}}(h, \theta)\right)$$
 
-For a multi-stem tree (`stems.len() > 1`), the trunk surface is the boolean union (`min` signed distance) across all stems. Below is the exact copy-pasteable Rust collider implementation matching `src/foot.ts` and `src/engine.ts` to within `<= 5 mm`:
+For a multi-stem tree (`stems.len() > 1`), the trunk surface is the boolean union (`min` signed distance) across all stems. This Rust code works it out. It agrees with what is drawn (`src/foot.ts`, `src/engine.ts`) to within 5 mm:
 
 ```rust
 use std::f32::consts::TAU;

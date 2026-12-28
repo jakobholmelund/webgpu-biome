@@ -43,6 +43,7 @@ import {
 import { type RockDetail, evalRockVisibility, resolveRockDetail } from "./detail.ts";
 import { type RockCliffForm, cliffFormForScanLayer, makeRockGeometry } from "./geometry.ts";
 import { halfAttribute, heldHalf, indexAttribute } from "./half.ts";
+import { warnOfLostDraws } from "./lostDraws.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
 import { MOSS_SCAN_LAYER, acquireRockScanArrays, makePlaceholderRockArrays } from "./scans.ts";
 import { ROCK_STRIDE } from "./scatter.ts";
@@ -1079,6 +1080,7 @@ export function createRocks(options: RockOptions): Rocks {
     update(renderer, camera, pictureHeight) {
       if (disposed) return;
       toCard.sweep(renderer);
+      warnOfLostDraws(renderer, drawArgs.array);
       Object.assign(detail, resolveRockDetail(detail));
       uDetail.value.set(detail.rangeScale, detail.densityScale, detail.frustumCull ? 1 : 0, detail.minScreenPx);
 

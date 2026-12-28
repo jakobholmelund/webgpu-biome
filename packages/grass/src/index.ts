@@ -1,6 +1,6 @@
 // The package's public face. The lab (../lab) imports from here and from
-// nowhere else in the package, and nothing in the package imports from the
-// game: scripts/grass-boundary.test.mjs holds both.
+// nowhere else in the package, and nothing in src/ imports anything but three
+// and its own modules: test/boundary.test.mjs holds both.
 
 export { DEFAULT_LAYERS, type Grass, type GrassLayer, type GrassThing, MAX_THINGS, MAX_TRAIL, standTop, thingMiddleFor, standTone, type GrassLayers, type GrassOptions, type LivingFieldsOptions, type PlaceKnown, type WorldLight, MAX_LEAF_TEXTURES, GROUND_LAYER_SIZE, type NearLayer, type Specimen, type SpecimenKind, createGrass } from "./engine.ts";
 export { DEFAULT_DISTANCE, type GrassDistance, frustumPlanesPad, hexTileWeights, inFrustumSphere, isHorizonOccluded, resolveDistance } from "./distance.ts";

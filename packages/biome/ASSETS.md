@@ -14,7 +14,7 @@ The same two raw PNGs also feed `buildFloraLabTile` in `tools/scans/build.mjs` t
 | `woodland_floor.albedo.avif`, `woodland_floor.normal.avif` | `tools/scans/raw/lab_woodland_floor.png` | `buildBiomeFloorTile("lab_woodland_floor", "woodland_floor", 512)` | Original generation prompt not recorded in repository (`498733e`, 2026-12-10). |
 | `oak_moss_bark.albedo.avif`, `oak_moss_bark.normal.avif` | `tools/scans/raw/lab_oak_moss_bark.png` | `buildBiomeFloorTile("lab_oak_moss_bark", "oak_moss_bark", 512)` | Original generation prompt not recorded in repository (`498733e`, 2026-12-10). |
 
-## The ground's photographs (`src/assets/ground/`)
+## The ground's pictures (`src/assets/ground/`)
 
 Seven tiles of ground at `1024 × 1024` (`<layer>.albedo.avif`, its colour with its height in alpha, and `<layer>.normal.avif`, relief, roughness and openness to the sky) and a sheet of loose leaves, twigs and cones (`leaves.avif`). `src/ground-scans.ts` and `src/ground-litter.ts` load them on request: nothing else does.
 

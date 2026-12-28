@@ -8,16 +8,21 @@
 //                                                           as its dependencies, from their packs)
 //   node tooling/consumer-check.mjs biome --libs-from-npm  (the same, with the libraries as published on npm)
 //   node tooling/consumer-check.mjs trees --as-written     (nothing packed: the example with the version ranges
-//                                                           it names, from npm, as a reader installs it)
+//                                                           it names, from npm)
+//
+// Every install here also takes versions published today. pnpm's own default is to prefer versions at least a day old
+// (`minimumReleaseAge`, 1440 minutes), so on release day a reader's `pnpm install` may choose otherwise than --as-written.
 //
 // Steps: `pnpm pack` each library the example uses, copy examples/<example> to <out>/app, install the
 // tarballs there (no workspace, no links), type-check, build under /consumer/<name>/, then check:
 //   - each installed package is a real copy holding only its packed files, with no workspace paths;
 //   - every package and the app resolve the same `three`, and the bundle holds one copy of it;
-//   - every picture the installed packages ship is in the build, byte for byte, and no other picture is.
+//   - every file a library keeps beside its code in the repository (pictures, meshes) is in its pack, byte for byte;
+//   - every picture the installed packages ship is in the build, byte for byte, and no other picture is;
+//   - the build found every file that the code names.
 // Then serve it with:  cd <out>/app && BASE=/consumer/<package>/ pnpm preview --port 5180 --strictPort
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,8 +157,8 @@ const manifestPath = join(app, "package.json");
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 if (!AS_WRITTEN) for (const lib of libs) manifest.dependencies[lib.pkg] = `file:../packs/${tarballs[lib.pkg]}`;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-// The app's own pnpm settings, for every pnpm command run in it: versions published today are allowed (pnpm's
-// minimum release age would otherwise refuse a library released the same day as the check), and a dependency
+// The app's own pnpm settings, for every pnpm command run in it: versions published today are allowed (a library may
+// be released the same day as the check), and a dependency
 // of a dependency (biome's libraries) is pinned to its pack by an override.
 let settings = "minimumReleaseAge: 0\n";
 if (used.length && !LIBS_FROM_NPM) settings += `overrides:\n${used.map((lib) => `  ${lib.pkg}: file:${join(packs, tarballs[lib.pkg])}`).join("\n")}\n`;
@@ -163,10 +168,20 @@ writeFileSync(join(app, "pnpm-workspace.yaml"), settings);
 run("pnpm", ["install", "--config.confirmModulesPurge=false"], app);
 run("pnpm", ["run", "typecheck"], app);
 const base = `/consumer/${name}/`;
-run("pnpm", ["run", "build"], app, { BASE: base });
+process.stdout.write(`\n$ pnpm run build   (in ${app})\n`);
+const built = spawnSync("pnpm", ["run", "build"], { cwd: app, env: { ...process.env, BASE: base, NO_COLOR: "1" }, encoding: "utf8", maxBuffer: 64e6 });
+process.stdout.write(built.stderr);
+if (built.status !== 0) {
+  process.stdout.write(built.stdout);
+  throw new Error("the build failed");
+}
+// (Vite builds on without a file that is not there, and only says so.)
+const missing = [...new Set(`${built.stdout}\n${built.stderr}`.split("\n").filter((l) => /doesn't exist at build time/.test(l)).map((l) => l.trim()))];
+check(missing.length === 0, `the build found every file the code names${missing.length ? `, but for ${missing.length}: ${missing.slice(0, 3).join(" | ")}` : ""}`);
 
 // 4. Inspect what was installed and built, library by library.
 const filesUnder = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+const hash = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 /** A file's text; of the package's own manifest, without the links for people that name its folder on GitHub. */
 const contents = (p, installed) => {
   const text = readFileSync(p, "latin1");
@@ -200,6 +215,12 @@ for (const lib of [...libs, ...used]) {
   // and comments (a shader's among them, which stay in the build) may say where in the repository a thing is.
   const loadsFrom = new RegExp(`["'\`][^"'\`\\s]*${lib.dir}/[^"'\`\\s]*["'\`]`);
   report(inBoth((text, file) => !/\.(md|map)$/.test(file) && loadsFrom.test(text)), `path into ${lib.dir}/`);
+  if (tarballs[lib.pkg]) {
+    const held = new Set(filesUnder(installed).map(hash));
+    const beside = ["src", "assets"].map((d) => join(ROOT, lib.dir, d)).filter((d) => existsSync(d)).flatMap(filesUnder).filter((p) => !/\.(ts|md)$|\/\.[^/]*$/.test(p));
+    const left = beside.filter((p) => !held.has(hash(p))).map((p) => p.slice(ROOT.length + 1));
+    check(left.length === 0, `${lib.pkg}'s pack holds the ${beside.length} files beside its code${left.length ? `, but for ${left.length}: ${left.slice(0, 3).join(", ")}` : ""}`);
+  }
   const pkgThree = realpathSync(join(installed, "..", "three"));
   check(appThree === pkgThree, `${lib.pkg} and the app resolve one three (${appThree})`);
 }
@@ -212,7 +233,6 @@ check(copies === 1, `the build holds one copy of three (${copies} found)`);
 // needed by the page or not. What to expect is read from the installed packages. Vite writes a picture under 4 KiB into
 // the code instead of a file (`assetsInlineLimit`), so there it is looked for in the bundle.
 const isPicture = (p) => /\.(avif|png|jpe?g|webp|ktx2)$/.test(p);
-const hash = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 const appSource = filesUnder(join(app, "src")).map((p) => readFileSync(p, "utf8")).join("\n");
 const shipped = new Map(); // a picture's contents → where it was found
 for (const dir of Object.values(installedDirs)) {

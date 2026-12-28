@@ -14,6 +14,7 @@ A scene made with the same options looks different and costs a different amount 
 - The terrain and the sun's shadow are drawn in a new way at `ultra`, `high` and `medium`. `createBiome({ detail: { modes: { terrain: "standard", shadows: "cascade" } } })` gives the old way.
 - `BiomeDetail` has new fields: `modes`, `clusters`, `cbt`, `vsm` and `post.groundPom`. Code that writes a whole `BiomeDetail` by hand has to add them; a partial one in `createBiome({ detail })` does not.
 - `webgpu-clusters` is a new dependency. It is installed with the package.
+- A picture of the ground that fails to arrive is asked for once more before the scene gives up.
 
 ### Added
 

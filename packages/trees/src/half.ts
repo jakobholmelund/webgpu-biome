@@ -48,15 +48,15 @@ export function fromHalf(h: number): number {
 /**
  * Whether an attribute is held 16-bit. A dab's (`aDab`) is not: its fourth number is the dab's own (`own`), which
  * seeds its light in the crown (`crownAt`) and its sway, and 16 bits of it lit a crown's leaves otherwise to the
- * eye (c01 hole 1, from beside a tree: 15% of the picture's pixels changed, its crown's lit patches moved). Nor is
+ * eye (measured from beside a tree: 15% of the picture's pixels changed, its crown's lit patches moved). Nor is
  * a vertex's place (`position`): 16 bits of a place up a crown 16 m tall are steps of 8 mm, and a palm's thin
- * leaflets moved by half of that changed five times the pixels the rest of the 16-bit numbers did (c01 hole 1, a
+ * leaflets moved by half of that changed five times the pixels the rest of the 16-bit numbers did (a
  * palm's crown from under it: 23,151 pixels against 5,122), for 4% of the memory saved. Nor is anything of a
  * palm's fronds (`fronds`): a frond flaps at a rate made of its own and its length (`aFrond`, `aAxis`), times the
- * clock, and a host's clock of a thousand hours (3.6e6 s, as the game's bench holds it) turned 16 bits' rounding
- * of that rate into another place in the beat altogether (c01 hole 1, under a palm: 26,622 pixels changed);
+ * clock, and a host's clock of a thousand hours (3.6e6 s) turned 16 bits' rounding
+ * of that rate into another place in the beat altogether (under a palm: 26,622 pixels changed);
  * with those two 32-bit, the rest of a frond's numbers still moved its leaflets (4,281 pixels, 2,229 with none
- * 16-bit). Palms are few on a course, and their fronds a small share of its vertices.
+ * 16-bit). Palms are few in most plantings, and their fronds a small share of its vertices.
  */
 export const heldHalf = (name: string, fronds = false) => !fronds && name !== "aDab" && name !== "position";
 

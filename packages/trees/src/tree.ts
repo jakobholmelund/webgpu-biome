@@ -89,7 +89,7 @@ export function crownProfile(shape: CrownShape, t: number, over?: CrownOverride)
 }
 
 /**
- * An ellipsoid from the crown's base to the tree's top, `crownRadius` round: Couch Golf Club's collider for
+ * An ellipsoid from the crown's base to the tree's top, `crownRadius` round: a simple collider for
  * a crown, and what the shaders take the crown to be when they work out how much light gets through it.
  * A drawn crown keeps to its box (`crownRadius` round, from `crownBase` to `height`) and to its species'
  * outline, not to this: a spruce is widest at its foot, where the ellipsoid is narrowest.

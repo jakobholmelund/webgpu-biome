@@ -1,7 +1,13 @@
 import { defineConfig } from "vite";
 
-// BASE lets the check serve the production build under a subdirectory, as a host site would.
 export default defineConfig({
+  // BASE lets the check serve the production build under a subdirectory, as a host site would.
   base: process.env.BASE ?? "./",
+  // Vite's dev server would bundle webgpu-grass away from the files it loads beside itself, so it is left as it is.
+  // three.js is named, so that the page and the library get the same copy of it.
+  optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
+    exclude: ["webgpu-grass"],
+  },
   build: { target: "es2022" },
 });

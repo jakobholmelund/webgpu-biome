@@ -8,7 +8,7 @@ This document records the architecture and near-term execution plan for `webgpu-
 
 Before opening the Botanical Studio MCP and global biome tracks, the core WebGPU rendering, scattering, reference, and root-collar foundation is complete and verified:
 - **SOTA WebGPU Distant Rendering & Environment**: Octahedral impostor baking (`src/impostor.ts`), GPU Hi-Z depth occlusion & screen-space canopy shadow pyramid (`src/hiz.ts`), tile-culled deferred visibility buffer (`src/visibility.ts` `splat` mode: `8×8` compute patch binning + `16×16` active-tile resolve at 120 fps on 30k-tree courses), physical sky & aerial perspective (`src/atmosphere.ts`), Poisson/biome stand scattering (`src/scatter.ts`), vertical bark seam breaking (`stochasticBark`), and 4-stage ontogeny (`lifeStageSizes()` in `src/age.ts`).
-- **References & Botanical Fidelity**: 321 studio reference photographs across all 46 species (`lab/references/manifest.json`), reference-grounded species tuning (`src/species.ts`), natural trunk forks (`src/grow.ts`), and **watertight radiating surface roots + ground-contact soil/moss collar shading** (`src/geometry.ts`, `src/engine.ts`, `test/roots.test.ts`).
+- **References & Botanical Fidelity**: 321 AI-generated reference pictures across all 46 species (`lab/references/manifest.json`), reference-grounded species tuning (`src/species.ts`), natural trunk forks (`src/grow.ts`), and **watertight radiating surface roots + ground-contact soil/moss collar shading** (`src/geometry.ts`, `src/engine.ts`, `test/roots.test.ts`).
 
 ---
 

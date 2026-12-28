@@ -172,7 +172,7 @@ test("Cosmetic palette grading still hits Instant Fast Path and hybrid fallback 
   };
   const unpacked = unpackCookedTrees(packCookedTrees(cookTrees(baseOpts)));
 
-  // Re-grade cosmetic leaf & bark colors (like Couch Golf Club courseSpecies) — instant fast path must still hit.
+  // Re-grade cosmetic leaf & bark colors (as a host may, for a place of its own): instant fast path must still hit.
   const recoloredSpecies = species.map((s) => ({
     ...cloneSpecies(s),
     leafColor: "#356629",

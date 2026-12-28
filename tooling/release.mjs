@@ -92,10 +92,18 @@ const manifest = (p) => JSON.parse(readFileSync(join(ROOT, p.dir, "package.json"
 /** The packages of this workspace that `p` installs as its own dependencies. */
 const libsOf = (p) => PACKAGES.filter((lib) => manifest(p).dependencies?.[lib.name]);
 
-/** Whether npm has this version of `name`. */
+/** What `pnpm view` says of a name npm does not know, and of a version it does not have. Any other error says nothing about npm. */
+const NOT_THERE = ["ERR_PNPM_FETCH_404", "ERR_PNPM_PACKAGE_NOT_FOUND"];
+/** Whether npm has this version of `name`. Stops the release if npm cannot be asked. */
 function published(name, version) {
-  const res = spawnSync("pnpm", ["view", `${name}@${version}`, "version"], { cwd: ROOT, encoding: "utf8" });
-  return res.status === 0 && res.stdout.trim() === version;
+  const id = `${name}@${version}`;
+  const res = spawnSync("pnpm", ["view", id, "version", "--json"], { cwd: ROOT, encoding: "utf8", timeout: 120_000 });
+  let said = null;
+  try { said = JSON.parse(res.stdout); } catch { /* (No JSON: said below as it came.) */ }
+  if (res.status === 0 && said === version) return true;
+  if (NOT_THERE.includes(said?.error?.code)) return false;
+  const why = said?.error?.message ?? res.error?.message ?? (`${res.stderr}${res.stdout}`.trim() || `pnpm view ended with ${res.status ?? res.signal}`);
+  return fail(`could not ask npm whether it has ${id}, so nothing is known of it: ${why}`);
 }
 
 // 0. The plan alone: what npm lacks, in the order to publish it.
@@ -113,7 +121,7 @@ if (PLAN) {
   else {
     console.log("\nto publish:");
     for (const r of runs) console.log(`  pnpm release --only ${r.map((p) => p.check).join(",")} --publish`);
-    console.log("then install the examples as a reader would, from npm:");
+    console.log("then install the examples from npm, with the version ranges they name (versions published today included, which a reader's pnpm may pass over for a day):");
     for (const p of missing.filter((x) => x.example)) console.log(`  node tooling/consumer-check.mjs ${p.check} --as-written`);
   }
   process.exit(0);

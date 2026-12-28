@@ -40,7 +40,7 @@ export const LEAF_KIND_ROWS: readonly LeafKind[] = ["broad", "narrow", "needle",
 export type CrownShape = "conical" | "spherical" | "hemispherical" | "cylindrical" | "taperedCylindrical" | "flame" | "inverseConical" | "tendFlame";
 
 /**
- * Where a species is commonly found on courses, by the places Couch Golf Club's courses are in: coastal
+ * Where a species is commonly planted on golf courses, by region: coastal
  * California (Los Angeles, San Diego, San Francisco), the Pacific Northwest's coast, Great Britain's
  * heaths, France (Paris), Ontario (Toronto), the Dutch coast and Denmark.
  */
@@ -395,7 +395,7 @@ export function isSpeciesFieldKind(value: unknown, kind: SpeciesFieldKind): bool
 /**
  * The trees a course in a temperate place is likely to have, at the sizes they reach there. By eye: the oak,
  * the plane, the eucalyptus and the Scots pine set against photographs of open-grown trees (an oak's crown
- * wider than it is tall, a plane's full oval, a park eucalyptus between its vase and Riviera's tall blue
+ * wider than it is tall, a plane's full oval, a park eucalyptus between its vase and a Californian park's tall blue
  * gums, a Scots pine's flat lopsided top on a thin trunk). The oak's, the Scots pine's and the spruce's
  * outlines and proportions (crown reach and base for height) are measured from photographs of open-grown
  * trees (test/outlines.json): an open-grown spruce is much wider than a forest one. An old Scots pine has
@@ -718,7 +718,7 @@ export const STARTER_SPECIES: readonly TreeSpecies[] = [
 ];
 
 /**
- * More species, by the regions Couch Golf Club's courses are in, keyed by a short id. Each row's size is a
+ * More species, by the same regions (`Region`), keyed by a short id. Each row's size is a
  * typical open-grown tree of its kind on a course or in a park there (not a forest-grown record tree),
  * taken from the source named over it; its form, colours and the rest are by eye, from photographs.
  * "UF/IFAS" is Gilman and Watson's tree fact sheets (University of Florida, Environmental Horticulture).
@@ -1752,7 +1752,7 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
     canopyLift: 0.5,
   },
   // California Native Plant Society, San Diego (Platanus racemosa): 40+ ft tall, 30 ft spread, often several
-  // trunks; Virginia Tech Dendrology: 40–100 ft. Crooked and open, pale mottled bark; Riviera has many.
+  // trunks; Virginia Tech Dendrology: 40–100 ft. Crooked and open, pale mottled bark; common in Californian parks.
   // Set against the owner's reference pictures and docs/MORPHOLOGY.md: open, rounded and irregular (VT), 20 m
   // across on 15 m (spread 10–25 m), its bone-white limbs showing between patchy light grey-green masses
   // (#7A8A5A at 50–150 m): few branches, their leaves in smaller bunches apart. Its trunk leans 20 degrees at
@@ -3104,9 +3104,8 @@ export const MORE_SPECIES: Readonly<Record<string, TreeSpecies>> = {
     stiffness: 0.76,
   },
 
-  // Asked for by a game whose courses name them (Riviera, Los Angeles: southern magnolia and American
-  // sweetgum, named by Golf Digest as part of the course's planting; Torrey Pines, San Diego: a Leyland
-  // cypress). Wearing other species' pictures until their own are made (scans.ts).
+  // Three that are planted in coastal California: southern magnolia, American sweetgum and Leyland cypress.
+  // Wearing other species' pictures until their own are made (scans.ts).
 
   // UF/IFAS ST-371 (Magnolia grandiflora): 60–80 ft tall, 30–40 ft spread; a dense pyramidal to oval
   // evergreen, branched low (to the ground when open-grown); thick glossy leaves 13–25 cm long, rusty felt

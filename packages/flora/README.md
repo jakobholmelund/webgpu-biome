@@ -16,11 +16,14 @@ With Vite, tell the dev server to leave the package beside its files, and to loa
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  optimizeDeps: { include: ["three/webgpu", "three/tsl"], exclude: ["webgpu-flora"] },
+  optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
+    exclude: ["webgpu-flora"],
+  },
 });
 ```
 
-**Works in** browsers with WebGPU, on a computer. We test in Chrome. There is no WebGL fallback.
+**Works in** browsers with WebGPU, on a computer. It was tested in Chrome only. There is no WebGL fallback. Where the browser lacks the WebGPU feature `indirect-first-instance`, some plants are not drawn.
 
 ## Your first plant
 
@@ -34,6 +37,7 @@ import { FLORA_SPECIES, createFlora, packFlora } from "webgpu-flora";
 const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: false, reversedDepthBuffer: true }); // (On a see-through canvas the page shows through the edges of leaves.)
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -172,10 +176,6 @@ And wild flowers of meadows, mountains, coasts and wet ground (`WILD_SPECIES`):
 | `gentian` | `gentian` | leaves flat on the turf, big deep blue trumpets | 0.08 high, 0.14 across |
 <!-- /more kinds -->
 
-Each species follows its own season through the year. A compute pass culls plants and sizes them for distance on the graphics card, and a deterministic scatterer places colonies on a host's terrain.
-
-It imports only `three`. [webgpu-biome](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome) uses it for its forest floors.
-
 ## Your own species
 
 A species is plain data, so a preset is a JSON file of one (or a list of up to 96). Start from a shipped one in the lab, change it, and export it:
@@ -230,31 +230,18 @@ const flora = createFlora({
 
 You can also grow, cross-breed (`breedFloraCohort` with optional `FLORA_LOCUS_NAMES` locks), pick candidates, and export `.flora-pool.json` recipes visually inside Flora Lab under **Variant pool**.
 
-## The contract
+## The rest of it
 
-- **Placements** are packed rows of `FLORA_STRIDE` (8) floats: `[x, y, z, speciesIndex, height, radius, yaw, seed]`. `packFlora` writes them from named fields; `scatterFlora` writes them for large scenes; `courseFlora` packs several places into one buffer and gives each place's list of rows, for `flora.showFlora(which)` to show one of them. `flora.setInstances(instances, species?)` replaces them all, and `flora.moved()` says that you changed rows yourself.
-- **Unified pipelines, LOD & two-sided optics.** `createFlora` runs 3 compute passes (`flora-reset`, `flora-cull`, `flora-wind`) and 2 unified indirect multi-draw render meshes (`flora-cutout`, `flora-solid`) spanning 26 specialized botanical/mycological forms (`0..17` cutout, `18..25` solid) and seeded variants (`variants?: number`). Tier 0 and Tier 1 transition via screen-space stochastic alpha dithering across `[0.84, 1.16] * lodDistance`, while cutout laminae apply `frontFacing` normal orientation with adaxial/abaxial reflectance differentiation (abaxial-only fern sori), true two-sided backlit chlorophyll transmission, pubescent trichome grazing sheen, and rain/dew micro-glints. Half precision (`vertices?: "half" | "full"`) is the default, CPU geometry/pixel arrays release on GPU upload, and `createFloraStandIn(options)` precompiles matching render shaders ahead of population.
-- **Ferns** (lady fern, bracken, sword fern, royal fern, hart's-tongue) are built frond by frond (`src/ferns.ts`) from a plan of young, grown and dead fronds that rise, arch and hang, and are drawn in three tiers: every leaflet its own card fitted to its outline (to 0.4 × `lodDistance`), one cupped strip a frond (to 1.35 ×), and a few wide steps beyond. Their pictures are a `1024×1024` sheet a species with its smaller copies made beforehand, so that far fronds keep their cover. Light passes through the blades, and autumn takes a plant leaflet by leaflet. A fern grown from a DNA pool (`variantPools`) is still the grower's older, two-tier plant.
-- **Looks, runtime styles & presets.** `look?: "stylized" | "painterly" | "sculpted" | "real"` (default `"real"`) seeds mutable `flora.style` (`checkFloraStyle`), supporting cel-banding, lobe/bulge massing, warm/cool shifts, and subsurface through-light scaling. `FLORA_PRESETS` (`desktop`, `phone`) and `applyFloraPreset(flora, preset)` configure `detail`. `photographed: true` draws the ferns leaflet by leaflet, from AI-generated pictures of leaflets, and the foxglove with modelled leaves and bells, in the `real` look only; without it both have simpler shapes. The lab exposes `#look-seg` (`?look=`) and `#preset-seg` (`?preset=`).
-- **Things, trails & stir.** `flora.setThings`, `flora.setTrail`, and `flora.setStir` part flexible ground flora (`cushion`, `rosette`, `forb`, `fungi`) around things you name, flatten footprints (`flat: true`), keep the view from the camera to a thing open (`keepSeen`), depress recent tracks (recovering faster when dry than wet), and leave `deadwood`, `bracket`, and `epiphyte` strictly rigid (`evalFloraThingResponseCpu` is the CPU twin).
-- **Species** are plain data (`FLORA_SPECIES`, `ALL_FLORA_SPECIES`, `HERB_FLORA_SPECIES`). Each has an archetype, size, colours, leaf form, stiffness, how far away it is drawn, and a season mode. There are seven season modes: `evergreen`, `heather`, `deciduous`, `vernal`, `autumnFungi`, `herbaceous` (dies back to the crown in winter, as lady fern, royal fern and bracken do), and `summerHerb` (up in April, in flower from June to August, gone by December). A scene may have up to 96 species (`MAX_FLORA_SPECIES`). `evalFloraSeason(mode, day)` is the CPU twin of what the shader does with `environment.day`.
-- **Herbs** (species with a `habit`) are drawn by two compute passes and one indirect multi-draw mesh of their own (`flora-herbs`), which a set without them does not have. Each habit is grown four ways (`seed` picks one) and at three distances: modelled leaves and stems near, fewer farther, a few turning cards far off; they trade places over a stretch of pixels, at about 9 and 30 m for a plant a metre high at the default `lodDistance`. Stems never get thinner than a pixel; they fade instead. A species' three colours recolour the pictures, relative to the shipped species of its habit. A bramble's, hazel's or rose's canes stand through the winter and lose their leaves. Water plants stand where their row's `y` says: `standsAt: () => waterLevel` in a scatter rule sets it. Herbs take sun, sky, haze, wind, wetness and snow from the same hooks as the rest; they bend for `setThings`, `setTrail` and `setStir` as well. They have no `look` but the real one yet, and are not in the variant pools; the foxglove is one of them only with `photographed: true`.
-- **World** hooks are TSL functions of a place, and each one is optional. `height(xz)` returns the terrain's height and normal, which plants stand on and lean with. `sun`, `sky`, and `tint` let a host's shade and canopy reach the plants. `air` applies the host's haze.
-- **Environment** (`flora.environment`) holds the sun direction and tints, wind, day of the year, wetness, and snow.
-- **Scatter.** `scatterFlora({ ..., sampleAt, rules })` asks the host what each spot is like and how well each species likes it. A spot is a `FloraSiteSample`: moisture, soil pH, shelter, litter, and so on. The result is packed `instances`, plus a 1 m `turfSuppressGrid` that marks where rules with `suppressesTurf` grow. The library draws no grass and does nothing with that grid. A host decides what it means. [webgpu-biome](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/biome) clears turf there.
-- **Epiphytes and brackets** are drawn wherever their rows say. The library doesn't know about trees. The host decides which trunks carry ivy or a tinder conk, and where on them, and writes those rows.
+- **The year.** `flora.environment.day` (1 to 365) sets the season for every plant: each species comes up, flowers, turns and dies back at its own time.
+- **The weather.** `flora.environment` holds the sun, the wind, wetness and snow as well. Set them at any time.
+- **Your ground.** `world` takes functions in TSL, each of them optional: `height(xz)` gives the terrain's height and normal, `sun`, `sky` and `tint` let your shadows and trees darken the plants, `windShelter` calms the wind, and `air` lays your haze over them.
+- **Many of them.** `scatterFlora({ ..., sampleAt, rules })` plants a whole landscape. `sampleAt` is a function of yours that says what a spot is like (how damp, how sheltered, what soil), and `rules` say how well each species likes that. It also returns `turfSuppressGrid`, squares of 1 m where grass should stay away; the library draws no grass and does nothing with it.
+- **Who walks through.** `flora.setThings` bends plants round a person or a ball, `flora.setTrail` keeps the path trodden for a while, and `flora.setStir` is one sweep through them.
+- **On trees.** Ivy, lichen and bracket fungi are drawn wherever their placement says. The library knows nothing of trees: you say which trunk carries what, and how high.
+- **Shadows.** `flora.setShadowPass(true)`, `flora.update(...)`, draw your shadow map, `flora.setShadowPass(false)`.
+- **Pictures.** They are fetched when a species in your list needs them, and `flora.ready` settles when they are in. Until then the plants are drawn with plain ones. `scans: false` does not load them.
 
-## Pictures
-
-The herbs have 47 sheets of their own, `herb_<sheet>`, `512×512` with an albedo and normal `.avif` each; a set loads those its habits need, into one texture for colour and one for relief. `node packages/biome/tools/scans/herbs.mjs [sheet ...]` rebuilds them.
-
-The other plants have 64 pictures in `assets/` (32 cells, each `256×256` with an albedo and normal `.avif`; `ASSETS.md` says what each was made from). Only the cells needed by the active `species` list are fetched and decoded (once per cell per page) into shared `DataArrayTexture`s (`256×256×K` on `"full"`, `128×128×K` on `"half"`). Sets sharing the same resolution and cell subset share those GPU textures, the last instance to be disposed disposes them, and an instance made after that rebuilds them from the cached pixels with no second fetch. Until they arrive, plants draw with procedural `128×128×K` array layers. `flora.ready` settles when the pictures are in, and `scans: false` skips loading them.
-
-The pictures are found with `new URL("./assets/…", import.meta.url)`, which a bundler's production build follows. Vite's dev server needs the lines [above](#webgpu-flora).
-
-The ferns' sheets are fifteen more files (`fern_*.avif`, three a species, about 330 KB a species), fetched only for the fern species in the list; `node packages/biome/tools/scans/ferns.mjs` rebuilds them, and `src/fernOutline.ts` with them.
-
-To rebuild the 64 pictures from their sources, run `node packages/biome/tools/scans/build.mjs --only flora`, which writes them here.
+[How it works, and the rest of the settings](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/flora/docs/DETAILS.md): the packed rows, levels of detail and quality, ferns and herbs, the seven kinds of season, the four looks.
 
 ## With the other libraries
 

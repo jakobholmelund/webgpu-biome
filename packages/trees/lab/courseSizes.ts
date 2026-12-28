@@ -42,7 +42,7 @@ export const COURSES: readonly Course[] = [
   {
     id: "c01",
     name: "Riviera",
-    // (All 18 holes, measured 2026-11-25: `node scripts/tree-mix.mjs c01 --holes all --shapes` in worldgolf.)
+    // (All 18 holes, measured 2026-11-25.)
     by: {
       Eucalyptus: { n: 5820, h: [4.7, 10.4, 26.2], r: [1, 3, 5.3], base: [2, 4.7, 13.5] },
       "California sycamore": { n: 2019, h: [4, 9.3, 22.6], r: [1.3, 3.3, 5.5], base: [1.9, 4, 9.5] },

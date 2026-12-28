@@ -13,7 +13,7 @@ export interface ShootDetail {
   replaceBough?: boolean;
   needlesPerFascicle?: ScanLook["needlesPerFascicle"];
   paired: boolean;
-  /** The photographed sprig has a main shoot and shorter leafy laterals. */
+  /** The pictured sprig has a main shoot and shorter leafy laterals. */
   branched?: { reach: number; perSpray?: number; gather?: number };
   hang: number;
 }

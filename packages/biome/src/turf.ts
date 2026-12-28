@@ -1,6 +1,6 @@
 // The one turf classification used for a biome's initial solve, for sandbox edits, and for restoring a
 // sandbox snapshot. Given the same inputs it gives the same grid, so restoring an untouched stand
-// changes no turf cell (PROJECT_REVIEW.md finding 2; test/sandbox.test.ts).
+// changes no turf cell (test/sandbox.test.ts).
 
 import { ALL_FLORA_SPECIES, FLORA_STRIDE, type TurfSuppressionGrid, makeTurfSuppressionGrid, stampTurfSuppression } from "webgpu-flora";
 import { type CanopyFields, sampleCanopyCpu } from "./canopy.ts";

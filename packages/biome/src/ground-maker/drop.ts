@@ -44,7 +44,7 @@ export interface BodyLies extends Lies {
 export interface StoneLies extends Lies { sink: number; /** How many places near by it may roll to before it lies still. */ rolls: number }
 export interface StoneLook {
   tone: Rgb;
-  /** Its face from a photograph, how wide that lies (m) and how much of it shows. */
+  /** Its face from a picture, how wide that lies (m) and how much of it shows. */
   tile?: GroundTile; tileWide?: number; own?: number;
   /** Flecks and bands in it: 0 to 1. */
   flecks: number; bands: number;

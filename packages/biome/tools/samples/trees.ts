@@ -7,6 +7,7 @@ const renderer = new THREE.WebGPURenderer({
   reversedDepthBuffer: true, // or leaves close together flicker
 });
 renderer.setSize(innerWidth, innerHeight);
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -25,7 +26,7 @@ const trees = await createTreesAsync({
   trees: [{ x: 0, y: 0, z: 0, species: 0, height: 17 }],
 });
 trees.environment.day = 172;
-trees.environment.wind.set(3, 0, 1);
+trees.environment.wind.set(1, 0, 3); // blows along x, 3 metres a second
 scene.add(trees.object);
 
 renderer.setAnimationLoop((ms) => {

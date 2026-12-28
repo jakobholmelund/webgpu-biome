@@ -1,7 +1,7 @@
-# Scanned sources
+# Where the bark and leaf pictures come from
 
-The realistic look's bark and leaf pictures (this folder) are made from these scans, and, where no scan exists, from a few
-AI-generated pictures. Every scan is **CC0 1.0 Universal** (public domain dedication) as its publisher states for everything
+The realistic look's bark and leaf pictures (this folder) are made from the scans listed below and, where no scan exists,
+from AI-generated pictures. Every scan is **CC0 1.0 Universal** (public domain dedication) as its publisher states for everything
 it publishes: ambientCG (https://docs.ambientcg.com/license/) and Poly Haven (https://polyhaven.com/license). Credit is not
 required; it is given here anyway, with thanks. The **AI-generated** pictures (marked so below) are not scans: the project's
 owner made them for it, each with the tool and on the date listed below, with its prompt, and dedicates them to the public

@@ -8,6 +8,7 @@ import {
   normalize, positionGeometry, positionWorld, pow, reflect, select, smoothstep, step, storage, texture, uint, uniform, uniformArray, varying, vec2, vec3, vec4,
 } from "three/tsl";
 import { cameraCullView } from "../engine.ts";
+import { warnOfLostDraws } from "../lostDraws.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "../release.ts";
 import { COVER } from "./catalogue.ts";
 import { type ScannedMesh, loadScannedMesh } from "./mesh.ts";
@@ -469,6 +470,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     update(renderer, camera, pictureHeight) {
       if (disposed || !mesh || !count) return;
       toCard.sweep(renderer);
+      warnOfLostDraws(renderer, args.array);
       cameraCullView(camera as THREE.PerspectiveCamera, pictureHeight ?? renderer.getDrawingBufferSize(dots).y, view);
       uEye.value.copy(view.position); uAhead.value.copy(view.forward); uRight.value.copy(view.right); uUp.value.copy(view.up);
       uView.value.set(view.tanHalfX, view.tanHalfY, view.pxPerMetreAt1m, detail.frustumCull ? 1 : 0);

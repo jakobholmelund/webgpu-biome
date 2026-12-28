@@ -4,6 +4,8 @@
 import { PLAIN_FLORA_SPECIES, bestDayOf, bestSeedOf } from "webgpu-flora";
 import { GROUND_RECIPES, type GroundRecipeId, type GroundScan, createGroundMaker, floorUnder, zipOf } from "../src/index.ts";
 import { piecesOf } from "./places/pack.ts";
+import { didNotCome } from "./came.ts";
+import { madeWith, madeWithSaid } from "./made-with.ts";
 import cards from "./assets/studio/cards.json";
 import plantCards from "./assets/studio/plants.avif";
 import rockCards from "./assets/studio/rocks.avif";
@@ -143,7 +145,7 @@ function send(): void {
   say("Making it");
   if (!worker) {
     worker = new Worker(new URL("./studio/make-worker.ts", import.meta.url), { type: "module" });
-    worker.onerror = (e) => failed(e.message);
+    worker.onerror = (e) => { e.preventDefault(); failed(e.message); };
   }
   worker.onmessage = async ({ data }: MessageEvent<MakeAnswer>) => {
     if ("growing" in data) { const began = performance.now(), tell = () => say(`Growing it, twig by twig: ${Math.round((performance.now() - began) / 1000)} s`); clearInterval(counting); tell(); counting = window.setInterval(tell, 1000); return; }
@@ -161,11 +163,19 @@ function send(): void {
   };
   worker.postMessage(order);
 }
+/** `why` is for the console: what it says is the library's or the browser's own, and nothing at all where the worker's script did not come. */
 function failed(why: string): void {
   clearInterval(counting);
-  busy = null;
-  console.warn("studio:", why);
-  say(`That did not work: ${why}`);
+  // (A new one asks for its files anew.)
+  worker?.terminate();
+  worker = busy = null;
+  console.warn("studio:", why || "the worker's script did not come");
+  if (next) return send();
+  if (didNotCome(why)) {
+    const again = made("button", { type: "button", className: "button", textContent: "Try again" });
+    again.addEventListener("click", make);
+    $("about").replaceChildren("Some files did not arrive.", again);
+  } else say("This one could not be made. Choose another, or load the page again.");
   document.documentElement.dataset.studio = "failed";
 }
 const stand = (anew: boolean) => view.show(levels[at.level].bytes, anew);
@@ -182,7 +192,7 @@ function told(): void {
   $("levels").replaceChildren(...levels.map((l, i) => {
     const input = made("input", { type: "radio", name: "level", value: String(i), checked: i === at.level });
     input.addEventListener("change", () => { at.level = i; void stand(false); });
-    return made("label", {}, input, LEVELS[thing.kind][i] ?? `Level ${i + 1}`, made("output", { textContent: `${l.triangles.toLocaleString("en")} triangles, ${megabytes(l.bytes.length)}` }));
+    return made("label", {}, input, LEVELS[thing.kind][l.level] ?? `Level ${l.level + 1}`, made("output", { textContent: `${l.triangles.toLocaleString("en")} triangles, ${megabytes(l.bytes.length)}` }));
   }));
 }
 
@@ -241,17 +251,19 @@ const save = (bytes: Uint8Array, name: string, type: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 const fileName = () => at.thing.id.replace(/\W+/g, "_");
-$("glb").addEventListener("click", () => save(levels[at.level].bytes, `${fileName()}${at.level ? `_LOD${at.level}` : ""}.glb`, "model/gltf-binary"));
+$("glb").addEventListener("click", () => save(levels[at.level].bytes, `${fileName()}${at.level ? `_LOD${levels[at.level].level}` : ""}.glb`, "model/gltf-binary"));
 $("zip").addEventListener("click", () => {
   const { thing } = at, name = fileName(), order = orderOf(), read = [
     `${thing.name}${thing.latin ? ` (${thing.latin})` : ""}`, "",
-    ...levels.map((l, i) => `${name}_LOD${i}.glb: ${LEVELS[thing.kind][i].toLowerCase()}, ${l.triangles.toLocaleString("en")} triangles`), "",
-    "In metres, y up, its foot at the origin. Each file has all it needs. The levels share their pictures: in an engine give them the first's materials.",
+    ...levels.map((l) => `${name}_LOD${l.level}.glb: ${LEVELS[thing.kind][l.level].toLowerCase()}, ${l.triangles.toLocaleString("en")} triangles`),
+    ...LEVELS[thing.kind].flatMap((_, i) => (levels.some((l) => l.level === i) ? [] : [`There is no LOD${i}: it would be the same as LOD${i - 1}.`])), "",
+    "In metres, y up, its foot at the origin. Each file has all it needs.",
+    thing.kind === "tree" ? "Let each level keep its own materials: its leaves have pictures of their own, and the farthest is one picture of the whole tree. Only the bark, where a level has it, is the same picture in all." : "The levels share their pictures: in an engine give them the first's materials.",
     ...(thing.kind === "rock" ? [] : ["For a wind of your own: TEXCOORD_1 is the sway of the whole (x) and of the branch or stem (y), TEXCOORD_2 its own number (x) and the flutter of the leaf (y)."]), "",
-    `Made by webgpu-biome's studio from seed ${at.seed}. make.json says how.`,
+    `Made in the Biome studio with ${madeWithSaid(thing.kind)}, from seed ${at.seed}. make.json says how. Another version may make something else of the same seed.`,
     ...(credit ? ["", credit.replace(/^./, (c) => c.toUpperCase())] : []), "", TERMS, "",
   ].join("\n"), text = new TextEncoder(), { name: _, ...how } = "pack" in order ? { ...order, pack: undefined } : order;
-  save(zipOf([...levels.map((l, i) => ({ name: `${name}_LOD${i}.glb`, bytes: l.bytes })), { name: "README.txt", bytes: text.encode(read) }, { name: "make.json", bytes: text.encode(JSON.stringify(how, null, 2)) }]), `${name}.zip`, "application/zip");
+  save(zipOf([...levels.map((l) => ({ name: `${name}_LOD${l.level}.glb`, bytes: l.bytes })), { name: "README.txt", bytes: text.encode(read) }, { name: "make.json", bytes: text.encode(JSON.stringify({ madeWith: madeWith(thing.kind), ...how }, null, 2)) }]), `${name}.zip`, "application/zip");
 });
 
 const begin = first;

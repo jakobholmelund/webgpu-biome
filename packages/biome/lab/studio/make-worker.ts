@@ -14,7 +14,7 @@ export type MakeOrder = { name: string } & (
   | { kind: "plant"; id: string; seed: number; size: number; day: number }
   | { kind: "rock"; id: string; seed: number; size: number; moss: number; lichen: number; texture: number }
 );
-export interface MadeLevel { name: string; triangles: number; vertices: number; bytes: Uint8Array<ArrayBuffer> }
+export interface MadeLevel { name: string; /** Which of its kind's levels it is (words.ts, `LEVELS`), as in its file's name. */ level: number; triangles: number; vertices: number; bytes: Uint8Array<ArrayBuffer> }
 export type MakeAnswer = { levels: MadeLevel[]; credit?: string } | { why: string } | { growing: true };
 
 const grown = new Map<string, GrownTree>();
@@ -40,9 +40,19 @@ async function make(o: MakeOrder): Promise<{ taken: Taken; credit?: string }> {
   return { taken: await exportTreeGlb(tree, species, { name: o.name, day: o.day }) };
 }
 
+/** Whether two levels are one shape: as many corners, and the same numbers in what follows their files' lists. */
+function sameShape(a: MadeLevel, b: MadeLevel): boolean {
+  if (a.triangles !== b.triangles || a.vertices !== b.vertices) return false;
+  // (A `.glb` is twelve bytes, then its list with its length before it, then all its numbers and pictures.)
+  const [p, q] = [a, b].map(({ bytes }) => bytes.subarray(20 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true)));
+  return p.length === q.length && p.every((v, i) => v === q[i]);
+}
+
 addEventListener("message", async ({ data }: MessageEvent<MakeOrder>) => {
   try {
-    const { taken, credit } = await make(data), levels = taken.levels.map((l, i): MadeLevel => ({ name: l.name, triangles: l.triangles, vertices: l.vertices, bytes: taken.file(i) as Uint8Array<ArrayBuffer> }));
+    const { taken, credit } = await make(data), all = taken.levels.map((l, level): MadeLevel => ({ name: l.name, level, triangles: l.triangles, vertices: l.vertices, bytes: taken.file(level) as Uint8Array<ArrayBuffer> }));
+    // (A small bush has so little in its middle level that the far one is the same again: it is left out.)
+    const levels = all.filter((l, i) => i === 0 || !sameShape(l, all[i - 1]));
     postMessage({ levels, credit } satisfies MakeAnswer, { transfer: levels.map((l) => l.bytes.buffer) });
   } catch (e) { postMessage({ why: e instanceof Error ? e.message : String(e) } satisfies MakeAnswer); }
 });

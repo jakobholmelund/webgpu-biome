@@ -91,7 +91,7 @@ export interface StonesFall extends Falls {
   cover: number; size: Span; power?: number;
   round: number; middle: Span; least: Span; bedded?: number; jagged?: number;
   tones: readonly string[];
-  /** A photographed rock's face (one of `webgpu-rocks`' `ROCK_SCAN_IDS`) and how much of it shows. */
+  /** A pictured rock's face (one of `webgpu-rocks`' `ROCK_SCAN_IDS`) and how much of it shows. */
   rock?: string; own?: number;
   flecks?: number; bands?: number; rough?: number;
   /** Bubbles in it, as in a cinder (0..1). */
@@ -138,7 +138,7 @@ export interface GroundPaving {
   /** How unlike each other they lie: 0 a new pavement, 1 one that carts have used for three hundred years. */
   uneven: number;
   tones: readonly string[];
-  /** A photographed rock's face (one of `webgpu-rocks`' `ROCK_SCAN_IDS`) and how much of it shows. */
+  /** A pictured rock's face (one of `webgpu-rocks`' `ROCK_SCAN_IDS`) and how much of it shows. */
   rock?: string; own?: number; flecks?: number; rough?: number;
   /** The dirt on its flanks and in its pits, and how much of it lies on top (0..1). */
   dirt?: string; grime?: number;

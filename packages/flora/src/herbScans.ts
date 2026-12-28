@@ -1,4 +1,4 @@
-// The photographs the tall herbs are drawn with (`herbs.ts`), on one texture. Each kind's pictures lie on sheets of
+// The pictures the tall herbs are drawn with (`herbs.ts`), on one texture. Each kind's pictures lie on sheets of
 // 512 x 512 (tools/scans/herbs.mjs cuts them); only the sheets a scene's kinds need are fetched, and laid side by side.
 // Its smaller sizes are made here, picture by picture, so that a lacy umbel covers as much from afar as it does close by.
 
@@ -77,7 +77,7 @@ const dress = (tex: THREE.DataTexture, name: string, space: string) => {
   return freedOnceUploaded(tex);
 };
 
-/** Plain stand-ins until the photographs are in: each picture a blade or a disc in its own mean colour. */
+/** Plain stand-ins until the pictures are in: each picture a blade or a disc in its own mean colour. */
 export function placeholderHerbAtlas(plan: HerbAtlasPlan): HerbAtlas {
   const s = 64, w = plan.columns * s, h = plan.rows * s, data = new Uint8Array(w * h * 4), bumps = new Uint8Array(16);
   plan.sheets.forEach((sheet, at) => {
@@ -127,7 +127,7 @@ export async function readHerbSheet(sheet: string): Promise<{ colour: Uint8Array
   return { colour: a, bumps: b };
 }
 
-/** The photographs of `plan`, shared by every flora set that asks for the same ones; the last to let go frees them. Null where pictures cannot be read. */
+/** The pictures of `plan`, shared by every flora set that asks for the same ones; the last to let go frees them. Null where pictures cannot be read. */
 export async function acquireHerbAtlas(plan: HerbAtlasPlan, resolution: FloraScanResolution): Promise<HerbAtlas | null> {
   if (typeof fetch !== "function" || typeof createImageBitmap !== "function" || typeof OffscreenCanvas === "undefined") return null;
   const side = resolution === "half" ? SHEET / 2 : SHEET, key = `${side}:${plan.sheets.join(",")}`;
@@ -135,7 +135,7 @@ export async function acquireHerbAtlas(plan: HerbAtlasPlan, resolution: FloraSca
   try {
     sheets = await Promise.all(plan.sheets.map((s) => sheetPixels(s, side)));
   } catch (err) {
-    console.warn("webgpu-flora: could not load the herbs' photographs:", err);
+    console.warn("webgpu-flora: could not load the herbs' pictures:", err);
     return null;
   }
   let entry = shared.get(key);
@@ -170,5 +170,5 @@ export async function acquireHerbAtlas(plan: HerbAtlasPlan, resolution: FloraSca
 
 /** Forget the decoded pictures (what is on the card stays). */
 export function clearHerbCaches(): void { pixels.clear(); }
-/** How many flora sets hold the photographs now. For tests. */
+/** How many flora sets hold the pictures now. For tests. */
 export function herbAtlasesInUse(): number { let n = 0; for (const e of shared.values()) n += e.users; return n; }

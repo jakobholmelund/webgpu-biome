@@ -16,7 +16,7 @@ export interface GroundPictureUrls {
 }
 
 /** What is said where the address shows that Vite's dev server has cut the library off from its files. */
-const MOVED = `. Vite's dev server has bundled the library away from its pictures. In vite.config set optimizeDeps: { exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-flora"], include: ["three/webgpu", "three/tsl"] }`;
+const MOVED = `. Vite's dev server has bundled the library away from its pictures. In vite.config set optimizeDeps: { include: ["three/webgpu", "three/tsl"], exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clusters"] }`;
 /** A picture's points as they are in its file: no conversion, its colour not multiplied by its alpha. */
 export async function pictureOf(from: string | Blob, size?: number): Promise<GroundPicture> {
   let blob = from;

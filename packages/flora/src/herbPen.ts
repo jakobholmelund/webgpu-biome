@@ -1,5 +1,5 @@
 // What the plants with a habit are drawn with (`herbs.ts` and the groups in `herbs/`): stems, bands, leaves, petals, flower
-// heads and turned bodies, laid out of vertices that know which photograph they wear. All in metres, y up, the ground at 0.
+// heads and turned bodies, laid out of vertices that know which picture they wear. All in metres, y up, the ground at 0.
 
 import { HERB_CELLS, type HerbCellName } from "./herbCells.ts";
 

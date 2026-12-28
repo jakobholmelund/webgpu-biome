@@ -1,66 +1,45 @@
 # The lab and the gallery
 
-Two pages for looking at the trees while changing them. They are in the repository, not in the npm package. Back to the [README](../README.md).
+Two pages for looking at the trees while you change them. They are in the repository, not in the npm package. Back to the [README](../README.md).
 
 ## The lab
 
-From the workspace root:
+From the root of the repository:
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm lab:trees
 ```
 
-The lab opens at <http://localhost:5173/lab/>. Drag to turn,
-right-drag to move, the wheel to come nearer. The bar chooses what stands on
-the ground (*One tree*, *Specimen*: one of each, *Grove*: 400, *Wood edge*:
-a wood of some 1,400 trees, their undergrowth among them, seen across open
-ground, and 30,000 over 2.4 km), the look (*Painted*, *Painterly*, *Sculpted*, *Real*,
-each with its own style), the eye, the hour and the wind; *Envelope* draws each
-tree's measured size over it (its crown's box, outline and ellipsoid, its
-trunk), which is how one sees a drawn tree fills the numbers it was given.
-The rail chooses a species; the inspector changes it (colours and light at
-once, its form by growing it again) or the scene (style, detail, which
-tiers show, how many variants). *Preset* is all of it as JSON; *Measure*
-times the graphics card over fixed views. H puts the panels away, `[` and
-`]` step the scenes. `?scene=`, `?look=`, `?species=`, `?hour=`, `?wind=`, `?day=`, `?eye=`
-and `?fresh` (ignore what the lab kept) set it from the address.
+It opens at <http://localhost:5173/lab/>.
+
+- **The bar at the top** chooses the scene, the look, the hour and the wind. *One* is a single tree, *Specimen* one of each species, *Grove* 400 trees, *Wood edge* a wood of about 1,400 seen across open ground, *Compare* the three growers side by side.
+- ***Envelope*** draws each tree's asked size over it, so you can see that the tree fills it. ***Bare wood*** hides the leaves.
+- ***Preset*** gives all the settings as JSON, to copy or to load. ***Measure*** times the graphics card over fixed views.
+- **The panel** changes a species (its colours at once, its form by growing it again), the style, the level of detail and the rest.
+- **Keys:** H puts the panels away, `[` and `]` step through the scenes, 0 or R brings the camera back.
+- **The address** can set most of it: `?scene=`, `?look=`, `?species=`, `?hour=`, `?wind=`, `?day=`, `?eye=`. `?fresh` ignores what the lab remembered.
 
 ## The gallery
 
-`/lab/gallery.html` (*Gallery* on the lab's bar) is where the trees are
-judged by eye, and where one commit's trees are set beside another's. Every
-species, in one look (or every look of one species), from the same five
-views: side-on from 1.6 m, two and a half crown widths off (or further if the tree would not fit), one tree from 60 m, a group of five from 150 m, under the crown looking up (at the
-edge of a crown that comes down to the ground), and the trunk close, from
-its foot to a little above its first fork. Same sun, wind and moment for
-every cell, the package's own species and seeds: the same commit draws the
-same pixels (`?seed=7`, or by species `?seed=Oak:9,Silver birch:7`, draws
-another set: a forked trunk or a clump where the species has them). Beside
-each species are its botanical name, its regions and the
-links in `lab/REFERENCE.md` (with small copies the browser loads from
-Wikimedia Commons; none is kept here).
+`/lab/gallery.html` shows every species from the same views, in the same light, so that two versions of the library can be compared. The same version draws the same pictures every time.
 
-One renderer off the page draws each cell into a small picture in turn. A
-cell is a piece of a 1080-line, 50 degree screen: the piece the trees fill,
-shrunk to fit the cell, never enlarged beyond the screen's own pixels; the
-trees choose their tier as they would on that screen, and each cell's
-caption says which tier drew them, from how far, at what field of view.
+- **The views:** the whole tree from the side, one tree from 60 m, a group of five from 150 m, looking up from under the crown, and the trunk close by.
+- **Beside each species** are its botanical name, where it grows, and links to photographs of real trees, with small copies that the browser loads from Wikimedia Commons ([REFERENCE.md](../lab/REFERENCE.md)).
+- ***Reference row*** sets each species under pictures of it and draws ours from the same views. Those pictures are AI-generated, not photographs: see [their list](../lab/references/SOURCES.md).
+- ***Save set*** saves everything on the page as one picture, named after the commit, the look, the hour and the wind.
+- ***Compare*** takes two such pictures and shows them side by side, in turn, or as their difference.
 
-*Save set* downloads one contact sheet, named by the commit (and `-dirty`
-when tracked files differ from it), the look, the hour and the wind:
-`trees-<commit>-painterly-h9-w4.png`. *Compare* takes two sheets and shows
-them side by side, flickering, or as their difference (with how many pixels
-differ). `?look=` (or `all` with `?one=`), `?species=`, `?region=`, `?kind=`,
-`?views=`, `?hour=`, `?wind=`, `?day=`, `?cell=` (width in pixels), `?screen=` (lines)
-and `?photos=<address>` (a photograph of your own per species,
-`<address><name>.jpg`, from a folder you serve yourself) set it from the
-address.
+The address sets what is shown:
 
-*Reference row* (`?refs=1`) sets each species under reference pictures of it (`lab/references/`: AI-generated, not photographs, listed in its `SOURCES.md`) and draws ours from the views they were taken from. Only species with pictures are shown. `test/referenceRow.test.ts` holds the manifest to its files and the library's species.
+| In the address | What it sets |
+| --- | --- |
+| `look=`, or `look=all&one=` | One look for every species, or every look of one species |
+| `species=`, `region=`, `kind=`, `views=` | Which species and which views |
+| `growth=`, `ideal=`, `seed=` | How they are grown. `seed=7` for all, or `seed=Oak:9,Silver birch:7` |
+| `hour=`, `wind=`, `day=` | The light, the wind and the day of the year |
+| `cell=`, `screen=` | The width of a picture in pixels, and the height of the screen it stands for |
+| `refs=1` | The reference row |
+| `photos=<address>` | Photographs of your own, `<address><name>.jpg`, from a folder you serve |
 
-For scripts: `await __gallery.render({ look, views, species, refs })` gives every
-cell as a PNG data URL with the tiers drawn; `await __gallery.sheet({...})`
-the contact sheet; and with the dev server started as
-`GALLERY_OUT=<folder> pnpm dev`, `await __gallery.save({...})` writes the
-sheet into that folder and returns where.
+For scripts, `await __gallery.render({ look, views, species, refs })` gives every picture as a PNG data URL, and `await __gallery.sheet({ ... })` the whole sheet. If the dev server was started with `GALLERY_OUT=<folder>`, `await __gallery.save({ ... })` writes the sheet to that folder.

@@ -10,6 +10,7 @@ Nothing you call has been taken away, but rocks look different.
 
 - Four species show a coarser or finer grain, because their `texScale` changed: granite erratic 0.42 to 1.05, mossy woodland boulder 0.44 to 1.1, coastal granite outcrop 0.38 to 0.9, riverbed cobbles 0.85 to 1.5. Set `texScale` on a copy of the species to have the old value.
 - Each kind of rock has three shapes instead of one, so a scatter with the same seed stands in the same places with other stones. `variants: 1` draws one.
+- `webgpu-rocks` warns once in the console when the graphics device lacks `indirect-first-instance`, without which some stones are not drawn.
 - The package is larger, because of the pictures and meshes of `webgpu-rocks/scanned`. A build that does not import that entry does not ship them.
 
 ### Added

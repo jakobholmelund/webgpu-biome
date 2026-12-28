@@ -5,7 +5,7 @@
 // (0.5, FAN_CENTRE_V), its rim FAN_RADIUS_UV out, its stalk down the middle below; a skirt's stalks along its
 // top and its leaves hanging to its bottom. So any of the pictures fits any palm.
 //
-// The realistic look's pictures are AI-generated photographs (assets/leaves: frond, queenFrond, fan, fanB,
+// The realistic look's pictures are AI-generated (assets/leaves: frond, queenFrond, fan, fanB,
 // deadFronds; SOURCES.md), the other looks' painted ones (paintFrond, paintFan); until they come, or with no
 // pictures at all, the cells are drawn here by arithmetic. The texels keep the picture's own colour (sRGB)
 // with coverage in alpha; a cell's mean colour (linear) goes with it, so the shader can bring each frond's
@@ -44,7 +44,7 @@ export const FAN_CENTRE_V = 0.52;
 export const FAN_RADIUS_UV = 0.47;
 export const FAN_STALK_V = 0.19;
 
-/** Which picture each cell takes in each kind of look: the photographs, or the painted ones. */
+/** Which picture each cell takes in each kind of look: the realistic ones, or the painted ones. */
 export const PALM_PICTURES: Readonly<Record<"real" | "painted", readonly { set: string; fan?: number; mirror?: boolean }[]>> = {
   // (`fan`: where the blade's middle (the hastula) is on a fan's picture, as a share of the way from its stalk's
   // end to its blade's top, as measured on the picture.)

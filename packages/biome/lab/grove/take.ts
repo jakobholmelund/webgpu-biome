@@ -55,13 +55,13 @@ export function createTake(o: { stand: Stand; pack: string[]; date: () => number
     make.disabled = true;
     make.textContent = "Making it. Walk on meanwhile";
     worker ??= new Worker(new URL("./take-worker.ts", import.meta.url), { type: "module" });
-    const failed = (why: unknown) => { console.warn(why); if (mine === asked) { make.disabled = false; make.textContent = "It did not work. Try again"; } };
+    const failed = (why: unknown) => { console.warn(why); worker?.terminate(); worker = null; if (mine === asked) { make.disabled = false; make.textContent = "It did not work. Try again"; } };
     worker.onerror = (e) => failed(e.message);
     worker.onmessage = (e: MessageEvent<{ levels?: TakenLevel[]; why?: string }>) => {
       if (mine !== asked) return;
       if (!e.data.levels) return failed(e.data.why);
       make.hidden = true;
-      about.textContent = "Leaves, bark and wind in every file. In metres, foot at the origin.";
+      about.textContent = "In metres, foot at the origin. Each file has pictures of its own: let it keep them.";
       o.card.dataset.took = ((performance.now() - began) / 1000).toFixed(1);
       e.data.levels.forEach(({ triangles, bytes }, i) => {
         const link = document.createElement("a"), row = document.createElement("li"), what = document.createElement("span");

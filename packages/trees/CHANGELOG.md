@@ -14,6 +14,7 @@ Changes in `webgpu-trees`, newest first. "Unreleased" is what this repository ha
 
 - Eucalyptus is a different tree: a narrower crown (radius 7.4 m, it was 12), more open, on a paler stem. Plane has darker leaves, elder more stems, and oak new leaf pictures in the realistic look.
 - Trees a browser had stored are grown again once.
+- When Vite's dev server has moved the library away from its pictures, the warning in the console says which setting puts it right.
 
 ### Added
 

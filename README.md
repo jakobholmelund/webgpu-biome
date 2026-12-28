@@ -47,6 +47,7 @@ const renderer = new THREE.WebGPURenderer({
 });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -105,6 +106,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.4;
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -189,7 +191,9 @@ Each library takes your sun, your terrain and your shade, so they look as if the
 
 ## A whole landscape
 
-`createBiome` of [webgpu-biome](packages/biome) works out a landscape from a recipe: soil and water, which trees grow where, what grows in their shade, and the sky over it.
+`createBiome` of [webgpu-biome](packages/biome) works out a landscape from a recipe in one call: soil and water, which trees grow where, what grows in their shade, and the sky over it.
+
+**This is simpler than the places on [biome.graphics](https://biome.graphics).** Those four were not made by a recipe. They are put together by hand from the same libraries, as in the grove above, only with much more in them. Each has a file of its own to read, for example [the lake](packages/biome/lab/places/lake.ts); what they share is beside it.
 
 ```ts
 import * as THREE from "three/webgpu";
@@ -200,6 +204,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.6;
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -252,10 +257,24 @@ There are seven recipes, and you can write your own.
 
 ## Works in
 
-- **Computers** with a browser that has WebGPU. We test in Chrome. We have not tested Firefox or Safari.
+- **Computers** with a browser that has WebGPU. It was tested in Chrome only, not in Firefox or Safari.
+- Where the browser lacks the WebGPU feature `indirect-first-instance`, some plants and rocks are not drawn.
 - **No WebGL**: there is no fallback. Ask `if (!navigator.gpu)` first and show something else.
 - **Not made for phones.**
 - It is written in TypeScript with three.js' shading language (TSL). It needs `WebGPURenderer` from `three/webgpu`, not `WebGLRenderer`.
+
+## How fast it is
+
+One frame of each place on the site, in milliseconds. This is the slowest of six views, at the three settings the page offers:
+
+| Place | High | Medium | Low |
+| --- | --- | --- | --- |
+| The grove | 10.6 | 7.5 | 5.5 |
+| The jungle | 11.0 | 7.7 | 6.1 |
+| The lake | 6.3 | 4.9 | 4.5 |
+| The desert | 4.0 | 3.3 | 3.0 |
+
+Measured on 28 December 2026 on an Apple M3 Max, in Chrome, at 1600 × 900, one frame at a time until the graphics card was done. No other computer has been measured, so try it on the ones you care about. A landscape from a recipe is slower: see [its levels of detail](packages/biome#levels-of-detail).
 
 ## Examples
 
@@ -268,11 +287,11 @@ Small apps, each with its own `package.json`, to read or to copy:
 
 ## Take it to another program
 
-In [the studio](https://biome.graphics/studio) you pick a tree, a plant or a rock, change it, and take it as a `.glb` with levels of detail. From code it is `exportTreeGlb` in `webgpu-trees`, and `plantGlb`, `rockGlb` and `groundGlb` in [webgpu-biome](packages/biome#taking-things-away). 53 of the trees and 61 of the plants can be exported. The files stand still: [how to add wind in your engine](packages/trees/docs/EXPORT.md).
+In [the studio](https://biome.graphics/studio) you pick a tree, a plant or a rock, change it, and take it as a `.glb` with levels of detail. From code it is `exportTreeGlb` in `webgpu-trees`, and `plantGlb`, `rockGlb` and `groundGlb` in [webgpu-biome](packages/biome#taking-things-away). 55 of the 59 trees (all but the palms) and 61 of the 83 plants can be exported; the studio has 53 of the trees on its shelf. The files stand still: [how to add wind in your engine](packages/trees/docs/EXPORT.md).
 
 ## Work on the libraries themselves
 
-To use them you do not need this repository, only npm. It is large, so if you want it, leave its history out:
+To use the libraries you do not need this repository, only npm. To read or change them, clone it. It is large, and `--depth 1` leaves its history out:
 
 ```bash
 git clone --depth 1 https://github.com/jakobholmelund/webgpu-biome.git
@@ -282,4 +301,6 @@ git clone --depth 1 https://github.com/jakobholmelund/webgpu-biome.git
 
 ## Licence
 
-The code is [MIT](LICENSE). The pictures the packages carry are listed one by one, with where they come from and their terms, in [webgpu-trees](packages/trees/assets/SOURCES.md), [webgpu-flora](packages/flora/ASSETS.md), [webgpu-rocks](packages/rocks/ASSETS.md) and [webgpu-biome](packages/biome/ASSETS.md). Most textures are made from AI-generated pictures; some of the bark and leaves, and two of the rocks, are photo scans.
+The code is [MIT](LICENSE). The pictures the packages carry are listed one by one, with where they come from and their terms, in [webgpu-trees](packages/trees/assets/SOURCES.md), [webgpu-flora](packages/flora/ASSETS.md), [webgpu-rocks](packages/rocks/ASSETS.md) and [webgpu-biome](packages/biome/ASSETS.md). Most of them are made from AI-generated pictures; some of the bark and leaves, and two of the rocks, are photo scans.
+
+Two packages carry files without such a list. [webgpu-grass](packages/grass) has one, `src/rough.bin`, a ground texture for an option that is off by default; where it came from is not written down yet. [webgpu-clusters](packages/clusters) has 14 meshes, all made by scripts in this repository.

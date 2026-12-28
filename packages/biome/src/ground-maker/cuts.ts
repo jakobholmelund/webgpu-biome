@@ -1,4 +1,4 @@
-// The things a ground is made of that have a photograph: leaves, moss, cones, bark, shells. Each is cut out of its sheet
+// The things a ground is made of that have a picture: leaves, moss, cones, bark, shells. Each is cut out of its sheet
 // once, at every size it may be drawn, with how thick it is worked out from its outline.
 
 import { clamp01, toLinear, type Rgb } from "./field.ts";

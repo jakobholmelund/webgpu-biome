@@ -47,9 +47,9 @@ test("a mesh reads back whole: four levels, each coarser and further off, inside
     for (let k = 0; k < a.levels[0].vertices; k++) {
       const [x, y, z] = [0, 1, 2].map((c) => (m.place[k * 4 + c] / 32767) * a.size);
       top = Math.max(top, y); wide = Math.max(wide, Math.hypot(x, z));
-      const n = Math.hypot(m.normal[k * 4], m.normal[k * 4 + 1], m.normal[k * 4 + 2]) / 127;
-      assert.ok(n > 0.9 && n < 1.1, `${a.name} normal ${n}`);
     }
+    // (Far off a small stone can be one triangle seen from both sides, whose ways cancel out in the file.)
+    for (let k = 0; k < m.normal.length; k += 4) assert.ok(Math.abs(Math.hypot(m.normal[k], m.normal[k + 1], m.normal[k + 2]) / 127 - 1) < 0.02, `${a.name}'s corner ${k / 4} faces no way`);
     assert.ok(Math.abs(top - a.bounds.top) < 0.05 && wide < a.bounds.radius * 1.05 + 0.03, `${a.name}: ${top} ${wide}`);
   }
 });

@@ -2,7 +2,7 @@
   "name": "webgpu-landscape-workspace",
   "private": true,
   "version": "0.0.0",
-  "description": "One workspace for webgpu-trees, webgpu-grass, and webgpu-biome (with flora and rocks still inside biome).",
+  "description": "Realistic nature for three.js on WebGPU: trees, grass, plants, rocks, ground and sky, as seven libraries.",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.14.0",

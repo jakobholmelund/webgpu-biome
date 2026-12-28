@@ -17,6 +17,10 @@ export async function decode(url: string, size?: number): Promise<Pixels> {
   return { data: new Uint8Array(img.data.buffer), width: img.width, height: img.height };
 }
 
+/** What to do about it, where the address in `err` shows that Vite's dev server has bundled the library away from its pictures; else nothing. */
+export const movedByVite = (err: unknown): string =>
+  /\/\.vite\/deps[^/]*\//.test(String(err)) ? ` Vite's dev server has bundled the library away from its pictures. In vite.config set optimizeDeps: { include: ["three/webgpu", "three/tsl"], exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clusters"] } (the ones you have), then start it again.` : "";
+
 /**
  * A worker's first picture read back (a canvas's `drawImage`) waits, holding the worker, until the page's thread is
  * free (Chrome: what reads it back is set up through the page); later ones do not. So a worker reads back one

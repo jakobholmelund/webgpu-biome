@@ -28,7 +28,7 @@ export const SEASON_CODE: Record<SeasonMode, number> = {
 
 /**
  * How the plants of `herbs.ts` grow: each habit is its own way of branching, leafing and flowering, drawn from its own
- * photographs. A species with a habit is drawn by it, whatever its archetype; its colours recolour the photographs
+ * pictures. A species with a habit is drawn by it, whatever its archetype; its colours recolour the pictures
  * (a species in the habit's own colours, those of the shipped one, has them as they were taken).
  */
 const BASE_HABITS = [

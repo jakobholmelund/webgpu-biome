@@ -214,7 +214,7 @@ export const DEFAULT_VARIANT_OPTIONS: VariantOptions = { shapes: 2, seeds: 2, le
  * How far a tree's crown may be stretched from the variant it is fitted from (see `VariantOptions.stretch`).
  * Every tree is a variant stretched to its own size, up its trunk, up its crown and across it, and the stretch is
  * not the tree's: its clumps keep their size ((across + up) / 2: engine.ts `fitOf`) while the spaces between them
- * and the wood under them stretch. Sorted into two shapes by k-means, Riviera's eucalyptus of 4.7 to 26 m on crowns
+ * and the wood under them stretch. Sorted into two shapes by k-means, one surveyed Californian park's eucalyptus of 4.7 to 26 m on crowns
  * of 1 to 5.3 m were fitted from variants grown 7.8 and 8 m tall, some crowns stretched six times as far up as
  * across: a Monterey cypress's pads drawn apart up its crown, each on a bare spike of stretched twig with the
  * top of its crown floating over them; a stone pine of 33 m a tower of its 12 m variant's cushions stacked; a
@@ -358,7 +358,7 @@ function groups(points: number[][], k: number, starts?: number[][], order?: numb
  * as the shortest of its band. A palm's head and the collar of boots under it are its kind's size in metres at
  * any height (palm.ts), and a variant fitted to a tree is stretched up its trunk and its crown by the tree's
  * height over its own (`fitPoint`): a 10 m variant drawn as a 28 m palm made its 2 m collar of boots a carrot of
- * 6–9 m. So a palm is grown near its trees' heights (stretched a sixth either way on Riviera, a third at most), and a band of
+ * 6–9 m. So a palm is grown near its trees' heights (stretched a sixth either way in that park, a third at most), and a band of
  * fewer than PALM_BAND_SHAPED palms in one shape: a course has few palms, so the few more variants cost little.
  */
 export const PALM_BAND = 1.4;

@@ -1137,7 +1137,7 @@ const leaves = LEAVES.map((set) => {
   return buildLeaves(set);
 }).filter(Boolean);
 const manifest = {
-  about: "What the realistic look's scanned pictures hold. Written by tools/scans/build.mjs; sources and licences in SOURCES.md.",
+  about: "What the realistic look's bark and leaf pictures hold. Written by tools/scans/build.mjs; sources and licences in SOURCES.md.",
   tools: { magick: magickVersion(), avifenc: avifVersion() },
   bark: { size: BARK_N, albedo: "colour (sRGB), roughness in alpha", normal: "normal x, normal y (OpenGL, y up the picture), height 0..1", sets: bark },
   leaves: { albedo: "colour (sRGB), coverage in alpha", normal: "normal x, normal y (OpenGL), light let through 0..1", sprite: "x, y, w, h in texels from the top left; base (stalk end) and tip in the sprite's texels; size: its length over its set's longest", sets: leaves },
@@ -1150,10 +1150,10 @@ console.log("done");
 
 function sourcesMd() {
   const lines = [
-    "# Scanned sources",
+    "# Where the bark and leaf pictures come from",
     "",
-    "The realistic look's bark and leaf pictures (this folder) are made from these scans, and, where no scan exists, from a few",
-    "AI-generated pictures. Every scan is **CC0 1.0 Universal** (public domain dedication) as its publisher states for everything",
+    "The realistic look's bark and leaf pictures (this folder) are made from the scans listed below and, where no scan exists,",
+    "from AI-generated pictures. Every scan is **CC0 1.0 Universal** (public domain dedication) as its publisher states for everything",
     "it publishes: ambientCG (" + SITES.ambientcg.licenceUrl + ") and Poly Haven (" + SITES.polyhaven.licenceUrl + "). Credit is not",
     "required; it is given here anyway, with thanks. The **AI-generated** pictures (marked so below) are not scans: the project's",
     "owner made them for it, each with the tool and on the date listed below, with its prompt, and dedicates them to the public",

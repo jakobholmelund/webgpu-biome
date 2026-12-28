@@ -15,6 +15,7 @@ If you only call `createFlora` and `scatterFlora`, these do not concern you.
 
 - Each kind of plant has two shapes instead of one. `variants` sets how many, 1 to 3.
 - A scene may have 96 species (it was 32).
+- One warning in the console when the graphics device lacks `indirect-first-instance`, without which some plants are not drawn.
 
 ### Added
 

@@ -7,6 +7,7 @@ const renderer = new THREE.WebGPURenderer({
   reversedDepthBuffer: true, // or leaves close together flicker
 });
 renderer.setSize(innerWidth, innerHeight);
+document.body.style.margin = "0";
 document.body.append(renderer.domElement);
 await renderer.init();
 
@@ -29,7 +30,7 @@ const flora = createFlora({
   photographed: true, // realistic leaves and flowers, from pictures
 });
 flora.environment.day = 172;
-flora.environment.wind.set(1, 0, 3);
+flora.environment.wind.set(1, 0, 3); // blows along x, 3 metres a second
 scene.add(flora.object);
 
 renderer.setAnimationLoop((ms) => {

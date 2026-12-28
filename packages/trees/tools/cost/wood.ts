@@ -3,7 +3,7 @@
 // shrinks wood under 0.25 px to nothing, all of it from 0.6), and how much of the tree's own leaves lie between
 // it and the eye (its box of light, light.ts, marched towards the eye).
 //
-//   node tools/cost/wood.ts [c01 …] [--tier 0] [--lib <checkout>] [--game <worldgolf checkout>]
+//   node tools/cost/wood.ts [c01 …] [--tier 0] [--lib <checkout>] --game <the golf game's checkout>
 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,11 @@ const option = (f: string) => {
 const valued = new Set(["--lib", "--game", "--tier"].map(option).filter(Boolean));
 const ids = args.filter((a) => /^c\d\d$/.test(a) && !valued.has(a));
 const libDir = resolve(option("--lib") ?? here);
-const gameDir = resolve(option("--game") ?? "/Users/jakob/Dev/worldgolf/.claude/worktrees/trees-in-game");
+const gameDir = option("--game") ? resolve(option("--game")!) : null;
+if (!gameDir) {
+  console.error("give the golf game's checkout, which holds the course: --game <folder>");
+  process.exit(1);
+}
 const tier = Number(option("--tier") ?? 0);
 const lib = await loadLib(libDir);
 const mix = (await import(join(gameDir, "src/webgpu/treemix.ts"))) as Mix;

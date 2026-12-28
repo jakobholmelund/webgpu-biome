@@ -32,6 +32,7 @@ import {
   isBakedPineSpecies,
 } from "./bakedPineShoots.ts";
 import { makeDabAtlas } from "./dabs.ts";
+import { movedByVite } from "./decode.ts";
 
 /** The painted look's brush marks' texels (dabs.ts makes them as a texture). */
 function makeDabPixels(): Pixels {
@@ -497,10 +498,10 @@ export interface TreesOptions {
   /** The look (`stylized` unless given). `style` starts as the look's (`LOOK_STYLES`). */
   look?: TreeLook;
   /**
-   * The realistic look's photographs (scans.ts): scanned bark wrapped round the wood, and leaf cards made of
-   * scanned leaves. Fetched once a page from the package's assets/ (or from `base`, a folder laid out as
+   * The realistic look's pictures (scans.ts): bark wrapped round the wood, and leaf cards made of
+   * pictures of leaves. Fetched once a page from the package's assets/ (or from `base`, a folder laid out as
    * assets/ is, for a host whose bundler moves the package's modules away from its files); until they come
-   * the trees are drawn as without them. `looks` gives species (by name) photographs of their own; `barkSize`
+   * the trees are drawn as without them. `looks` gives species (by name) pictures of their own; `barkSize`
    * the bark's texels across (1024; 512 for less memory); `leafCell` a leaf card's (512 for up to six
    * species, else 256). `false`: none, the drawn bark and sprays. The painterly look's painted marks
    * (paintedMarks.ts) come the same way, from the same place, and `false` leaves its drawn marks.
@@ -545,8 +546,8 @@ export interface TreesOptions {
    */
   sparseTwigs?: boolean;
   /**
-   * The photographs' bark on a Cambium tree's plainer wood as well, its colour without its relief, and past that the
-   * colour the photograph comes to. Left out: past `detail.nearPx` a trunk is one colour of its species' with streaks
+   * The pictures' bark on a Cambium tree's plainer wood as well, its colour without its relief, and past that the
+   * colour the picture comes to. Left out: past `detail.nearPx` a trunk is one colour of its species' with streaks
    * drawn on it, which shows as it changes. With it `nearPx` may be taller, and fewer trees need their near wood.
    */
   midBark?: boolean;
@@ -633,7 +634,7 @@ export interface Trees {
   /** The active baked canopy shade DataTexture from the last `bakeShade`. */
   readonly shadeTexture: THREE.DataTexture;
   /**
-   * Settles once the realistic look's photographs are in (true), or the painterly look's painted marks (and
+   * Settles once the realistic look's pictures are in (true), or the painterly look's painted marks (and
    * its palms' pictures), or could not be had or are not used (false): until then the trees are drawn without them.
    */
   readonly ready: Promise<boolean>;
@@ -817,7 +818,7 @@ function yieldToPage(): Promise<void> {
 
 /**
  * Let go of what the trees keep from one set of trees to the next for as long as the page lives: the drawn and
- * laid palm atlases, the marks' mips, the photographs fetched. A set of trees made after this makes them again.
+ * laid palm atlases, the marks' mips, the pictures fetched. A set of trees made after this makes them again.
  * For a host that is done with trees altogether (a course left for a menu); sets of trees alive keep their own.
  */
 export function clearTreeCaches(): void {
@@ -2837,7 +2838,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   });
   const layerAttr = new THREE.StorageBufferAttribute(layerData, 4);
   const layersR = storage(layerAttr, "vec4", layerData.length / 4).toReadOnly();
-  /** Whether the wood past the near tier wears the photographs' bark (`TreesOptions.midBark`). */
+  /** Whether the wood past the near tier wears the pictures' bark (`TreesOptions.midBark`). */
   const plainPhotoBark = Boolean(options.midBark) && scanned && isCambium;
   /**
    * The bark's colour in the impostors, too small for its photograph: Cambium's wood keeps the photograph's own,
@@ -4694,7 +4695,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   type Crown = ReturnType<typeof crownAt>;
   /**
    * How much sun a piece facing `n` gets: all of it from well short of square-on, none from `wrap` past its
-   * side (as a painter lights a form, and Couch Golf Club's own trees: smoothstep(-wrap, 0.65, n . sun)).
+   * side (as a painter lights a form: smoothstep(-wrap, 0.65, n . sun)).
    */
   const sunOn = (C: Crown, n: Vec3, wrap: Float): Float => smoothstep(wrap.negate(), uStyle3.y, dot(n, uSun)).mul(C.sunIn).mul(C.cloud);
 
@@ -9163,7 +9164,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             palmTex = tex;
             return true;
           } catch (err) {
-            console.warn("webgpu-trees: the palms' pictures could not be had; drawing them without.", err);
+            console.warn(`webgpu-trees: the palms' pictures could not be loaded, so they are drawn without them.${movedByVite(err)}`, err);
             return false;
           }
         })();
@@ -9297,7 +9298,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           atlas.dispose();
           return true;
         } catch (err) {
-          console.warn("webgpu-trees: the realistic look's photographs could not be had; drawing without them.", err);
+          console.warn(`webgpu-trees: the bark and leaf pictures could not be loaded, so the trees are drawn without them.${movedByVite(err)}`, err);
           return false;
         }
       })();
@@ -9325,7 +9326,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           uMidDensity.value = 0;
           return true;
         } catch (err) {
-          console.warn("webgpu-trees: the painterly look's painted marks could not be had; drawing its marks.", err);
+          console.warn(`webgpu-trees: the painterly look's painted marks could not be loaded, so drawn ones stand in.${movedByVite(err)}`, err);
           return false;
         }
       })();

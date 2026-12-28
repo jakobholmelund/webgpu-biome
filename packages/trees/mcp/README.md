@@ -1,66 +1,61 @@
-# Botanical Studio MCP Server (`webgpu-trees-studio`)
+# MCP server for the tree lab
 
-An MCP (Model Context Protocol) server for `webgpu-trees` that lets AI assistants author, validate, inspect, and hot-preview custom procedural trees (`TreeSpecies` + realistic `ScanLook` textures) directly in Node.js and over a live WebGPU bridge into `/lab/`.
+A server for the Model Context Protocol (MCP). Through it an AI assistant can make a tree species for `webgpu-trees`, check it, show it in the open tree lab and take pictures of it there. It is part of the repository, not of the npm package.
 
-## Quick Start
+## Starting it
 
-1. **Optional live 3D WebGPU preview & capture:** start the Tree Lab dev server in a terminal and open `/lab/` in a WebGPU browser:
+1. Install the repository as [CONTRIBUTING.md](../../../CONTRIBUTING.md#setting-up) says.
+2. From the root of the repository, start the lab, which opens in your browser:
+
    ```sh
-   pnpm dev
-   ```
-2. **Start the MCP stdio server directly (test / standalone):**
-   ```sh
-   pnpm mcp
+   pnpm lab:trees
    ```
 
-## Client Configuration
+   Only the tools that show something or take a picture need it.
+3. Let your assistant start the server. The [`.mcp.json`](../../../.mcp.json) at the root of the repository registers it, with the servers of the other labs, for programs that read such a file, such as Claude Code.
 
-This repo includes [`.mcp.json`](../.mcp.json) for project-scoped clients (Claude Code, Cursor, etc.):
+For any other program, add this to its MCP settings. The path is from the root of the repository; if the program starts elsewhere, give the full path.
+
 ```json
 {
   "mcpServers": {
     "webgpu-trees": {
       "command": "node",
-      "args": ["mcp/server.mjs"]
+      "args": ["packages/trees/mcp/server.mjs"],
+      "env": { "TREES_LAB_URL": "http://localhost:5173" }
     }
   }
 }
 ```
 
-For **Antigravity** global setup (`~/.gemini/config/mcp_config.json`), use the absolute path to `mcp/server.mjs`:
-```json
-{
-  "mcpServers": {
-    "webgpu-trees": {
-      "command": "node",
-      "args": ["/Users/jakob/Dev/trees/mcp/server.mjs"]
-    }
-  }
-}
-```
-Set `"env": { "TREES_LAB_URL": "http://localhost:5174" }` if your Vite server runs on a custom port (by default the server auto-probes `5173`, `5174`, and `5175`).
+`TREES_LAB_URL` is where the lab is. Without it the server looks at ports 5173, 5174 and 5175.
 
-## Tools Exposed
+To try the server by itself, run `pnpm --filter webgpu-trees mcp`. It then waits for messages on its standard input.
+
+## The tools
 
 | Tool | What it does |
 | --- | --- |
-| `get_botanical_guide` | Returns field semantics, typical botanical ranges, and available `bark` / `leaves` texture sets. |
-| `list_species` | Lists built-in + session-created species (`query`, `architecture`, `region`, `leafKind`) or inspects one species + its `ScanLook` in full. |
-| `design_tree` | Merges/validates a `TreeSpecies` + `ScanLook`, grows 3 seeds + life stages in ~20 ms, computes GPU card/wood budgets + ASCII/SVG silhouettes, and pushes live to `/lab/`. |
-| `update_lab_scene` | Switches the open `/lab/` viewer between scenes (`one`, `ages`, `grove`, `hills`, ...), camera studio views (`tee`, `foot`, `under`, `60m`, `trunk`, `ages`), looks (`real`, `painterly`, `sculpted`, `stylized`), hour, wind, day of year, and atmosphere. |
-| `capture_lab_views` | Captures real WebGPU PNG renders (`tee`, `foot`, `under`, `60m`, `ages`, `bare-tee`) from the live `/lab/` tab so vision models can visually critique and self-tune trees. |
-| `calibrate_species` | Compares a species' rendered 4-view metrics or base64 RGBA captures against a target `ReferenceProfile`, proposes bounded `TreeSpecies` + `ScanLook` patches, validates them, and optionally saves/pushes to `/lab/`. |
-| `compose_stand` | Uses `scatterTrees` + `standsOf` to generate multi-species groves/biomes and reports open/edge/interior stand shares. |
-| `export_preset` | Exports a validated `Preset` JSON (`species` + `scanLooks` + style/detail/atmosphere) and optionally writes it to a repo `.json` file. |
+| `get_botanical_guide` | Says what each field of a species means, what values are usual, and which bark and leaf pictures there are. |
+| `list_species` | Lists the species, those made in this session too, or shows one in full. |
+| `design_tree` | Makes or changes a species and its pictures, checks it, grows it from three seeds and at several ages, says what it costs to draw, and shows it in the open lab. |
+| `update_lab_scene` | Changes the open lab's scene, camera, look, hour, wind, day of the year and air. |
+| `capture_lab_views` | Takes pictures (PNG) in the open lab: from the side (`tee`), the foot, under the crown, from 60 m, several ages, and without leaves. |
+| `calibrate_species` | Compares pictures of a species with the measures of a reference, and proposes changes to it. |
+| `breed_trees` | Makes new trees from one to four parents, given by name or by a `DNA1` code. |
+| `compose_stand` | Scatters a wood of several species and says how many trees stand in the open, at its edge and inside. |
+| `export_preset` | Gives the species and settings as a preset (JSON), and can write it to a file in the repository. |
 
-## Reference Calibration CLI
+## Comparing with reference pictures
 
-Cambium uses [credited photograph outlines](../docs/CAMBIUM_PHOTOS.md) for crown calibration. For a separate four-view comparison with the generated studio artwork in `lab/references/`, run the following command.
+From `packages/trees`, this compares species with the AI-generated reference pictures in `lab/references/`:
+
 ```sh
 node tools/calibrate-references.mjs --species "Oak,Plane" --wind 0 --json /tmp/calib.json --contact-sheet /tmp/calib.png
 ```
 
-## Example Prompts
+## Things to ask for
+
 - *"Create an ancient wind-sculpted Japanese black pine on a sea cliff with scaly grey bark, twisting trunk, layered needle cushions, and push it into the lab in Real look."*
 - *"Design a savanna Acacia tortilis with an ultra-wide flat table crown and thorny thin foliage, check its card budget, and capture tee + under views."*
 - *"Compose a misty Pacific Northwest stand with Douglas fir, Western red cedar, and Western hemlock and inspect its stand competition breakdown."*

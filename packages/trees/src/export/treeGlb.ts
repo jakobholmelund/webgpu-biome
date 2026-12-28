@@ -1,5 +1,5 @@
 // A baked tree as a `.glb`: the file every 3D program and game engine opens. One shape at rest, at its own size, its foot
-// at the origin: its wood with the photographed bark, its crown as cards with its own leaves on them, at several levels
+// at the origin: its wood with the bark pictures, its crown as cards with its own leaves on them, at several levels
 // of detail, and the numbers a game's own wind needs. What the engine draws of it live (light through the leaves, moss,
 // rain, the seasons, its wind) stays the engine's.
 
@@ -73,7 +73,7 @@ export interface TreeGlbOptions {
   day?: number;
   /** Its bark and leaves, where not its species' own (`SCAN_LOOKS`). */
   look?: Partial<ScanLook>;
-  /** Where the photographs come from; left out, `loadBark` and `loadLeaves`, which need a browser. */
+  /** Where the pictures come from; left out, `loadBark` and `loadLeaves`, which need a browser. */
   pictures?: { bark(id: string): Promise<ScanPictures>; leaves(id: string): Promise<ScanPictures> };
   /** How its pictures are written; left out, JPEG where the browser can and PNG where not (`cutout`: always PNG, for its alpha). */
   encode?: (picture: Pixels, kind: "color" | "data" | "cutout") => Promise<{ mimeType: GlbPicture["mimeType"]; bytes: Uint8Array }>;
@@ -127,7 +127,11 @@ function barkPictures(scan: ScanPictures, size: number, tone: Rgb): { color: Pix
   return { color, normal, surface };
 }
 
-/** A crown shades itself, and a picture of one does not: how much darker its leaves are drawn there. */
+/**
+ * A crown shades itself, and a picture of one does not: how much darker its leaves are drawn there. It is set for a sun
+ * that casts shadows, where the picture then comes out about as light as the level before it (0.9 to 1.2 times); in a
+ * scene without shadows it is a fifth to nearly a half darker.
+ */
 const BILLBOARD_SHADE = 0.66;
 
 /** The whole tree from its front and its side, in one picture, and the two crossed cards that carry it. */
@@ -228,7 +232,7 @@ export async function exportTreeGlb(grown: GrownTree, species: TreeSpecies, opti
   const lower = barkSet(look.bark), high = look.upper ? barkSet(look.upper.set) : undefined;
   if (!lower) throw new Error(`exportTreeGlb: no bark "${look.bark}"`);
   const barkColor = linearRgb(species.barkColor);
-  // (The photograph's own colour, with a share of the species' laid over it: engine.ts `retoned`.)
+  // (The picture's own colour, with a share of the species' laid over it: engine.ts `retoned`.)
   const toneOf = (set: BarkSet, to: Rgb, share: number): Rgb => each((k) => 1 + share * (to[k] / Math.max(0.02, set.meanLinear[k]) - 1));
   const lowerTone = toneOf(lower, look.barkFoot ? linearRgb(look.barkFoot) : barkColor, 0.26);
   const upperTone = high ? toneOf(high, look.upper?.color ? linearRgb(look.upper.color) : each((k) => barkColor[k] + ([0.42, 0.4, 0.35][k] - barkColor[k]) * (species.barkPale ?? 0) * 0.7), 0.32) : lowerTone;

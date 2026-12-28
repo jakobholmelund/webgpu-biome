@@ -5,6 +5,7 @@
 
 import * as THREE from "three/webgpu";
 import { initWebGpuRenderer, pipelinesOf } from "webgpu-stage";
+import { didNotCome } from "./came.ts";
 import { createFinish } from "./grove/finish.ts";
 import { clockFace, dateFace, lightAtHour } from "./grove/hours.ts";
 import { LEVELS, LEVEL_NAMES, type LevelName } from "./grove/levels.ts";
@@ -39,6 +40,8 @@ places.addEventListener("change", () => {
   if (query.has("quality")) to.searchParams.set("quality", query.get("quality")!);
   location.href = to.href;
 });
+// (Come back to by the browser's Back button, the page is as it was left: with the place gone to in its list.)
+addEventListener("pageshow", () => { places.value = placeName; });
 const [FIRST, LAST] = place.day, [YEAR_FIRST, YEAR_LAST] = place.year ?? [place.opens.date, place.opens.date];
 const DAY: GroveDay = { cover: Number(query.get("cover") ?? place.clouds.cover), seed: Number(query.get("sky") ?? place.clouds.seed), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? place.opens.clock))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? place.opens.date))), later: 0 };
 const lightNow = () => lightAtHour(DAY.clock, DAY.date, place.where);
@@ -62,11 +65,14 @@ const boot = await initWebGpuRenderer(canvas, { antialias: false, onDeviceLost: 
 if (!boot) throw stop("gpu" in navigator ? "off" : "none", new Error("no WebGPU"));
 const { renderer, device } = boot;
 device.addEventListener("uncapturederror", (e) => { report.errors.push((e as GPUUncapturedErrorEvent).error.message); });
+// (The plants' and rocks' draws start past the first of their list: without this feature a browser draws nothing for them, and says nothing.)
+const lacks = document.querySelector<HTMLElement>("#lacks")!;
+lacks.hidden = device.features.has("indirect-first-instance");
 renderer.toneMapping = THREE.NoToneMapping;
 
 const camera = new THREE.PerspectiveCamera(52, innerWidth / Math.max(1, innerHeight), 0.12, 1900);
 const clouds = createGroveSky(renderer, camera, DAY, place.wind, lightNow());
-const grove = await place.make(renderer, clouds, lightNow(), telling).catch((fault) => stop(fault instanceof MissingFile ? "fetch" : "broke", fault));
+const grove = await place.make(renderer, clouds, lightNow(), telling).catch((fault) => stop(didNotCome(fault) ? "fetch" : "broke", fault));
 report.steps.made = Math.round(performance.now());
 report.counts = grove.counts;
 void grove.ready.then((all) => { report.pictures = all; report.steps.pictures = Math.round(performance.now()); });
@@ -138,7 +144,7 @@ const held: number[] = [], pressed = { x: 0, y: 0, when: 0, alone: false };
 const take = grove.wood ? createTake({ ...grove.wood, date: () => DAY.date, card: document.querySelector<HTMLElement>("#take")!, mark: document.querySelector<HTMLElement>("#mark")! }) : null;
 Object.assign(report, { take, camera });
 const letGo = (e: PointerEvent) => { const i = held.indexOf(e.pointerId); if (i >= 0) held.splice(i, 1); };
-canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); held.push(e.pointerId); Object.assign(pressed, { x: e.clientX, y: e.clientY, when: e.timeStamp, alone: held.length === 1 }); if (!still) say.parentElement!.classList.add("gone"); });
+canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); held.push(e.pointerId); Object.assign(pressed, { x: e.clientX, y: e.clientY, when: e.timeStamp, alone: held.length === 1 }); if (!still) for (const said of [say.parentElement!, lacks]) said.classList.add("gone"); });
 canvas.addEventListener("pointerup", (e) => {
   letGo(e);
   // (A short press that has not turned the head chooses a tree.)

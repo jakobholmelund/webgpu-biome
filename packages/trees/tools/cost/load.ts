@@ -1,5 +1,5 @@
-// A course's trees for a hole, as the game hands them to the library (course.ts, wood.ts): read from a worldgolf
-// checkout's course files, each its species as the game chooses it (its src/webgpu/treemix.ts, as its
+// A course's trees for a hole, as the game hands them to the library (course.ts, wood.ts): read from the golf
+// game's course files, each its species as the game chooses it (its src/webgpu/treemix.ts, as its
 // scripts/tree-mix.mjs reads a course), planned and grown as `createTrees` grows them, and the game's bench camera
 // on its tee.
 

@@ -320,11 +320,10 @@ const ADDED_LATER = { ...NO_TEXTURE, ...NO_PATCHES, seedShape: "plain" as const,
 
 /**
  * Six stands to start from, short to tall. They are the surfaces of a golf
- * course as Couch Golf Club draws them, turned into rows, with a hay meadow
+ * course, turned into rows, with a hay meadow
  * added to show the range. They are starting points for the lab, not
  * botany: no row here has been set against a photograph of a named grass.
- * Their leaves are a real leaf's breadth, 2 to 5 mm (the game drew few
- * leaves and made them several times that), which they can be because the
+ * Their leaves are a real leaf's breadth, 2 to 5 mm, which they can be because the
  * ground under them carries what leaves cannot be drawn.
  */
 export const STARTER_SPECIES: Species[] = [
@@ -525,7 +524,7 @@ const turf = (name: string, from: number, set: Partial<Species>): Species => ({ 
 /**
  * A golf course's surfaces, short to tall, as eight named stands: the green, its collar, the fairway, the
  * first cut, the rough, deep rough, and two that nobody mows. The heights are heights of cut in use (see
- * the README for where each comes from). The leaf widths are set against the floras' (README, "Where
+ * docs/SPECIES.md for where each comes from). The leaf widths are set against the floras' (there, "Where
  * the numbers come from"): a leaf grown out, creeping bent 0.5 to 5 mm, perennial rye 2 to 4, Kentucky
  * bluegrass 1.7 to 5, red fescue 0.4 to 0.9 folded (Flora of Australia; Hitchcock has bent 1 to 8). A
  * mown grass's leaves are at the narrow end of its range, and narrower than the same grass left to grow,
@@ -603,7 +602,7 @@ export const TURF_SPECIES: Species[] = [
     height: 0.3, heightSpread: 0.8, color: "#94a565", tipTint: [1.08, 1.08, 0.94], seedTint: [1.42, 1.38, 1.02], dry: 0.2, density: 0.75, edgeBlend: 1,
     // (A fine fescue's leaf, folded: 0.4 to 0.9 mm across, as the floras have red fescue's, and a stand of it
     // dense with them. Its culms in seed are 25 to 104 cm in Flora of Australia; the rough a course leaves
-    // stands lower, as the README says.)
+    // stands lower, as docs/SPECIES.md says.)
     width: 0.0006, widthSpread: 0.0003,
     // (Not every stem in seed: in a mown mountain meadow 6 to 21 per cent of red fescue's shoots flowered,
     // as the year went (Herben et al. 1993, Preslia), and a shoot is a few leaves to its one flowering stem.
@@ -671,7 +670,7 @@ export const MORE_PLANTS: { rush: Species } = {
  * Grasses of other courses than the cool, wet parkland `TURF_SPECIES` are: a green gone over to annual
  * meadow-grass, a warm coast's kikuyu, a links' fine fescue, and the dunes' marram.
  *
- * Their leaves are set against the floras (README, "Where the numbers come from"): annual meadow-grass 1
+ * Their leaves are set against the floras (docs/SPECIES.md, "Where the numbers come from"): annual meadow-grass 1
  * to 5 mm grown out (Flora of Australia; Hitchcock 1 to 3), kikuyu 2 to 8 (Flora Iberica; 2 to 3.5 in
  * Thailand), red fescue 0.4 to 0.9 folded, marram 1.5 to 4 rolled and 50 to 120 cm tall (Flora Iberica;
  * Hitchcock 70 to 100 cm).

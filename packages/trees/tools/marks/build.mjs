@@ -903,7 +903,7 @@ sheetsMeta.forEach((m, col) => Object.assign(m, { top: cellStats(backSheets, she
 
 const used = [...new Set([...Object.values(ROWS).flatMap((r) => r.densities.flat()), ...SHEETS.flatMap((s) => s.sides)])];
 const manifest = {
-  about: "The painterly look's painted marks: hand-painted leaf clusters and boughs (AI-generated, CC0 1.0; SOURCES.md), keyed, toned and cut into their leaves. Written by tools/marks/build.mjs.",
+  about: "The painterly look's painted marks: leaf clusters and boughs in a painted style (AI-generated, CC0 1.0; SOURCES.md), keyed, toned and cut into their leaves. Written by tools/marks/build.mjs.",
   tools: { magick: magickVersion(), avifenc: avifVersion() },
   channels: "red tone, green each painted leaf's own number, blue 0, alpha coverage; rows bottom first (row 0 of the file is v = 0)",
   painterly: { file: "painterly.avif", bytes: painted.bytes, cell: MARK_CELL, cols: PAINTERLY_COLS, rows: MARK_KINDS.length, kinds: rowsMeta, leafShare },
@@ -919,7 +919,7 @@ const section = [
   BEGIN,
   "## Painted marks (the painterly look)",
   "",
-  "The painterly look's leaf clusters and boughs (`marks/`) are laid from these hand-painted pictures, keyed off their magenta,",
+  "The painterly look's leaf clusters and boughs (`marks/`) are laid from these pictures in a painted style, keyed off their magenta,",
   "toned and cut into their painted leaves by `tools/marks/build.mjs` (which writes this section; the list is `tools/marks/recipe.mjs`).",
   "Each is **AI-generated**: made for this project by its owner, with the tool, on the date and from the prompt given (the prompts",
   "are `tools/ai-textures/PROMPTS.md`'s), and dedicated by the owner to the public domain under **CC0 1.0 Universal**.",

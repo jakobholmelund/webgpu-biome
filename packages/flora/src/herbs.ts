@@ -1,5 +1,5 @@
 // The tall herbs, water plants and brambles as meshes: real stems that branch, leaves that fold and hang, flowers set
-// where the kind sets them, in photographs cut out by tools/scans/herbs.mjs. Every shape is worked out once from its seed
+// where the kind sets them, in pictures cut out by tools/scans/herbs.mjs. Every shape is worked out once from its seed
 // and drawn three ways: whole within arm's reach, plain across a clearing, a few cards beyond (`HerbTier`). All in metres,
 // for a plant of the kind's own size; the ground is y = 0. Pure arithmetic: herbLayer.ts gives it to the graphics card.
 // More kinds, by where they grow, are in `herbs/`: dry lands, the tropics, wild flowers.
@@ -185,7 +185,7 @@ const nettle: Grower = (pen, dice, tier) => {
 
 /**
  * One bell of a foxglove, hung by its neck at `at`: `way` runs from the stalk to the mouth. Its underside is fuller and
- * bends down a little; an open one's lip turns out round the spotted throat, longest below, with the photograph's outline.
+ * bends down a little; an open one's lip turns out round the spotted throat, longest below, with the picture's outline.
  */
 const foxgloveBell = (pen: Pen, at: V3, way: V3, long: number, r: number, open: boolean, plain: boolean) => {
   const down = squared(way, [0, -1, 0]), side = cross(way, down), sides = plain ? (open ? 5 : 4) : open ? 7 : 6;

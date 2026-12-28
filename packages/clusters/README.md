@@ -12,17 +12,20 @@ Draws meshes of very many triangles in the browser, by showing only as many of t
 pnpm add webgpu-clusters webgpu-stage three@^0.187.0
 ```
 
-With Vite, tell the dev server to leave the package beside its files, and to load three.js once only, in `vite.config.js`:
+With Vite, tell the dev server to leave the packages beside their files, and to load three.js once only, in `vite.config.js`:
 
 ```js
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  optimizeDeps: { include: ["three/webgpu", "three/tsl"], exclude: ["webgpu-clusters"] },
+  optimizeDeps: {
+    include: ["three/webgpu", "three/tsl"],
+    exclude: ["webgpu-clusters", "webgpu-stage"],
+  },
 });
 ```
 
-**Works in** browsers with WebGPU, on a computer. We test in Chrome. There is no WebGL fallback.
+**Works in** browsers with WebGPU, on a computer. It was tested in Chrome only. There is no WebGL fallback.
 
 ## Your first meshes
 
@@ -40,6 +43,8 @@ const device = await adapter.requestDevice(buildWebGpuDeviceDescriptor(adapter))
 const canvas = document.createElement("canvas");
 canvas.width = innerWidth;
 canvas.height = innerHeight;
+canvas.style.display = "block";
+document.body.style.margin = "0";
 document.body.append(canvas);
 const context = canvas.getContext("webgpu") as GPUCanvasContext;
 const format = navigator.gpu.getPreferredCanvasFormat();
@@ -94,4 +99,4 @@ In the page, `parseCmesh(await (await fetch("/cliff.cmesh")).arrayBuffer())` rea
 
 ## Licence
 
-MIT (`LICENSE`).
+The code is MIT (`LICENSE`). The 14 `.cmesh` files the package brings (rocks, trunks and crowns) have no list of sources of their own. All of them were made by scripts in this repository: `tooling/cluster-baker` and `tooling/bake-voxel-crowns.mjs`.

@@ -107,7 +107,7 @@ function drawingOf(model: LeafModel, style: LeafStyle): Drawing {
         place(t, b, c);
         readAt(albedo, uvAt[0], uvAt[1], texel, true);
         // (Each leaf a little its own colour, and those under others a little darker, as the crown's light has them; a
-        // flower keeps its photograph's.)
+        // flower keeps its picture's.)
         const own = (M[i * 4 + 2] - 0.5) * 0.18, y = P[i * 3 + 1] * a + P[j * 3 + 1] * b + P[k * 3 + 1] * c;
         const deep = 0.78 + 0.22 * Math.min(1, Math.max(0, (y - low) / Math.max(1e-3, high - low)) * 1.4);
         const plain = flowers !== undefined && isBlossom();

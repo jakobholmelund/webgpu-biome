@@ -45,6 +45,7 @@ select { width: 100%; font-weight: 500; }
 option, optgroup { color: #1a211c; background: #fffdf4; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #head { padding: 16px 16px 12px; }
+#about .button { display: block; margin-top: 10px; }
 #far { height: 3px; margin-top: 10px; border-radius: 2px; background: var(--line); overflow: hidden; }
 #far i { display: block; height: 100%; width: 0; background: var(--lit); }
 #foot { position: fixed; left: 352px; right: 352px; bottom: 18px; display: grid; justify-items: center; gap: 10px; pointer-events: none; }

@@ -1,7 +1,7 @@
 {
   "name": "webgpu-biome",
   "version": "0.1.3",
-  "description": "Unified ecosystems for three.js on WebGPU, written in TSL: soil, climate, canopy light, trees, undergrowth, and grass, with a lab to set them in.",
+  "description": "Whole landscapes for three.js on WebGPU: ground, trees, undergrowth, grass and rocks laid out from one recipe, with weather and seasons.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -56,7 +56,7 @@
     "dev": "vite --open /lab/",
     "build": "vite build",
     "build:site": "vite build --mode site",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tools/samples",
     "mcp": "node mcp/server.mjs",
     "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=1 test/*.test.mjs test/*.test.ts",
     "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib && node ../../tooling/lib-worker-urls.mjs lib 2 && cp -R src/assets lib/assets && cp -R src/world/assets lib/world/assets",

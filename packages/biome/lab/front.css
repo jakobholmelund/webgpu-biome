@@ -73,6 +73,8 @@ main p a { color: var(--ink); text-underline-offset: 4px; text-decoration-color:
 @media (hover: hover) { main p a:hover { text-decoration-color: currentColor; } }
 pre { margin: 0; padding: clamp(18px, 2.2vw, 32px); border-radius: 16px; background: var(--lift); overflow-x: auto; }
 pre code { font-size: 15px; white-space: pre; }
+.code { display: grid; gap: 14px; }
+.side:has(> .code) { align-items: start; }
 footer p + p { margin-top: 6px; }
 footer a { color: var(--ink); text-underline-offset: 4px; }
 footer { padding: clamp(48px, 7vw, 112px) var(--side) 40px; }
