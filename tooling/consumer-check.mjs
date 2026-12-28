@@ -26,7 +26,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,6 +44,8 @@ const TARGETS = {
   // Biome: the app installs webgpu-biome only. Its libraries are its dependencies, packed with it (and pinned
   // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm.
   biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", uses: ["stage", "clusters", "grass", "trees", "rocks", "flora"] },
+  // The starter: all of them at once, in an app that names each. (Biome first: the clusters are found beside it.)
+  grove: { pkgs: ["biome", "stage", "grass", "trees", "rocks", "flora"], example: "examples/grove", uses: ["clusters"] },
 };
 TARGETS["woodland-by-recipe"] = TARGETS.biome;
 /** The libraries a target installs directly: itself, or the ones it composes. */
@@ -161,7 +163,9 @@ writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 // be released the same day as the check), and a dependency
 // of a dependency (biome's libraries) is pinned to its pack by an override.
 let settings = "minimumReleaseAge: 0\n";
-if (used.length && !LIBS_FROM_NPM) settings += `overrides:\n${used.map((lib) => `  ${lib.pkg}: file:${join(packs, tarballs[lib.pkg])}`).join("\n")}\n`;
+// (And the app's own, where it takes both biome and its libraries: or there would be two of each.)
+const pinned = target.pkgs ? [...libs, ...used] : used;
+if (used.length && !LIBS_FROM_NPM) settings += `overrides:\n${pinned.map((lib) => `  ${lib.pkg}: file:${join(packs, tarballs[lib.pkg])}`).join("\n")}\n`;
 writeFileSync(join(app, "pnpm-workspace.yaml"), settings);
 
 // 3. Install, type-check, build under a subdirectory.
@@ -245,7 +249,10 @@ for (const dir of Object.values(installedDirs)) {
 }
 const emitted = new Map(filesUnder(join(app, "dist")).filter(isPicture).map((p) => [hash(p), p]));
 const bundled = bundles.map((f) => readFileSync(join(app, "dist", "assets", f), "utf8")).join("\n");
-const lost = [...shipped].filter(([h, p]) => !emitted.has(h) && !bundled.includes(readFileSync(p).toString("base64")));
+// (One written into the code goes with the code: where the app uses nothing of its thing, neither is there. The thing's
+// other pictures lie in the build all the same, and no code names them.)
+const unused = (p) => readFileSync(p).length < 4096 && !bundled.includes(`${basename(p).split(".")[0]}.`);
+const lost = [...shipped].filter(([h, p]) => !emitted.has(h) && !bundled.includes(readFileSync(p).toString("base64")) && !unused(p));
 const extra = [...emitted].filter(([h]) => !shipped.has(h));
 const names = (list) => (list.length ? `, not ${list.length}: ${list.slice(0, 3).map(([, p]) => p.slice(out.length + 1)).join(", ")}` : "");
 check(lost.length === 0, `the build has the ${shipped.size} pictures its libraries ship (${emitted.size} as files, the rest in the code)${names(lost)}`);

@@ -34,6 +34,7 @@
     "consumer:grass-under-trees": "node tooling/consumer-check.mjs grass-under-trees",
     "consumer:ferns-around-an-outcrop": "node tooling/consumer-check.mjs ferns-around-an-outcrop",
     "consumer:woodland-by-hand": "node tooling/consumer-check.mjs woodland-by-hand",
+    "consumer:grove": "node tooling/consumer-check.mjs grove",
     "consumer:biome": "node tooling/consumer-check.mjs biome",
     "smoke": "node tooling/acceptance.mjs --smoke --changed",
     "smoke:stage": "node tooling/acceptance.mjs --smoke --only stage",

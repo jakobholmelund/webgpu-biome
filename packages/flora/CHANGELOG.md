@@ -2,6 +2,13 @@
 
 Changes in `webgpu-flora`, newest first. The release on npm before 0.5.0 was 0.4.0.
 
+## 0.5.1
+
+### Fixed
+
+- The first picture comes seconds sooner where the browser has not drawn the plants before: which leaf picture a point takes was worked out anew at every use, and is now worked out once. The program for the leaves is a tenth of its size.
+- Black specks at the seams of petals (wood anemone, ramsons, rock rose) are gone.
+
 ## 0.5.0
 
 ### Changed, and may need work in your code

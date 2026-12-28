@@ -162,7 +162,7 @@ const walk = (dt: number) => {
   const pace = on("ShiftLeft", "ShiftRight") ? 6 : 2.4, n = Math.hypot(ahead, side) || 1;
   const want = new THREE.Vector2(-Math.sin(yaw) * ahead + Math.cos(yaw) * side, -Math.cos(yaw) * ahead - Math.sin(yaw) * side).multiplyScalar(pace / n);
   step.lerp(want, 1 - Math.exp(-9 * dt));
-  const x = at.x + step.x * dt, z = at.y + step.y * dt;
+  const x = at.x + step.x * dt, z = at.y + step.y * dt, wasX = at.x, wasZ = at.y;
   // (Not into the pond, through a trunk or off the edge. Along the shore a step keeps the part that stays on land.)
   if (place.dry(x, z)) at.set(x, z); else if (place.dry(x, at.y)) at.x = x; else if (place.dry(at.x, z)) at.y = z;
   for (const t of grove.posts) {
@@ -171,6 +171,8 @@ const walk = (dt: number) => {
   }
   // (Round a boulder, over what is no higher than a step.)
   if (grove.stones) at.fromArray(grove.stones.push(at.x, at.y, 0.3, heightAt(at.x, at.y), 0.35));
+  // (A block at the water's edge may push a walker into the water, where no step would be allowed any more.)
+  if (!place.dry(at.x, at.y) && place.dry(wasX, wasZ)) at.set(wasX, wasZ);
 };
 
 // ---- How finely it is drawn (grove/levels.ts), and how often (grove/pace.ts) ----
@@ -229,8 +231,10 @@ const uncover = () => {
   say.textContent = `${touch ? "Drag to look, hold a second finger down to walk" : "Drag to look, W A S D to walk"}${take ? (touch ? ", tap a tree to take it home" : ", click a tree to take it home") : ""}`;
   for (const id of ["day", "fine", "where"]) document.getElementById(id)!.hidden = false;
 };
-// (Whatever may be missing: a place that draws is shown.)
-setTimeout(() => { if (still) uncover(); }, 15000);
+// (Whatever may be missing: a place that draws is shown. A slow card's first visit takes its time over the programs, and shows holes before.)
+setTimeout(() => { if (still) uncover(); }, 45000);
+/** Something has been left out of the picture for want of its program: out of the shadows too. */
+let late = false;
 
 const begun = performance.now();
 let last = begun, ground = heightAt(at.x, at.y);
@@ -251,14 +255,21 @@ const draw = (now: number) => {
     if (DAY.clock > LAST) DAY.clock = FIRST;
     showHour();
   }
-  const hour = lightNow();
-  if (!off.has("clouds")) clouds.update(seconds, hour);
-  finish.begin(share);
-  grove.update(camera, seconds, off, hour, high);
-  finish.render(hour, off);
+  const hour = lightNow(), programs = pipelinesOf(renderer);
+  const show = () => {
+    if (!off.has("clouds")) clouds.update(seconds, hour);
+    finish.begin(share);
+    grove.update(camera, seconds, off, hour, high);
+    finish.render(hour, off);
+  };
+  // (What the graphics card has no program for yet is left out until it has: a first visit would stand still for a quarter of a minute.)
+  if (programs) programs.async(show); else show();
   report.frames++;
-  if (still && report.pictures && !pipelinesOf(renderer)?.pending() && ++whole > 12) uncover();
-  if (report.frames === 3) { report.ready = true; if (still) telling("Nearly there"); }
+  // (The far shadows are drawn only now and then: again, once everything is there.)
+  if (programs?.pending()) late = true; else if (late && report.pictures) { late = false; grove.shade.again(); }
+  whole = !report.pictures || programs?.pending() ? 0 : whole + 1;
+  if (still && whole > 12) uncover();
+  if (report.frames === 3) { report.ready = true; if (still) telling("Nearly there, the first visit takes longest"); }
 };
 /** When the graphics card was done with the last picture; and what the first ones took once bark and leaves had come, by which the page chooses its level. */
 let free = 0, first: number[] | null = [];
@@ -271,7 +282,8 @@ const tick = (now: number) => {
     const done = performance.now(), took = done - Math.max(from, free);
     free = done;
     if (!first) return pace.took(took);
-    if (report.pictures) first.push(took);
+    // (Only whole pictures tell how heavy the place is.)
+    if (whole) first.push(took);
     if (first.length < FIRST_PICTURES) return;
     // (The first of them wait for the shaders and the pictures' way to the card.)
     pace.begin(first.slice(-15).sort((a, b) => a - b)[7]);

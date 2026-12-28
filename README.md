@@ -280,7 +280,9 @@ Measured on 28 December 2026 on an Apple M3 Max, in Chrome, at 1600 × 900, one 
 
 ## Examples
 
-Small apps, each with its own `package.json`, to read or to copy:
+**To start a game or a place of your own, take [the grove starter](examples/grove)**: the grove of [biome.graphics](https://biome.graphics/grove) as a folder that runs in two commands, with its trees grown beforehand. Its README says where to change the trees, the light and the plants, and how to put your own models in.
+
+The others are small apps, each with its own `package.json`, to read or to copy:
 
 1. One library at a time: [one tree](examples/one-tree), [a patch of grass](examples/grass-patch), [ferns on a bank](examples/ferns-on-a-bank), [a rock on a slope](examples/rock-on-slope).
 2. Two together: [grass under trees](examples/grass-under-trees), [ferns around an outcrop](examples/ferns-around-an-outcrop).

@@ -57,7 +57,8 @@ test("what the pages link to and show is there, and each picture says what it sh
   for (const page of PAGES) {
     const paths = [...html[page].matchAll(/(?:href|src)="(\.\/[^"]*)"|url\("(\.\/[^"]+)"\)/g)].map((m) => m[1] ?? m[2]);
     const sets = [...html[page].matchAll(/srcset="([^"]+)"/g)].flatMap((m) => m[1].split(",").map((s) => s.trim().split(" ")[0]));
-    for (const path of [...paths, ...sets]) assert.ok(existsSync(resolve(root, path.replace(/[?#].*$/, "") || ".")), `${page}.html: ${path}`);
+    // (The starter's zip is packed by the build: starter.test.ts opens it.)
+    for (const path of [...paths, ...sets].filter((p) => p !== "./grove-starter.zip")) assert.ok(existsSync(resolve(root, path.replace(/[?#].*$/, "") || ".")), `${page}.html: ${path}`);
     for (const [img] of html[page].matchAll(/<img[^>]*>/g)) assert.ok((img.match(/alt="([^"]*)"/)?.[1] ?? "").length > 10, `${page}.html: ${img.slice(0, 80)}`);
     const known = { tree: cards.tree, plant: cards.plant, rock: cards.rock };
     for (const [, kind, id] of html[page].matchAll(/studio\.html#(tree|plant|rock)\/([^"/]+)/g)) assert.ok(known[kind as keyof typeof known].some((t) => t.id === decodeURIComponent(id)), `${page}.html: ${kind} ${id}`);
