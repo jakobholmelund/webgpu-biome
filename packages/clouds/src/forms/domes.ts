@@ -131,6 +131,12 @@ interface DomesWiring {
   onMap: string; inNoise: string;
   /** What to take of the cloud so many metres over its base (`high - level`): a factor. Without it a cloud is whole from there on. */
   grows?: string;
+  /** How far inside its rim a cloud begins, and is whole, in the measure of `airAt`'s x. */
+  begins?: [number, number];
+  /** What to add to that for a cloud `c` whose rim is frayed. */
+  frays?: string;
+  /** How far out the walk looks for a lump, in the measure of `domeLumps` (0.55: as far as the large ones go). */
+  sticks?: number;
 }
 
 /**
@@ -189,7 +195,7 @@ fn domeBody(at: vec3<f32>, depth: f32, air: vec3<f32>) -> vec2<f32> {
 }
 
 /** How much of a cloud there is at all so near its rim. (A hill that only just comes up through the level would be a speck.) */
-fn domeThere(air: vec3<f32>) -> f32 { let much = smoothstep(0.015, 0.12, air.x); return much * much; }
+fn domeThere(air: vec3<f32>) -> f32 { let much = smoothstep(${(ask.begins ?? [0.015, 0.12]).join(", ")}, air.x); return much * much; }
 
 /** The flat base: the air's level at which water comes out, almost the same everywhere. */
 fn domeLevel(air: vec3<f32>, lumps: f32) -> f32 { return air.z * 50.0 + (1.0 - lumps) * 90.0; }
@@ -202,7 +208,7 @@ fn domeFoot(high: f32, air: vec3<f32>, lumps: f32) -> f32 {
 struct Dome { skin: f32, lumps: f32, folds: f32, foot: f32 };
 
 /** Whether a lump could stand out so far. */
-fn domeNear(air: vec3<f32>, depth: f32) -> bool { return depth > -0.55 * domeLumps(air); }
+fn domeNear(air: vec3<f32>, depth: f32) -> bool { return depth > -${ask.sticks ?? 0.55} * domeLumps(air); }
 
 fn domeAt(at: vec3<f32>, high: f32, air: vec3<f32>, depth: f32) -> Dome {
   let body = domeBody(at, depth, air);
@@ -212,7 +218,7 @@ fn domeAt(at: vec3<f32>, high: f32, air: vec3<f32>, depth: f32) -> Dome {
 /** How much of a cloud there is, 0 to 1. rim: over how many metres its edge goes from nothing to all. (What stands far out of the body is thin.) */
 fn domeMuch(c: Dome, high: f32, air: vec3<f32>, depth: f32, rim: f32) -> f32 {
   let edge = rim + 0.6 * max(-depth, 0.0);
-  return smoothstep(0.0, mix(edge * 3.6, edge, smoothstep(80.0, 600.0, high)), c.skin) * domeFoot(c.foot, air, c.lumps) * domeThere(air);
+  return smoothstep(0.0, mix(edge * 3.6, edge, smoothstep(80.0, 600.0, high)), c.skin) * domeFoot(c.foot, air, c.lumps) * domeThere(${ask.frays ? `vec3<f32>(air.x + ${ask.frays}, air.yz)` : "air"});
 }
 `;
 
@@ -226,6 +232,9 @@ const DOMES_WGSL = domesWgsl({
   cover: "uni.u[11].x", boil: "uni.u[13].w", onMap: "extra.e[14].zw + uni.u[14].xy * 55.0 + uni.u[13].xy",
   inNoise: `vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w) + vec3<f32>(uni.u[14].x, 0.0, uni.u[14].y) * 32.0
     + vec3<f32>(uni.u[13].x, 0.0, uni.u[13].y) + vec3<f32>(extra.e[8].x, 0.0, extra.e[8].y) * high`,
+  // (A crisp rim, frayed by the small lumps; and the walk looks a little farther out, for those stand on the large ones.)
+  begins: [0.02, 0.06], sticks: 0.68,
+  frays: "(clamp(c.folds, -0.4, 1.4) - 0.7) * 0.05",
   // (Rising air gives up its water little by little: a cloud is thin mist at its foot, and whole some hundred metres up.)
   grows: " * mix(0.25, 1.0, smoothstep(0.0, 400.0, high - level))",
 });
@@ -253,24 +262,40 @@ export const DOMES_FORM: CloudForm = {
   body: /* wgsl */ `${DOMES_WGSL}
 ${SOAK_WGSL}
 /** The small lumps, for the eye. far: metres from it. (They are only for the skin: deep inside they would change nothing, and far off they are finer than the picture.) */
-fn domeFine(coarse: Dome, at: vec3<f32>, high: f32, air: vec3<f32>, far: f32) -> Dome {
+fn domeFine(coarse: Dome, at: vec3<f32>, high: f32, air: vec3<f32>, depth: f32, far: f32) -> Dome {
   var c = coarse;
-  if (far >= 26000.0 || (abs(c.skin) >= 130.0 && !(c.skin > 0.0 && high < 240.0))) { return c; }
+  // (Where a large lump ends its skin is drawn in to a third, and small ones with it: they are given back what that takes from them.)
+  let drawn = 1.0 + 1.5 * smoothstep(0.2, 0.4, -depth / max(domeLumps(air), 1.0));
+  if (far >= 26000.0 || c.skin <= -130.0 * drawn || (c.skin >= 130.0 && high >= 420.0)) { return c; }
   let boil = vec3<f32>(0.0, -uni.u[13].w * 0.65, 0.0);
   let a = textureSampleLevel(detailTex, linWrapSampler, at * 0.00145 + boil, 0.0);
   let small = a.r * 0.6 + a.g * 0.28 + a.b * 0.12 - 0.5;
-  // (Round lumps above, and the same turned inside out for the torn shreds of the lower rim. At a thin rim they would come loose as drops.)
+  // (Round lumps above, torn shreds at the lower rim, each of a noise of its own: with one for both, turned inside out, they would undo
+  // each other halfway up and leave a band as smooth as glass. At a thin rim they would come loose as drops.)
+  let shreds = a.a * 0.5 + a.g * 0.32 + a.b * 0.18 - 0.5;
   let torn = 1.0 - smoothstep(60.0, 420.0, high);
-  let holds = mix(0.35, 1.0, smoothstep(0.03, 0.12, air.x));
-  c.folds += small * 1.6;
-  c.foot += small * 80.0;
-  c.skin += mix(small * 200.0, -small * 300.0, torn) * holds * (1.0 - smoothstep(16000.0, 26000.0, far));
+  let holds = mix(0.35, 1.0, smoothstep(0.03, 0.12, air.x)) * drawn;
+  let near = 1.0 - smoothstep(16000.0, 26000.0, far);
+  c.folds += small * 1.6 * near;
+  c.foot += small * 260.0 * near;
+  c.skin += mix(small * 200.0, -shreds * 300.0, torn) * holds * near;
   if (far < 14000.0) {
-    let b = textureSampleLevel(detailTex, linWrapSampler, at * 0.0047 + boil * 2.0, 0.0);
-    let least = (b.r * 0.7 + b.g * 0.3 - 0.5) * (1.0 - smoothstep(8000.0, 14000.0, far));
-    c.skin += mix(80.0, -130.0, torn) * least * holds;
-    c.foot += least * 60.0;
+    // (The finer ones are drawn along by the turning air of the larger: shreds, not grains.)
+    let curled = at + (a.wxy - 0.5) * vec3<f32>(90.0, 60.0, 90.0);
+    let b = textureSampleLevel(detailTex, linWrapSampler, curled * 0.0047 + boil * 2.0, 0.0);
+    let fades = 1.0 - smoothstep(8000.0, 14000.0, far);
+    let least = (b.r * 0.7 + b.g * 0.3 - 0.5) * fades;
+    c.skin += mix(130.0 * least, -150.0 * (b.a * 0.5 + b.g * 0.3 + b.b * 0.2 - 0.5) * fades, torn) * holds;
+    c.foot += least * 170.0;
     c.folds += least * 0.7;
+    if (far < 7000.0 && (abs(c.skin) < 70.0 || high < 300.0)) {
+      let e = textureSampleLevel(detailTex, linWrapSampler, (curled + (b.wxy - 0.5) * 24.0) * 0.0157 + boil * 5.0, 0.0);
+      let goes = 1.0 - smoothstep(3000.0, 7000.0, far);
+      let finest = (e.r * 0.6 + e.g * 0.4 - 0.5) * goes;
+      c.skin += mix(50.0 * finest, -70.0 * (e.a * 0.5 + e.g * 0.5 - 0.5) * goes, torn) * max(holds, 1.0);
+      c.foot += finest * 80.0;
+      c.folds += finest * 0.35;
+    }
   }
   return c;
 }
@@ -302,7 +327,7 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
 
 fn cloudMaybe(pos: vec3<f32>, high: f32) -> bool {
   let air = airAt(pos.xz);
-  return domeThere(air) > 0.0 && domeNear(air, domeDepth(high, air));
+  return domeThere(vec3<f32>(air.x + 0.035, air.yz)) > 0.0 && domeNear(air, domeDepth(high, air));
 }
 
 fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
@@ -310,7 +335,7 @@ fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
   let depth = domeDepth(high, air);
   if (high <= 0.0 || !domeNear(air, depth)) { return 0.0; }
   let at = noisePlace(pos, high);
-  return domeMuch(domeFine(domeAt(at, high, air, depth), at, high, air, 0.0), high, air, depth, 16.0) * uni.u[11].z;
+  return domeMuch(domeFine(domeAt(at, high, air, depth), at, high, air, depth, 0.0), high, air, depth, 8.0) * uni.u[11].z;
 }
 `,
   walk: /* wgsl */ `    let sunLeft = 1.0 - uni.u[15].z;
@@ -340,7 +365,7 @@ fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
       let high = length(p) - R_EARTH - CLOUD_BOT;
       let air = airAt(p.xz);
       let depth = domeDepth(high, air);
-      let stick = 0.55 * domeLumps(air);
+      let stick = 0.68 * domeLumps(air);
       if (high <= 0.0 || !domeNear(air, depth)) {
         lastSkin = min(depth, -1.0);
         lastDist = dist;
@@ -348,7 +373,8 @@ fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
         continue;
       }
       let at = noisePlace(p, high);
-      let c = domeFine(domeAt(at, high, air, depth), at, high, air, dist);
+      // (Seen through cloud, small lumps are lost as they are far off: the less light still comes through, the farther.)
+      let c = domeFine(domeAt(at, high, air, depth), at, high, air, depth, dist / max(transmittance, 0.05));
       let skin = c.skin;
       let folds = c.folds;
       // Where a stride has gone in through the skin, go back to it: else the strides show on a wall as steps.
@@ -360,7 +386,7 @@ fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
       lastSkin = skin;
       lastDist = dist;
       // (A near one has a crisp edge; far off, one finer than a step would flicker.)
-      let d = domeMuch(c, high, air, depth, clamp(dist * 0.009, 16.0, 60.0)) * uni.u[11].z * farFade;
+      let d = domeMuch(c, high, air, depth, clamp(dist * 0.005, 8.0, 60.0)) * uni.u[11].z * farFade;
       let stepNow = stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, min(abs(skin), high))) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
       if (d > 0.002) {
         // Light that has been thrown about many times soaks through a cloud as warmth does through a wall: how much of it is at a point is

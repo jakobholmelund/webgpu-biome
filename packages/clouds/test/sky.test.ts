@@ -1,3 +1,4 @@
+import { getBayerOffset2x2 } from "../src/sky/march.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LinearFilter, PerspectiveCamera, Vector3 } from "three/webgpu";
@@ -69,4 +70,45 @@ test("the domes are told the land's colour and how bright to be, and are lit as 
   assert.deepEqual(told({ cloudLight: -1 }), [...CLEAR_DAY.groundAlbedo, 0]);
   assert.deepEqual(told({ land: [-1, 0.5, 40] }), [0, 0.5, 1, 1], "no land gives back more than it gets");
   sky.dispose();
+});
+
+test("the gathered picture goes with the eye and the wind, and is dropped after a leap or under other clouds", () => {
+  const { device, frames } = card(), renderer = { backend: { device }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
+  const sky = createVolumetricSky({ form: "domes" }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000), sun = [0, 0.8, 0.6] as const;
+  const next = (more: object) => {
+    frames.length = 0;
+    sky.update(renderer as never, camera, { time: 0, windAngleDeg: 0, eye: [0, 10, 0], sun, ...more });
+    const own = frames.filter((f) => f.length === 64).at(-1)!, extra = frames.filter((f) => f.length === 80).at(-1)!;
+    return { dropped: own[15] === 1, cloud: extra.slice(60, 63).map((v) => +v.toFixed(2)), ice: extra.slice(64, 67).map((v) => +v.toFixed(2)), most: extra[63] };
+  };
+  assert.equal(next({}).dropped, true, "there is nothing before the first frame");
+  assert.deepEqual(next({}), { dropped: false, cloud: [0, 0, 0], ice: [0, 0, 0], most: 8 });
+  // (Half a second of wind at 14 m/s, and a step of the eye.)
+  assert.deepEqual(next({ time: 0.5, eye: [3, 12, -4] }), { dropped: false, cloud: [10, 2, -4], ice: [15.6, 0, -4], most: 8 });
+  assert.equal(next({ time: 0.5, eye: [3, 12, -4], sun: [0.6, 0.8, 0] }).most, 3, "under another sun the past is worth less");
+  assert.equal(next({ time: 0.5, eye: [3, 12, -4], sun: [0.6, 0.8, 0] }).most, 8);
+  assert.equal(next({ time: 0.5, eye: [900, 12, -4], sun: [0.6, 0.8, 0] }).dropped, true, "a cut");
+  assert.equal(next({ time: 0.5, eye: [900, 12, -4], sun: [0.6, 0.8, 0] }).dropped, false);
+  assert.equal(next({ time: 0.5, eye: [900, 12, -4], sun: [0.6, 0.8, 0], seed: 7 }).dropped, true, "other clouds");
+  const there = { time: 0.5, eye: [900, 12, -4], sun: [0.6, 0.8, 0], seed: 7 };
+  const { dropped, most } = next({ ...there, density: 1.14 });
+  assert.deepEqual([dropped, most], [false, 3], "clouds that thicken little by little are still the same");
+  assert.equal(next({ ...there, density: 2 }).dropped, true);
+  next(there);
+  for (const more of [{ sunOnClouds: 0.5 }, { cloudLight: 0.5 }, { land: [0.8, 0.8, 0.8] }]) { next(there); assert.equal(next({ ...there, ...more }).most, 3, JSON.stringify(more)); }
+  next(there); assert.equal(next({ ...there, tall: 0, torn: 0, anvil: 1 }).most, 8, "the domes have nothing of these");
+  const moving = [0.6, 0.8, 0];
+  next({ ...there, sun: moving }); moving[0] = 0; moving[2] = 0.6;
+  assert.equal(next({ ...there, sun: moving }).most, 3, "also where the sun's own numbers are written over");
+  sky.dispose();
+});
+
+test("every dot has its turn once in four frames, and in no order that a moving picture could fall in step with", () => {
+  const orders = new Set<string>();
+  for (let four = 0; four < 200; four++) {
+    const order = [0, 1, 2, 3].map((i) => getBayerOffset2x2(four * 4 + i).join());
+    assert.equal(new Set(order).size, 4);
+    orders.add(order.join(" "));
+  }
+  assert.equal(orders.size, 24);
 });

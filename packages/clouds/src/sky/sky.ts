@@ -52,6 +52,8 @@ type Vec3 = THREE.Node<"vec3">;
 export const SKY_HDR_GAIN = 0.24;
 /** What the finished sky has everywhere, also before its first frame is there and at night. */
 const LEAST_BLUE = [0.03, 0.06, 0.12] as const;
+/** Farther than this from one frame to the next is a leap, metres. */
+const MOST_GONE_M = 400;
 /** Metres a second, up there. */
 const WIND = 14;
 
@@ -160,6 +162,8 @@ export interface SkyInsides {
   bindings(): Record<number, GPUBindingResource>;
   /** The picture as it was last drawn. */
   picture(): GPUTexture;
+  /** What this frame's rays found: half as wide and high, a quarter of the picture's dots. */
+  fresh(): GPUTexture;
   /** Asked before each pass, with its name: when to write down the time. */
   clock?: (pass: string) => { querySet: GPUQuerySet; beginningOfPassWriteIndex: number; endOfPassWriteIndex: number } | undefined;
 }
@@ -229,6 +233,11 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   let currTex: GPUTexture | null = null;
   let historyTex: [GPUTexture, GPUTexture] | null = null;
   let currView: GPUTextureView | null = null;
+  /** How far off what the rays found is, and of how many rays a dot of the gathered picture is made. */
+  let farTex: GPUTexture | null = null;
+  let farView: GPUTextureView | null = null;
+  let ageTex: [GPUTexture, GPUTexture] | null = null;
+  let ageViews: [GPUTextureView, GPUTextureView] | null = null;
   let historyViews: [GPUTextureView, GPUTextureView] | null = null;
   let pictureTex: GPUTexture | null = null;
   let pictureView: GPUTextureView | null = null;
@@ -306,6 +315,9 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
     }
     blown.at = t; blown.toX = x; blown.toZ = z;
   };
+
+  /** The last frame's, to know what has gone on since. */
+  const last = { eye: [0, 0, 0], blown: [0, 0], seed: 0, clouds: [] as number[], light: [] as number[], key: "" };
 
   const uniF32 = new Float32Array(64);
   const extraF32 = new Float32Array(80);
@@ -558,7 +570,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       rayPipe = dev.createRenderPipeline({
         layout: dev.createPipelineLayout({ bindGroupLayouts: [rayBgl] }),
         vertex: { module: rayMod, entryPoint: "vsMain" },
-        fragment: { module: rayMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }] },
+        fragment: { module: rayMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }, { format: "rg16float" }] },
         primitive: { topology: "triangle-list" },
       });
       rayEntries = [0, 1].map((ri) => [
@@ -585,12 +597,14 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
           { binding: 3, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
           { binding: 4, visibility: GPU_STAGE.FRAGMENT, sampler: { type: "filtering" } },
           { binding: 5, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
+          { binding: 6, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
+          { binding: 7, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
         ],
       });
       taaPipe = dev.createRenderPipeline({
         layout: dev.createPipelineLayout({ bindGroupLayouts: [taaBgl] }),
         vertex: { module: taaMod, entryPoint: "vsMain" },
-        fragment: { module: taaMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }, { format: "rgba16float" }] },
+        fragment: { module: taaMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }, { format: "rgba16float" }, { format: "r16float" }] },
         primitive: { topology: "triangle-list" },
       });
     } catch (error) {
@@ -610,6 +624,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       t.destroy();
     };
     killTex(currTex);
+    killTex(farTex);
+    ageTex?.forEach(killTex);
     if (historyTex) {
       killTex(historyTex[0]);
       killTex(historyTex[1]);
@@ -631,7 +647,11 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       device.createTexture({ label: "sky-hist-1", size: [fullW, fullH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING }),
     ];
     pictureTex = device.createTexture({ label: "sky-picture", size: [fullW, fullH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING });
-    textures.push(currTex, historyTex[0], historyTex[1], pictureTex);
+    farTex = device.createTexture({ label: "sky-far", size: [halfW, halfH], format: "rg16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING });
+    ageTex = [0, 1].map((i) => device!.createTexture({ label: `sky-age-${i}`, size: [fullW, fullH], format: "r16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING })) as [GPUTexture, GPUTexture];
+    textures.push(currTex, historyTex[0], historyTex[1], pictureTex, farTex, ...ageTex);
+    farView = farTex.createView();
+    ageViews = [ageTex[0].createView(), ageTex[1].createView()];
     pictureView = pictureTex.createView();
     currView = currTex.createView();
     historyViews = [historyTex[0].createView(), historyTex[1].createView()];
@@ -641,30 +661,19 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
     mirrorExternal.minFilter = mirrorExternal.magFilter = THREE.LinearFilter;
     mirrorExternal.generateMipmaps = false;
 
-    taaBgs = [
-      device.createBindGroup({
-        layout: taaBgl,
-        entries: [
-          { binding: 0, resource: { buffer: uniformBuf! } },
-          { binding: 1, resource: { buffer: extraBuf! } },
-          { binding: 2, resource: currView },
-          { binding: 3, resource: historyViews[1] },
-          { binding: 4, resource: linClampSampler },
-          { binding: 5, resource: transTex!.createView() },
-        ],
-      }),
-      device.createBindGroup({
-        layout: taaBgl,
-        entries: [
-          { binding: 0, resource: { buffer: uniformBuf! } },
-          { binding: 1, resource: { buffer: extraBuf! } },
-          { binding: 2, resource: currView },
-          { binding: 3, resource: historyViews[0] },
-          { binding: 4, resource: linClampSampler },
-          { binding: 5, resource: transTex!.createView() },
-        ],
-      }),
-    ];
+    taaBgs = [1, 0].map((from) => device!.createBindGroup({
+      layout: taaBgl!,
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuf! } },
+        { binding: 1, resource: { buffer: extraBuf! } },
+        { binding: 2, resource: currView! },
+        { binding: 3, resource: historyViews![from] },
+        { binding: 4, resource: linClampSampler! },
+        { binding: 5, resource: transTex!.createView() },
+        { binding: 6, resource: farView! },
+        { binding: 7, resource: ageViews![from] },
+      ],
+    })) as [GPUBindGroup, GPUBindGroup];
     frameIndex = 0;
   };
 
@@ -719,7 +728,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const dh = Math.max(200, Math.round((_drawSize.y || 720) * share));
       ensureRenderTargets(dw, dh);
       if (!currView || !historyViews || !taaBgs) return;
-      if (!insides) insidesOf.set(sky, (insides = { device, domes, bindings: () => Object.fromEntries(rayEntries[fluidReadIdx].map((e) => [e.binding, e.resource])), picture: () => pictureTex! }));
+      if (!insides) insidesOf.set(sky, (insides = { device, domes, bindings: () => Object.fromEntries(rayEntries[fluidReadIdx].map((e) => [e.binding, e.resource])), picture: () => pictureTex!, fresh: () => currTex! }));
 
       const air = frame.air ?? CLEAR_DAY;
       const sunDir = frame.sun ?? computeSunDirection(air.sunElevationDeg, air.sunAzimuthDeg);
@@ -742,6 +751,15 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const lean = leanOf(domes ? DOMES_LEAN : TOWERS_LEAN, t * WIND);
       const boilPhase = t * (domes ? 0.0045 : 0.038);
       const seed = frame.seed ?? 255;
+      // How far eye and clouds have gone from each other since the last frame. After a leap, or under other clouds, the last picture is worth nothing;
+      // while the light or the clouds go over into others it is still something to begin with, but not for long.
+      const high = Math.max(0, eyeY), gone = [eyeX - last.eye[0], high - last.eye[1], eyeZ - last.eye[2]], wind = [blown.x - last.blown[0], blown.z - last.blown[1]];
+      const clouds = [frame.coverage ?? 0.45, frame.density ?? 1.12, ...(domes ? [] : [frame.tall ?? 0.64, frame.torn ?? 0.82, frame.anvil ?? 0.18])];
+      const light = [...sunDir, frame.sunOnClouds ?? 1, frame.cloudLight ?? 1, ...(frame.land ?? air.groundAlbedo), air.ambientLift], key = airKey(air);
+      const most = (now: number[], then: number[]) => now.reduce((much, v, i) => Math.max(much, Math.abs(v - then[i])), 0);
+      const leapt = frameIndex === 0 || seed !== last.seed || Math.hypot(...gone) > MOST_GONE_M || Math.hypot(...wind) > MOST_GONE_M || most(clouds, last.clouds) > 0.05;
+      const changes = !leapt && (key !== last.key || most(clouds, last.clouds) > 0.0005 || most(light, last.light) > 0.0015);
+      Object.assign(last, { eye: [eyeX, high, eyeZ], blown: [blown.x, blown.z], seed, clouds, light, key });
 
       uniF32[0] = dw;
       uniF32[1] = dh;
@@ -758,7 +776,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       uniF32[12] = _up.x;
       uniF32[13] = _up.y;
       uniF32[14] = _up.z;
-      uniF32[15] = frameIndex === 0 ? 1 : 0;
+      uniF32[15] = leapt ? 1 : 0;
 
       uniF32[16] = prevBasis.forward[0];
       uniF32[17] = prevBasis.forward[1];
@@ -771,7 +789,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       uniF32[24] = prevBasis.up[0];
       uniF32[25] = prevBasis.up[1];
       uniF32[26] = prevBasis.up[2];
-      uniF32[27] = 0.86;
+      uniF32[27] = 3;
 
       uniF32[28] = sunDir[0];
       uniF32[29] = sunDir[1];
@@ -841,7 +859,10 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       extraF32[35] = blown.fibreZ;
       // (The domes' sun is held over the horizon after it has set. Its face is not to be seen there.)
       extraF32[36] = domes ? THREE.MathUtils.smoothstep(1 - uniF32[62], 0.86, 0.97) : 1;
-      extraF32[55] = Math.max(0, eyeY);
+      extraF32[55] = high;
+      extraF32.set([gone[0] + wind[0], gone[1], gone[2] + wind[1], changes ? 3 : 8], 60);
+      // (The ice is drawn at a fixed height over the eye.)
+      extraF32.set([gone[0] + wind[0] * 1.8, 0, gone[2] + wind[1] * 1.8, 0], 64);
       extraF32[58] = eyeX;
       extraF32[59] = eyeZ;
 
@@ -909,7 +930,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       if (rayPipe) {
         const rp = enc.beginRenderPass({
           ...timed("clouds"),
-          colorAttachments: [{ view: currView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+          colorAttachments: [currView, farView!].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } })),
         });
         rp.setPipeline(rayPipe);
         rp.setBindGroup(0, rayBgs[fluidReadIdx]);
@@ -921,7 +942,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       if (taaPipe) {
         const tp = enc.beginRenderPass({
           ...timed("gathering"),
-          colorAttachments: [historyViews[writeIdx], pictureView!].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } })),
+          colorAttachments: [historyViews[writeIdx], pictureView!, ageViews![writeIdx]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } })),
         });
         tp.setPipeline(taaPipe);
         tp.setBindGroup(0, taaBgs[writeIdx]);

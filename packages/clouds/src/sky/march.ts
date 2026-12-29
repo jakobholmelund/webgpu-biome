@@ -130,8 +130,11 @@ fn vsMain(@builtin(vertex_index) vid: u32) -> VSOut {
   return o;
 }
 
+/** light: with how much of the sky comes through. far: how many km off what is seen there is, and whether that is a cloud below the ice (1) or not (0). */
+struct Found { @location(0) light: vec4<f32>, @location(1) far: vec2<f32>, };
+
 @fragment
-fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
+fn fsMain(in: VSOut) -> Found {
   let fullRes = extra.e[0].xy;
   let bayerOff = extra.e[1].xy;
   let frameIdx = uni.u[0].w;
@@ -158,7 +161,7 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let sunDisc = sunGlow(rd);
 
   if (rd.y <= 0.012) {
-    return vec4<f32>(skyCol + sunDisc, 1.0);
+    return Found(vec4<f32>(skyCol + sunDisc, 1.0), vec2<f32>(60.0, 0.0));
   }
 
   let obsAltM = extra.e[13].w;
@@ -171,7 +174,8 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let maxSteps = clamp(i32(uni.u[14].w), 28, 128);
   let zenithFine = mix(38.0, 22.0, smoothstep(0.30, 0.80, abs(rd.y)));
   let initStep = clamp(zenithFine + max(0.0, tStart - 2200.0) * 0.012, 16.0, 460.0);
-  let jitter = ignNoise(fullPix, frameIdx % 8.0);
+  // (Another start each time this dot has its turn, and never the same few again: or the grain would stay.)
+  let jitter = fract(ignNoise(fullPix, 0.0) + floor(frameIdx * 0.25) * 0.61803399);
   var dist = tStart + initStep * jitter;
 
   var accumLight = vec3<f32>(0.0);
@@ -200,7 +204,8 @@ ${form.walk}
 ${form.veil}
 
   let finalHdr = (skyCol * effTrans + sunDisc * effTrans + cloudLit) * cirrusTrans + cirrusHdr;
-  return vec4<f32>(max(finalHdr, vec3<f32>(0.0)), effTrans * cirrusTrans);
+  let solid = weightSum > 0.03;
+  return Found(vec4<f32>(max(finalHdr, vec3<f32>(0.0)), effTrans * cirrusTrans), vec2<f32>(select(9.2 / max(rd.y, 0.03), avgDist * 0.001, solid), select(0.0, 1.0, solid)));
 }
 `;
 
@@ -218,6 +223,8 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(3) var historyTex: texture_2d<f32>;
 @group(0) @binding(4) var linClampSampler: sampler;
 @group(0) @binding(5) var transLutTex: texture_2d<f32>;
+@group(0) @binding(6) var farTex: texture_2d<f32>;
+@group(0) @binding(7) var ageTex: texture_2d<f32>;
 
 ${SUN_WGSL}
 struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
@@ -240,82 +247,131 @@ fn ycocgToRgb(yc: vec3<f32>) -> vec3<f32> {
   return max(vec3<f32>(tmp + yc.y, yc.x + yc.z, tmp - yc.y), vec3<f32>(0.0));
 }
 
-/** history: what the next frame builds on. picture: what is seen, with the sun's face put in where the clouds leave it. */
-struct Out { @location(0) history: vec4<f32>, @location(1) picture: vec4<f32>, };
+/** history: what the next frame builds on, and age: of how many rays of its own a dot is made. picture: what is seen, with the sun's face put in where the clouds leave it. */
+struct Out { @location(0) history: vec4<f32>, @location(1) picture: vec4<f32>, @location(2) age: f32, };
+struct Gathered { sky: vec4<f32>, age: f32 };
 
 @fragment
 fn fsMain(in: VSOut) -> Out {
   let uv = floor(in.pos.xy) + 0.5;
   let ndc = vec2<f32>(uv.x / extra.e[0].x * 2.0 - 1.0, 1.0 - uv.y / extra.e[0].y * 2.0);
   let rd = normalize(uni.u[1].xyz + uni.u[2].xyz * (ndc.x * uni.u[2].w * uni.u[1].w) + uni.u[3].xyz * (ndc.y * uni.u[1].w));
-  let sky = gathered(in);
-  return Out(sky, vec4<f32>(sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * sky.a, sky.a));
+  let got = gathered(vec2<i32>(floor(in.pos.xy)), rd);
+  let grain = fract(52.9829189 * fract(dot(uv + 5.588238 * f32(u32(extra.e[1].z) % 64u), vec2<f32>(0.06711056, 0.00583715))));
+  let held = vec4<f32>(half(got.sky.r, grain), half(got.sky.g, grain), half(got.sky.b, grain), half(got.sky.a, grain));
+  return Out(held, vec4<f32>(got.sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * got.sky.a, got.sky.a), got.age);
 }
 
-fn gathered(in: VSOut) -> vec4<f32> {
-  let fullDims = extra.e[0].xy;
-  let halfDims = extra.e[0].zw;
-  let bayerX = i32(extra.e[1].x);
-  let bayerY = i32(extra.e[1].y);
-  let framesSinceReset = extra.e[1].z;
+/**
+ * A number as the picture can hold it (eleven digits, of ones and noughts), as often a little more as a little less. Left to the graphics
+ * card it may always be less: then a picture that is made of the one before it grows darker with every frame.
+ */
+fn half(v: f32, grain: f32) -> f32 {
+  if (v < 1e-4) { return max(v, 0.0); }
+  let step = bitcast<f32>((bitcast<u32>(v) & 0x7f800000u) - (10u << 23u));
+  return floor(v / step + grain) * step;
+}
 
-  let fullPix = vec2<i32>(floor(in.pos.xy));
-  let uv = (vec2<f32>(fullPix) + 0.5) / fullDims;
-  let isCurrentSample = ((fullPix.x & 1) == bayerX) && ((fullPix.y & 1) == bayerY);
-  let tileCoord = clamp(fullPix / vec2<i32>(2, 2), vec2<i32>(0, 0), vec2<i32>(halfDims) - vec2<i32>(1, 1));
-  let currExact = textureLoad(currTex, tileCoord, 0);
-  let subUv = clamp(((vec2<f32>(fullPix) - vec2<f32>(f32(bayerX), f32(bayerY))) * 0.5 + 0.5) / halfDims, vec2<f32>(0.0), vec2<f32>(1.0));
-  let currInterp = textureSampleLevel(currTex, linClampSampler, subUv, 0.0);
-  let freshColor = select(currInterp.rgb, currExact.rgb, isCurrentSample);
-  let freshVis = select(currInterp.a, currExact.a, isCurrentSample);
+/** The last picture between its dots, by Catmull and Rom's curve: a plain mean of four would blur it a little more with every frame that moves. (A sharper one than theirs overshoots.) */
+fn before(at: vec2<f32>) -> vec4<f32> {
+  let size = extra.e[0].xy;
+  let mid = floor(at - 0.5) + 0.5;
+  let f = at - mid;
+  let w0 = -0.5 * f * (1.0 - f) * (1.0 - f);
+  let w1 = 1.0 + f * f * (1.5 * f - 2.5);
+  let w3 = -0.5 * f * f * (1.0 - f);
+  let w2 = 1.0 - w0 - w1 - w3;
+  let w12 = w1 + w2;
+  let a = (mid - 1.0) / size;
+  let b = (mid + w2 / w12) / size;
+  let c = (mid + 2.0) / size;
+  // (Without the four corners, which weigh next to nothing.)
+  let sum = textureSampleLevel(historyTex, linClampSampler, b, 0.0) * (w12.x * w12.y)
+    + textureSampleLevel(historyTex, linClampSampler, vec2<f32>(a.x, b.y), 0.0) * (w0.x * w12.y)
+    + textureSampleLevel(historyTex, linClampSampler, vec2<f32>(c.x, b.y), 0.0) * (w3.x * w12.y)
+    + textureSampleLevel(historyTex, linClampSampler, vec2<f32>(b.x, a.y), 0.0) * (w12.x * w0.y)
+    + textureSampleLevel(historyTex, linClampSampler, vec2<f32>(b.x, c.y), 0.0) * (w12.x * w3.y);
+  return sum / (w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y));
+}
 
-  if (uni.u[3].w > 0.5 || framesSinceReset < 0.5) {
-    return vec4<f32>(freshColor, freshVis);
+/**
+ * Of each four dots one has had a ray this frame. Only that one takes anything new; the others keep what they had, moved to where it is now:
+ * so a dot is made of rays of its own and nothing is ever smoothed over its neighbours, but where there is no past yet.
+ */
+fn gathered(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
+  let size = extra.e[0].xy;
+  let most = vec2<i32>(extra.e[0].zw) - vec2<i32>(1, 1);
+  let turn = vec2<i32>(extra.e[1].xy);
+  let own = all((px & vec2<i32>(1, 1)) == turn);
+  let tile = clamp(px / 2, vec2<i32>(0, 0), most);
+  var fresh = textureLoad(currTex, tile, 0);
+  if (!own) {
+    fresh = textureSampleLevel(currTex, linClampSampler, clamp((vec2<f32>(px - turn) * 0.5 + 0.5) / extra.e[0].zw, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
   }
+  let begun = Gathered(fresh, select(0.25, 1.0, own));
+  if (uni.u[3].w > 0.5) { return begun; }
 
-  let maxTile = vec2<i32>(halfDims) - vec2<i32>(1, 1);
   var m1 = vec3<f32>(0.0);
   var m2 = vec3<f32>(0.0);
-  var visMin = 1.0;
-  var visMax = 0.0;
+  var least = vec4<f32>(1e9);
+  var greatest = vec4<f32>(-1e9);
+  // (Round about, the nearest cloud: a rim goes with the cloud and not with the sky behind it.)
+  var far = textureLoad(farTex, tile, 0).xy;
   for (var oy = -1; oy <= 1; oy++) {
     for (var ox = -1; ox <= 1; ox++) {
-      let s = textureLoad(currTex, clamp(tileCoord + vec2<i32>(ox, oy), vec2<i32>(0, 0), maxTile), 0);
-      let y = rgbToYcocg(s.rgb);
-      m1 += y;
-      m2 += y * y;
-      visMin = min(visMin, s.a);
-      visMax = max(visMax, s.a);
+      let at = clamp(tile + vec2<i32>(ox, oy), vec2<i32>(0, 0), most);
+      let s = textureLoad(currTex, at, 0);
+      let y = vec4<f32>(rgbToYcocg(s.rgb), s.a);
+      m1 += y.xyz;
+      m2 += y.xyz * y.xyz;
+      least = min(least, y);
+      greatest = max(greatest, y);
+      let d = textureLoad(farTex, at, 0).xy;
+      if (d.y > far.y || (d.y == far.y && d.x < far.x)) { far = d; }
     }
   }
 
-  let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-  let rd = normalize(uni.u[1].xyz + uni.u[2].xyz * (ndc.x * uni.u[2].w * uni.u[1].w) + uni.u[3].xyz * (ndc.y * uni.u[1].w));
-  let pz = dot(rd, uni.u[4].xyz);
-  if (pz <= 0.05) { return vec4<f32>(freshColor, freshVis); }
-  let prevNdcX = dot(rd, uni.u[5].xyz) / (pz * uni.u[5].w * uni.u[4].w);
-  let prevNdcY = dot(rd, uni.u[6].xyz) / (pz * uni.u[4].w);
-  let prevUv = vec2<f32>(prevNdcX * 0.5 + 0.5, 0.5 - prevNdcY * 0.5);
-  if (any(prevUv < vec2<f32>(0.0)) || any(prevUv > vec2<f32>(1.0))) { return vec4<f32>(freshColor, freshVis); }
+  // Where that was a frame ago: the eye has gone on, and the wind has carried the cloud (and the ice above it farther).
+  let was = rd * far.x * 1000.0 + select(extra.e[16].xyz, extra.e[15].xyz, far.y > 0.5);
+  let ahead = dot(was, uni.u[4].xyz);
+  if (ahead <= 0.0) { return begun; }
+  let ndc = vec2<f32>(dot(was, uni.u[5].xyz) / (ahead * uni.u[5].w * uni.u[4].w), dot(was, uni.u[6].xyz) / (ahead * uni.u[4].w));
+  let at = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * size;
+  if (any(at < vec2<f32>(0.0)) || any(at > size)) { return begun; }
+  let moved = length(at - (vec2<f32>(px) + 0.5));
+  // (What moves is worn by it: the faster, the sooner new rays have to take its place.)
+  var age = min(textureLoad(ageTex, clamp(vec2<i32>(at), vec2<i32>(0, 0), vec2<i32>(size) - 1), 0).r, min(extra.e[15].w, mix(8.0, 4.0, smoothstep(0.1, 1.0, moved))));
 
-  let mu = m1 / 9.0;
-  let sigma = sqrt(max(vec3<f32>(0.0), m2 / 9.0 - mu * mu));
-  let rad = select(1.85, 1.45, isCurrentSample);
-  let hist = textureSampleLevel(historyTex, linClampSampler, prevUv, 0.0);
-  let histClamped = ycocgToRgb(clamp(rgbToYcocg(hist.rgb), mu - sigma * rad, mu + sigma * rad));
-  let blend = select(uni.u[6].w, 0.65, isCurrentSample);
-  return vec4<f32>(mix(freshColor, histClamped, blend), clamp(mix(freshVis, hist.a, blend), visMin, visMax));
+  let mean = m1 / 9.0;
+  let spread = sqrt(max(vec3<f32>(0.0), m2 / 9.0 - mean * mean));
+  // What is far from all there is round about now cannot be right any more. (Standing still there is little to go wrong, and what is finer than the rays lie apart may stand out.)
+  let room = mix(uni.u[6].w, 1.0, smoothstep(0.5, 6.0, moved));
+  let past = before(at);
+  let old = rgbToYcocg(max(past.rgb, vec3<f32>(0.0)));
+  let kept = clamp(old, min(least.xyz, mean - spread * 1.5) - spread * room, max(greatest.xyz, mean + spread * 1.5) + spread * room);
+  let open = greatest.w - least.w;
+  let through = clamp(past.a, max(least.w - open * room * 0.5, 0.0), min(greatest.w + open * room * 0.5, 1.0));
+  let off = length(old - kept) / max(mean.x, 1e-3);
+  age *= 1.0 - 0.75 * smoothstep(0.02, 0.25, off);
+  let hist = vec4<f32>(ycocgToRgb(kept), through);
+  if (age < 0.5) { return Gathered(mix(hist, fresh, select(0.5, 0.9, own)), select(0.25, 1.0, own)); }
+  if (!own) { return Gathered(hist, age * mix(1.0, 0.97, smoothstep(0.1, 1.0, moved))); }
+  return Gathered(mix(hist, fresh, 1.0 / (age + 1.0)), age + 1.0);
 }
 `;
 
-/** Which quarter of the picture's dots a frame draws. */
-
+/** Every way to go through the four dots of a square, one after the other. */
+const TURNS = [0, 1, 2, 3].flatMap((a) => [0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3].flatMap((c) => (new Set([a, b, c]).size === 3 ? [[a, b, c, 6 - a - b - c]] : []))));
+/**
+ * Which quarter of the picture's dots a frame draws: each of them once in four frames, and never for long in the same order. In step with
+ * a fixed one a picture that moves by a dot a frame, a slow tilt, would show the same half of its dots each time and never draw the rest.
+ */
 export function getBayerOffset2x2(frameIndex: number): [number, number] {
-  const idx = ((Math.floor(frameIndex) % 4) + 4) % 4;
-  if (idx === 0) return [0, 0];
-  if (idx === 1) return [1, 1];
-  if (idx === 2) return [1, 0];
-  return [0, 1];
+  const frame = Math.max(0, Math.floor(frameIndex));
+  let n = frame >>> 2;
+  n = Math.imul(n ^ 61 ^ (n >>> 16), 9); n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d); n ^= n >>> 15;
+  const at = TURNS[(n >>> 0) % 24][frame & 3];
+  return [at & 1, at >> 1];
 }
 
 /** How a droplet throws light about (the shaders' own sum, for tests and tools). */

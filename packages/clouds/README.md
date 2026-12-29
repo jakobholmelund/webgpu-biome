@@ -12,7 +12,7 @@ There are two kinds:
 | Gives | the whole sky: air, sun, clouds and thin cloud high up, in physical light | the clouds alone, as numbers for a shader of yours: how much cloud, how much sun on it, how high, how far |
 | Colours | worked out from the air and the sun | yours: realistic, painted, whatever the game is |
 | Seen from | below the clouds, anywhere: the sky goes with the camera | below the clouds, near one place |
-| Cost a frame | 1.4 ms | 0.7 ms |
+| Cost a frame | 1.8 ms | 0.7 ms |
 
 (The whole frame of the lab page at 1920 × 1080 with `form: "domes"`, on an Apple M-series laptop.)
 
@@ -81,7 +81,7 @@ renderer.setAnimationLoop((ms) => {
 - **On your things**: `sky.transmission(position)` is how much sun comes through the clouds to a place, up to 22 km from the camera. `sky.color(direction)` is the sky's colour that way, for water and fog. It knows the clouds only where the eye sees them just now, and gives open sky elsewhere.
 - **The domes' light.** With `form: "domes"` sun, sky and land each light the clouds. `land` is the colour of the ground round about: give it snow or red sand and it shows on their undersides. `cloudLight` is how much of the sun they get: 1 is the share the blue behind them is drawn with, less of it gives them more form, more makes them glare.
 - **Speed.** `steps` (28 to 128, default 64) is how finely a ray is followed. `pictureHeight` in `frame` draws the sky with fewer dots than the canvas: clouds are soft, and few will see it.
-- **For a moving camera.** The picture is gathered over some frames, and follows the camera. After a cut, give it about 20.
+- **For a moving camera.** A quarter of the picture is drawn anew each frame, and what is gathered goes with the clouds as the camera turns and travels and the wind blows. When the camera leaps more than 400 m or the clouds become others (`seed`, a jump in `coverage` or `density`), the old picture is dropped at once. The new one looks settled after about five frames and has all its detail after some thirty.
 - **What it cannot do.** It draws clouds over the horizon only. Seen from among the clouds or from above them there are none, so it is no sky for a flight up there.
 - **Wind.** `windAngleDeg` is where the wind comes from, up there: degrees from +x towards +z. When it turns, the clouds go on from where they are and lean after it slowly, so the sky then depends on how it got there; under a steady wind a time is always the same sky. The wind of the first frame gives the high ice its grain. (The light kind below is told where it blows to.)
 

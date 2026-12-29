@@ -4,6 +4,7 @@
 //   node tools/yardstick.mjs --prove                         is the exact way itself right?
 //   node tools/yardstick.mjs --error [--only side,low]       the 12 views against the exact picture (about a minute each, on the graphics card)
 //   node tools/yardstick.mjs --pace --smear                  ms a pass at 1920 x 1080 (nothing else may use the card), and frames of smear
+//   node tools/yardstick.mjs --going [--how still,fly]       how much of the true picture is left standing still, in the wind, flying, turning and tilting
 //   … --paths <n> --seconds <n>   how many paths for every dot, and when to stop short of them (512, 120)
 //   … --more            the six further views in their place: other lands, a closed sky, a low sun behind
 //   … --out <folder>    where the pictures, the numbers and the exact pictures go (default .yardstick)
@@ -20,7 +21,7 @@ import { slab } from "./slab.mjs";
 const has = (name) => process.argv.includes(name), arg = (name, or) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : or; };
 const out = resolve(arg("--out", join(import.meta.dirname, "../.yardstick"))), only = arg("--only", "").split(",").filter(Boolean), paths = Number(arg("--paths", 512)), [wide, high] = arg("--size", "640x360").split("x").map(Number);
 const file = join(out, "numbers.json"), written = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}), numbers = written();
-if (!["--prove", "--error", "--pace", "--smear", "--against"].some(has)) { console.error("say --prove, --error, --pace, --smear or --against <folder>"); process.exit(2); }
+if (!["--prove", "--error", "--pace", "--smear", "--going", "--against"].some(has)) { console.error("say --prove, --error, --pace, --smear, --going or --against <folder>"); process.exit(2); }
 mkdirSync(out, { recursive: true });
 
 if (has("--against")) {
@@ -69,6 +70,16 @@ if (has("--error")) await on("clouds yardstick", {}, async (yard, names, more) =
 });
 if (has("--smear")) await on("clouds smear", {}, async (yard, names, more) => {
   for (const name of views(names, more)) { const { faults, frames, first, calm } = await yard("smear", name, {}); faults.forEach(complain); keep(name, { smear: frames }); console.log(`${name.padEnd(9)} smears for ${frames} frames (first ${first.toFixed(2)}, calm ${calm.toFixed(2)})`); }
+});
+if (has("--going")) await on("clouds going about", {}, async (yard, names, more) => {
+  const hows = arg("--how", "still,wind,fly,turn,tilt").split(",");
+  for (const name of only.length ? views(names, more) : ["side", "under", "broken", "horizon"]) for (const how of hows) {
+    const { faults, off, sharp, grain, shake, picture, real } = await yard("going", name, how, has("--size") ? { wide, high } : {});
+    faults.forEach(complain);
+    save(`${name}-${how}.png`, picture); save(`${name}-${how}-real.png`, real);
+    keep(name, { going: { ...written()[name]?.going, [how]: { off, sharp, grain, shake } } });
+    console.log(`${name.padEnd(9)} ${how.padEnd(6)} off by ${off.toFixed(2)}, ${(sharp * 100).toFixed(0)} % of what is fine, grain ${(grain * 100).toFixed(0)} %, trembles ${shake.toFixed(3)}`);
+  }
 });
 if (has("--pace")) await on("clouds pace, by pass", { alone: true, fps: 0 }, async (yard, names, more) => {
   for (const name of views(names, more)) {

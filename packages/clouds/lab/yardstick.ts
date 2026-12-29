@@ -4,6 +4,7 @@
 import * as THREE from "three/webgpu";
 import { texture, uv, vec2, vec3, vec4 } from "three/tsl";
 import { CLEAR_DAY, SKY_HDR_GAIN, type VolumetricSkyFrame, createVolumetricSky } from "../src/index.ts";
+import { getBayerOffset2x2 } from "../src/sky/march.ts";
 import { insidesOf } from "../src/sky/sky.ts";
 import { createReference } from "./reference.ts";
 
@@ -130,7 +131,65 @@ function between(quick: Float32Array, exact: Float32Array, counts: Uint8Array) {
   return { stops: none ? null : Math.sqrt(light / solid), lean: none ? null : lean / solid, solid: solid / n, cover: (cover / n) * 100, ours: ours / n, theirs: theirs / n };
 }
 
+/** Ways to go about under the clouds, up to one moment. `at`: seconds before it. */
+interface Going { eye?: (at: number) => [number, number, number]; turn?: (at: number) => number; tilt?: (at: number) => number; still?: boolean }
+const GOING: Record<string, Going> = {
+  still: { still: true },
+  wind: {},
+  walk: { eye: (at) => [-2 * at, 0, 0] },
+  fly: { eye: (at) => [-30 * at, 0, 60 * at] },
+  turn: { turn: (at) => -40 * at },
+  tilt: { tilt: (at) => -6.44 * at }, // (By a dot a frame, at 540 dots.)
+};
+/** The picture the gathering is after: every dot drawn by a ray of its own, `turns` times over with another start, and nothing taken from an earlier moment. */
+async function truth(view: View, frame: (more?: Partial<VolumetricSkyFrame>) => void, own: ReturnType<typeof createVolumetricSky>, more: Partial<VolumetricSkyFrame>, wide: number, high: number, turns = 64) {
+  const sum = device.createBuffer({ size: wide * high * 16, usage: 0x80 | 0x4 }), back = device.createBuffer({ size: wide * high * 16, usage: 0x1 | 0x8 }), where = device.createBuffer({ size: 16, usage: 0x40 | 0x8 });
+  const pipe = device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code: `
+@group(0) @binding(0) var fresh: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> sum: array<vec4f>;
+@group(0) @binding(2) var<uniform> off: vec4u;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let at = id.xy * 2u + off.xy;
+  if (all(at < vec2u(${wide}u, ${high}u))) { sum[at.y * ${wide}u + at.x] += textureLoad(fresh, id.xy, 0); }
+}` }) } });
+  for (let i = 0; i < turns * 4; i++) {
+    frame(more);
+    device.queue.writeBuffer(where, 0, new Uint32Array([...getBayerOffset2x2(i), 0, 0]));
+    const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: insidesOf.get(own)!.fresh().createView() }, { binding: 1, resource: { buffer: sum } }, { binding: 2, resource: { buffer: where } }] }));
+    pass.dispatchWorkgroups(Math.ceil(wide / 16), Math.ceil(high / 16));
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    if (i % 16 === 15) await device.queue.onSubmittedWorkDone();
+  }
+  const enc = device.createCommandEncoder();
+  enc.copyBufferToBuffer(sum, 0, back, 0, wide * high * 16);
+  device.queue.submit([enc.finish()]);
+  await back.mapAsync(1);
+  const out = new Float32Array(back.getMappedRange().slice(0)).map((v) => v / turns);
+  sum.destroy(); back.destroy(); where.destroy();
+  return out;
+}
+/** Oklab's lightness of every dot. */
+const lights = (d: ArrayLike<number>) => { const out = new Float32Array(d.length / 4); for (let i = 0; i < out.length; i++) { oklab(d, i * 4, A); out[i] = A[0]; } return out; };
+/** What is finer than three dots: how far each dot stands out from its four neighbours. */
+function fine(l: Float32Array, wide: number, high: number) {
+  const out = new Float32Array(l.length);
+  for (let y = 1; y < high - 1; y++) for (let x = 1; x < wide - 1; x++) { const i = y * wide + x; out[i] = l[i] - (l[i - 1] + l[i + 1] + l[i - wide] + l[i + wide]) / 4; }
+  return out;
+}
+/** Of what is fine in the true picture, how much is in the other at the same place (grain that only looks like it adds nothing), and what stands there besides. */
+function kept(drawn: Float32Array, real: Float32Array) {
+  let both = 0, own = 0, rest = 0;
+  for (let i = 0; i < real.length; i++) { both += drawn[i] * real[i]; own += real[i] * real[i]; }
+  const share = both / own;
+  for (let i = 0; i < real.length; i++) rest += (drawn[i] - share * real[i]) ** 2;
+  return { sharp: share, grain: Math.sqrt(rest / own) };
+}
+
 const yard = {
+  going: Object.keys(GOING),
   names: VIEWS.map((v) => v.name), more: MORE.map((v) => v.name), views: ALL,
   /** The error of one view. `known`: the slow picture of an earlier run, where the clouds' shape has not changed since. */
   async measure(name: string, { wide = 640, high = 360, paths = 512, seconds: long = 120, known = "" } = {}) {
@@ -178,7 +237,7 @@ const yard = {
     set.destroy(); buf.destroy(); back.destroy(); sky.dispose();
     return { name, passes: Object.fromEntries(Object.entries(took).map(([p, ms]) => [p, { ms: ms.sort((x, y) => x - y)[ms.length >> 1], times: ms.length / frames }])), faults: faults.splice(0) };
   },
-  /** After a cut to a place 9 km on: how many frames the old picture is still to be seen in the new one. */
+  /** After a cut to a place 9 km on: how many frames it takes to come within 0.3 of the settled picture. */
   async smear(name: string, { wide = 640, high = 360 } = {}) {
     const { sky, frame, eye } = setUp(ALL.find((v) => v.name === name)!, wide, high), there = [eye[0] + 9000, eye[1], eye[2] + 5000] as [number, number, number];
     const own = setUp(ALL.find((v) => v.name === name)!, wide, high);
@@ -195,10 +254,35 @@ const yard = {
       frame({ eye: there });
       const d = apart((await shown(await seen.quick(), wide, high)).dots, steady[i % 6]);
       curve.push(Number(d.toFixed(2)));
-      if (d > calm * 1.25 + 0.05) lasts = i + 1;
+      if (d > 0.3) lasts = i + 1;
     }
     reference.dispose(); seen.dispose(); sky.dispose(); own.sky.dispose();
     return { name, frames: lasts, first: curve[0], calm, curve, faults: faults.splice(0) };
+  },
+  /** What is left of the true picture when one goes about under it: how far off it is, how much of what is fine in it is there, the grain beside that, and how much it trembles. */
+  async going(name: string, how: string, { wide = 960, high = 540, frames = 90 } = {}) {
+    const view = ALL.find((v) => v.name === name)!, go = GOING[how], end = view.time ?? 60, run = setUp(view, wide, high), eye = run.eye as [number, number, number], { x: pitch, y: yaw } = run.camera.rotation;
+    const at = (before: number, camera = run.camera) => {
+      const e = go.eye?.(before) ?? [0, 0, 0];
+      camera.rotation.set(pitch + THREE.MathUtils.degToRad(go.tilt?.(before) ?? 0), yaw + THREE.MathUtils.degToRad(go.turn?.(before) ?? 0), 0, "YXZ");
+      return { time: go.still ? end : end - before, eye: [eye[0] + e[0], eye[1] + e[1], eye[2] + e[2]] as [number, number, number] };
+    };
+    const tail: Float32Array[] = [];
+    let seen: Awaited<ReturnType<typeof createReference>> | null = null, last: Awaited<ReturnType<typeof shown>> | null = null;
+    for (let i = frames - 1; i >= 0; i--) {
+      run.frame(at(i / 60));
+      if (i % 16 === 0) await device.queue.onSubmittedWorkDone();
+      if (i < 3) { seen ??= await createReference(insidesOf.get(run.sky)!, wide, high); last = await shown(await seen.quick(), wide, high); tail.unshift(lights(last.dots)); }
+    }
+    // The true pictures of the last three moments. (Each under a sky of its own, or the wind would have blown through all it was asked.)
+    const real: Awaited<ReturnType<typeof shown>>[] = [];
+    for (let i = 0; i < 3; i++) { const own = setUp(view, wide, high); real.push(await shown(await truth(view, own.frame, own.sky, at(i / 60, own.camera), wide, high), wide, high)); own.sky.dispose(); }
+    // (Trembling: what a dot does against the mean of the frames before and after it, less what it does in truth.)
+    const true3 = real.map((r) => lights(r.dots)), leaps = (l: Float32Array[], i: number) => l[1][i] - (l[0][i] + l[2][i]) / 2;
+    let shake = 0;
+    for (let i = 0; i < tail[0].length; i++) shake += Math.abs(leaps(tail, i) - leaps(true3, i));
+    seen!.dispose(); run.sky.dispose();
+    return { name, how, off: apart(last!.dots, real[0].dots), ...kept(fine(tail[0], wide, high), fine(true3[0], wide, high)), shake: (shake / tail[0].length) * 100, picture: last!.png, real: real[0].png, faults: faults.splice(0) };
   },
   /** Whether the slow way itself is right, by things that can be known without it. */
   async prove({ wide = 256, high = 144 } = {}) {
