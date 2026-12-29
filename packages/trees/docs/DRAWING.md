@@ -49,6 +49,7 @@ The drawn looks use the others: `steps` and `bands` (flat bands of light), `lobe
 - **`day`**, the day of the year, sets the spring flush, the autumn colour and the bare crowns of winter, as in the northern hemisphere. `null` keeps full summer leaf. South of the equator, give the day half a year on.
 - **`leafDay`** sets the leaves apart from the flowers. `null` keeps the leaves in summer while the flowers follow `day`.
 - **Flowers.** A species whose leaf pictures show flowers, such as gorse, follows its own year (`flowering` in `ScanLook`) when you give a `day`. Common gorse is at its height from March to May. Without a `day`, the style's `bloom` is the share of its sprays in flower: 0.3 by default.
+- **Southern magnolia flowers** are modelled one by one at the ends of Cambium's shoots, in the realistic look. They open from 10 April to 8 September, all of them out from 15 May to 21 June; without a `day`, `bloom` says how many. In full flower a tree bears 0.3 to a square metre of its crown (`shootFlowers` in `ScanLook`), fewer on tall trees drawn with cards, which have too few shoots that can bear one. Far off they are sized with the crown, so about the same share of it is flower as at 40 m. What they cost and how they were measured is in [MAGNOLIA_FLOWERS.md](MAGNOLIA_FLOWERS.md).
 
 ## Many trees from a few
 
@@ -156,6 +157,6 @@ Trees baked for one mode are not used for another, so give `cookTrees` the same 
 - **Shadows from tree to tree.** A tree is shaded by its own leaves and, on the whole, by the stand it is in, not by one particular neighbour.
 - **Undergrowth and roots.** What grows under a wood is yours to plant. The library's own surface roots take no account of your ground: see [TREE_FEET.md](TREE_FEET.md).
 - **Trees pressed together.** Crowns that touch do not take each other's shape.
-- **The southern magnolia's flowers** are not drawn.
+- **The southern magnolia's flowers** cast no shadow, and the older growers' magnolias have none.
 - **Changing a species while it stands.** `trees.setSpecies` takes new colours, light and stiffness. What shapes a tree needs `createTrees` again.
 - **The first frame builds every shader.** `createTreesStandIn` builds them beforehand: see [LOADING.md](LOADING.md).

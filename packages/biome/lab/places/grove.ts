@@ -18,8 +18,7 @@ export const GROVE_PLACE: Place = {
   heightAt,
   dry: (x, z) => shore(x, z) > 1.03 && Math.max(Math.abs(x), Math.abs(z)) < SIDE / 2 - 40,
   async make(renderer, clouds, first, telling) {
-    telling("Fetching the trees");
-    const pack = "grove/trees.ctrees", grove = await makeGrove(renderer, clouds, await openPack(pack), first, telling);
+    const pack = "grove/trees.ctrees", grove = await makeGrove(renderer, clouds, openPack(pack), first, telling);
     return { ...grove, wood: { stand: grove.stand, pack: piecesOf(pack) }, posts: grove.stand.map((t) => ({ x: t.x, z: t.z, r: SHAPES[t.shape].trunkRadius * t.scale + 0.35 })), stones: grove.stones.collider };
   },
 };

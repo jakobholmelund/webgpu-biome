@@ -20,12 +20,12 @@ const assets = resolve(import.meta.dirname, "../lab/assets"), WIDE = [2560, 1440
 const card = (name) => [[`front/${name}-1600.avif`, 1600, 900, 50], [`front/${name}-800.avif`, 800, 450, 54]];
 const top = (name) => [[`front/${name}-2560.avif`, 2560, 1440, 50], [`front/${name}-1600.avif`, 1600, 900, 52], [`share/${name}.jpg`, 1200, 630, 84]];
 const opening = (name) => [`opening/${name}.avif`, 1920, 823, 48], share = (name) => [`share/${name}.jpg`, 1200, 630, 84];
-/** `at`: one of the place's views, or [x, z, towards x, towards z, degrees up]; `rise`: so many metres over a walker's eye. */
+/** `at`: one of the place's views, or [x, z, towards x, towards z, degrees up]; `rise`: so many metres over a walker's eye; `time` and `date`: an hour and a day of the year other than those the place opens at. */
 const SHOTS = {
   pond: { place: "grove", at: [20, 30, 4, 8, 9], size: WIDE, to: [["front/pond-2560.avif", 2560, 1440, 52], ["front/pond-1440.avif", 1440, 810, 55], ["share/front.jpg", 1200, 630, 84]] },
   pondTall: { place: "grove", at: [20, 30, 4, 8, 9], size: TALL, to: [["front/pond-tall.avif", 900, 1600, 52]] },
   grove: { place: "grove", at: 3, size: WIDE, to: card("grove") },
-  trees: { place: "grove", at: [33, 20, 27, 24, 21], size: WIDE, to: top("trees") },
+  trees: { place: "grove", at: [-56, 8, -32, 2, 6], time: 9, date: 284, size: WIDE, to: top("trees") },
   groveOpening: { place: "grove", at: 1, size: LONG, to: [opening("grove")] },
   desert: { place: "desert", at: 1, size: LONG, to: [...card("desert"), opening("desert"), share("desert")] },
   rocks: { place: "desert", at: 4, size: WIDE, to: top("rocks") },
@@ -67,10 +67,10 @@ try {
     }
     await c.run("document.head.append(Object.assign(document.createElement('style'), { textContent: '#foot, #fine, #bar, #take, #mark, #still { display: none !important; } #view { opacity: 1 !important; transition: none !important; }' }))");
     for (const name of asked.filter((n) => SHOTS[n].place === place)) {
-      const { at, rise = 0, size: [width, height], to } = SHOTS[name];
+      const { at, rise = 0, time, date, size: [width, height], to } = SHOTS[name];
       await c.ask("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       // (The picture is gathered from many: so many frames after a change of place, it stands.)
-      await c.run(`(async () => { __grove.rise = ${rise}; __grove.stand(${JSON.stringify(at)}); const to = __grove.frames + 90; while (__grove.frames < to) await new Promise((r) => setTimeout(r, 30)); })()`);
+      await c.run(`(async () => { globalThis.opened ??= { ...__grove.day }; __grove.day.clock = ${time ?? "opened.clock"}; __grove.day.date = ${date ?? "opened.date"}; __grove.rise = ${rise}; __grove.stand(${JSON.stringify(at)}); const to = __grove.frames + 90; while (__grove.frames < to) await new Promise((r) => setTimeout(r, 30)); })()`);
       await keep(name, to);
     }
   }

@@ -97,6 +97,15 @@ export const SHAPES: readonly Shape[] = [
   { id: "birchYoung", species: BIRCH, height: 6.5, crownRadius: 1.7, crownBase: 1, trunkRadius: 0.06, seed: 33, ideal: 0, nodes: 420 },
 ];
 
+/** The shapes that the trees' file does not have as they are here: new ones, and those whose size was changed since it was grown. `least`: the narrowest crown its species can have (the grower widens to that). */
+export function staleShapes(file: readonly { speciesName: string; card?: { seed: number; size: { height: number; crownRadius: number; crownBase: number; trunkRadius: number } } }[], least: (s: Shape) => number, shapes = SHAPES): string[] {
+  const same = (a: number, b: number) => Math.abs(a - b) < 1e-3;
+  return shapes.filter((s) => {
+    const size = file.find((v) => v.speciesName === SPECIES[s.species] && v.card?.seed === s.seed)?.card?.size;
+    return !size || !same(size.height, s.height) || !same(size.crownBase, s.crownBase) || !same(size.trunkRadius, s.trunkRadius) || !same(size.crownRadius, Math.max(s.crownRadius, least(s)));
+  }).map((s) => s.id);
+}
+
 export interface Placed { x: number; y: number; z: number; shape: number; scale: number; yaw: number }
 
 function random(seed: number): () => number {
@@ -136,6 +145,12 @@ const STANDS: readonly (readonly [number, number, number, readonly string[], rea
   [1.75, 0.62, 1, ["oakRound", "oakTall", "ash", "ash", "oakTall"], ["oakYoung", "rowan", "beechYoung"]],
   [2.75, 0.8, 1, ["beechTall", "beechOld", "beechTall", "beechOld", "ash"], ["beechYoung", "beechYoung", "rowan"]],
 ];
+
+/** Round places (x, z, radius in m) kept free of trees, plants, grass and stones, for something of your own to stand on. Say them before the grove is made. */
+export const CLEARINGS: { x: number; z: number; r: number }[] = [];
+export const isCleared = (x: number, z: number, near = 0) => CLEARINGS.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + near);
+/** How bare a place is for them: 1 inside one, 0 half a metre past its edge. */
+export const bareAt = (x: number, z: number) => CLEARINGS.reduce((most, c) => Math.max(most, 1 - smooth(c.r - 0.5, c.r + 0.5, Math.hypot(x - c.x, z - c.z))), 0);
 
 /** Every tree: those set by hand, and the wood round the clearing, thicker the farther out. */
 export function plant(): Placed[] {
@@ -178,5 +193,6 @@ export function plant(): Placed[] {
     const thorn = rnd() < (r < 132 && Math.abs(bearing + 1.7) < 0.6 ? 1 : 0.42 - 0.2 * smooth(110, 150, r));
     put(x, z, thorn ? (rnd() < 0.55 ? "thornWide" : "thornLow") : one(standAt(bearing)[4]), 0.62 + 0.5 * rnd(), rnd() * Math.PI * 2);
   }
-  return out;
+  // (Left out last, so that every other tree stands where it would without it.)
+  return CLEARINGS.length ? out.filter((t) => !isCleared(t.x, t.z, SHAPES[t.shape].trunkRadius * t.scale)) : out;
 }

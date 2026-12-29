@@ -1757,13 +1757,14 @@ export function createFlora(options: FloraOptions): Flora {
           vUv,
         );
 
-        const targetCell = select(isCush, cushCell, select(isRos, rosCell, select(isForb, forbCell, epiCell)));
-        const targetUv = select(isCush, cushUv, select(isRos, rosUv, select(isForb, forbUv, epiUv)));
+        // (Kept, both: what is chosen here is asked for in many places, and unkept it was worked out again in each, two megabytes of program.)
+        const targetCell = select(isCush, cushCell, select(isRos, rosCell, select(isForb, forbCell, epiCell))).toVar();
+        const targetUv = select(isCush, cushUv, select(isRos, rosUv, select(isForb, forbUv, epiUv))).toVar();
 
         // Uniform texture sample pair strictly BEFORE any Discard.
-        const tex = sampleAtlasNode(targetCell, targetUv);
-        const nrmTex = sampleNormalNode(targetCell, targetUv);
-        const texLin = toLin(tex.rgb);
+        const tex = sampleAtlasNode(targetCell, targetUv).toVar();
+        const nrmTex = sampleNormalNode(targetCell, targetUv).toVar();
+        const texLin = toLin(tex.rgb).toVar();
         const isMaskCellCut = targetCell.lessThan(0.5).or(targetCell.greaterThan(30.5).and(targetUv.x.lessThan(0.5)));
         texRough.assign(select(scanActive, select(isMaskCellCut, float(0.74), clamp(nrmTex.a, float(0.14), float(0.98))), float(0.66)));
 
@@ -2421,13 +2422,13 @@ export function createFlora(options: FloraOptions): Flora {
 
         const isDeadTrefoil = isDead.and(isSkirtOrMoss).and(isSpecialCohort);
         const deadCell = select(isDeadTrefoil, float(FLORA_ATLAS_CELLS.woodSorrelLeaf), float(FLORA_ATLAS_CELLS.barkMossPolypore));
-        const targetCell = select(isFungi, fungiCell, select(isDead, deadCell, bracketCell));
-        const targetUv = select(isFungi, fUv, select(isDead, dUv, bUv));
+        const targetCell = select(isFungi, fungiCell, select(isDead, deadCell, bracketCell)).toVar();
+        const targetUv = select(isFungi, fUv, select(isDead, dUv, bUv)).toVar();
 
         // Uniform texture sample pair strictly BEFORE any Discard.
-        const tex = sampleAtlasNode(targetCell, targetUv);
-        const nrmTex = sampleNormalNode(targetCell, targetUv);
-        const texLin = toLin(tex.rgb);
+        const tex = sampleAtlasNode(targetCell, targetUv).toVar();
+        const nrmTex = sampleNormalNode(targetCell, targetUv).toVar();
+        const texLin = toLin(tex.rgb).toVar();
         const isMaskCellSol = targetCell.greaterThan(30.5).and(targetUv.x.lessThan(0.5));
         texRough.assign(select(scanActive, select(isMaskCellSol, float(0.84), clamp(nrmTex.a, float(0.14), float(0.98))), float(0.68)));
 
