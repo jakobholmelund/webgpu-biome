@@ -2,6 +2,12 @@
 
 Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5.4.
 
+## Unreleased
+
+### Fixed
+
+- Far trees no longer stay without leaves and without shade where a host has its programs made beside its frames (`makePipelinesAsync` of `webgpu-stage`) and the pictures arrive before those programs do. Their pictures were taken once, empty, and never again; now they are taken again until all of them could be drawn. A program that fails for good is not waited for: only what it draws is missing.
+
 ## 0.6.0
 
 ### Changed, and may need work in your code

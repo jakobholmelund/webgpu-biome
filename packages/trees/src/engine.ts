@@ -8237,6 +8237,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return bakeState;
   };
 
+  /**
+   * Draw, and say whether everything asked for could be: where a host has the programs made beside its frames, a mesh
+   * whose program is not there yet is left out without a word. One that failed never comes, so it is not waited for.
+   */
+  const drawnWhole = (renderer: THREE.WebGPURenderer, draw: () => void): boolean => {
+    type Lookup = { get?: (o: object) => { pipeline?: object; error?: boolean } | undefined };
+    const programs = (renderer as unknown as { _pipelines?: Lookup & { isReady?: (o: object) => boolean; backend?: Lookup } })._pipelines;
+    const asked = programs?.isReady;
+    if (!programs || typeof asked !== "function") { draw(); return true; }
+    const own = Object.hasOwn(programs, "isReady");
+    const failed = (o: object): boolean => { const program = programs.get?.(o)?.pipeline; return !!program && programs.backend?.get?.(program)?.error === true; };
+    let whole = true;
+    programs.isReady = (o) => { const there = asked.call(programs, o); if (!there && !failed(o)) whole = false; return there; };
+    try { draw(); } finally {
+      if (own) programs.isReady = asked;
+      else delete programs.isReady;
+    }
+    return whole;
+  };
+
   const bakeImpostors = (renderer: THREE.WebGPURenderer) => {
     if (V === 0) return;
     const state = ensureBaker();
@@ -8256,7 +8276,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         for (const e of state.entries) e.geom.indirectOffset = v * 20;
         renderer.setRenderTarget(state.rt);
         renderer.clear();
-        renderer.render(state.scene, state.cam);
+        // (Not all of it yet: what was baked before stays, and the next frame tries again. Every variant is drawn with the same programs, so the first one tells.)
+        if (!drawnWhole(renderer, () => renderer.render(state.scene, state.cam))) return;
         const layer = Math.floor(v / impLayout.perLayer);
         const inLayer = v % impLayout.perLayer;
         const dstX = (inLayer % impLayout.perRow) * impLayout.sheetSize;
