@@ -715,6 +715,11 @@ function needleBrushes(acc: MeshAcc, brushes: {at: V3; axis: V3}[], sheet: LeafS
   });
 }
 
+/** How long a needled conifer's shoot picture is laid on a twig of size 1 (m). */
+export function combSpan(sheet: LeafSet, sprite: LeafSprite): number {
+  return 0.94 * clamp((sheet.lengthCm * sprite.size / 100) * 1.42, 0.24, 0.42);
+}
+
 function branchedShoot(
   form: "pine-tuft" | "conifer-comb" | "shrub-sprig", lod: 0 | 1 | 2, options: TwigBuildOptions, near?: TwigPrototype,
 ): TwigPrototype {
@@ -772,7 +777,7 @@ function branchedShoot(
         // Whole shoot photographs already contain overlapping needles.
         // Limit the reach at each tier instead of restoring raw quad area.
         const span = pine ? clamp(metres*1.15, 0.28, 0.39) * [1, 1.54, 2.16][lod] : lod < 2
-          ? (comb ? 0.94 * clamp(metres*1.42, 0.24, 0.42) : clamp(metres*1.24, 0.12, 0.42))
+          ? (comb ? combSpan(sheet, sprite) : clamp(metres*1.24, 0.12, 0.42))
           : clamp(metres*1.46*1.72, 0.22, 0.72);
         const folded = lod === 0 && bud.folded;
         const blade = folded ? addScannedLeafQuad3D : addScannedLeafQuadSimple;

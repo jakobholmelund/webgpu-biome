@@ -69,7 +69,7 @@ import {
 } from "./cooked.ts";
 import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
-import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
+import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type NeedleSpray, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, flowerOf, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
@@ -77,11 +77,13 @@ import { type CambiumGrowthOptions } from "./cambium.ts";
 import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS, attachShoots, directionalCanopy } from "./canopy.ts";
 import { drawStars, starSet } from "./cambium/needleStars.ts";
 import { clusterTufts } from "./cambium/tuftAtlas.ts";
+import { drawNeedleSprays } from "./cambium/needleSprays.ts";
 import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
 import { SOUTHERN_MAGNOLIA_COLOURS, SOUTHERN_MAGNOLIA_FLOWER } from "./flowers/description.ts";
 import { FLOWER_DETAILS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_FLOATS, FLOWER_LAYOUT, FLOWER_SHAPES, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, type PackedFlowers, flowerMeshBank, packFlowers, shootEnd } from "./flowers/pack.ts";
 import { type FlowerForm, farFlower, flowerRoom } from "./flowers/shoots.ts";
 import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
+import { combSpan } from "./cambium/twigs.ts";
 import { cornersOfPieces, thickWood } from "./cambium/farWood.ts";
 import { fewShoots, sparseShoots } from "./cambium/sparse.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
@@ -1217,6 +1219,7 @@ function buildTwigPrototypeBank(
   const leafIds: string[] = [];
   const leafIdRepSpecies: number[] = [];
   const tuftSets: (LeafSet | undefined)[] = [];
+  const needleSprays: (NeedleSpray | undefined)[] = [];
   const leafLayerOfSpecies = new Int32Array(Math.max(1, species.length));
   const speciesDna = species.map((sp) => {
     const compiled = speciesToCambiumDna(sp);
@@ -1234,11 +1237,13 @@ function buildTwigPrototypeBank(
     const lid = looks[si].leaves;
     // The same source sheet may also back a different DNA form.
     const tuft = speciesDna[si].twigForm === "pine-tuft" && looks[si].tuftPicture ? twigSheet(looks[si]) : undefined;
-    let layer = leafIds.findIndex((id, j) => id === lid && tuftSets[j] === tuft);
+    const spray = speciesDna[si].twigForm === "conifer-comb" ? looks[si].needleSpray : undefined;
+    let layer = leafIds.findIndex((id, j) => id === lid && tuftSets[j] === tuft && needleSprays[j] === spray);
     if (layer < 0) {
       layer = leafIds.length;
       leafIds.push(lid);
       tuftSets.push(tuft);
+      needleSprays.push(spray);
       leafIdRepSpecies.push(si);
     }
     leafLayerOfSpecies[si] = layer;
@@ -1246,6 +1251,7 @@ function buildTwigPrototypeBank(
   if (leafIds.length === 0) {
     leafIds.push("oak");
     tuftSets.push(undefined);
+    needleSprays.push(undefined);
     leafIdRepSpecies.push(0);
   }
 
@@ -1260,6 +1266,7 @@ function buildTwigPrototypeBank(
       leafIds,
       leafIdRepSpecies,
       tuftSets,
+      needleSprays,
       leafLayerOfSpecies,
       speciesDna,
       speciesBucket,
@@ -1353,6 +1360,7 @@ function buildTwigPrototypeBank(
     leafIds,
     leafIdRepSpecies,
     tuftSets,
+    needleSprays,
     leafLayerOfSpecies,
     speciesDna,
     speciesBucket,
@@ -9610,6 +9618,20 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             return false;
           }
         })();
+  /** Mips drawn for one layer of a twig sheet, laid over the graphics card's own before the next picture (three uploads only an array's first level). */
+  let waitingMips: { layer: number; levels: Uint8Array[]; into: THREE.DataArrayTexture }[] = [];
+  const layMips = (renderer: THREE.WebGPURenderer): void => {
+    for (const { layer, levels, into } of waitingMips) {
+      levels.forEach((data, i) => {
+        const n = Math.round(Math.sqrt(data.length / 4));
+        const from = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
+        from.needsUpdate = true;
+        renderer.copyTextureToTexture(from, into, null, new THREE.Vector3(0, 0, layer), 0, i + 1);
+        from.dispose();
+      });
+    }
+    waitingMips = [];
+  };
   const cardsReady: Promise<boolean> = !scanned
     ? Promise.resolve(false)
     : (async () => {
@@ -9641,10 +9663,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const L = twigProtoBank.leafIds.length;
             const albBuf = new Uint8Array(S * S * 4 * L);
             const nrmBuf = new Uint8Array(S * S * 4 * L);
+            // (A needled conifer's sprays bring mips of their own; the graphics card averages the others'.)
+            const drawnMips: { layer: number; albedo: Uint8Array[]; normal: Uint8Array[] }[] = [];
             for (let layer = 0; layer < loadedSheets.length; layer++) {
               if (disposed) return false;
               const sh = loadedSheets[layer];
               const resampled = resampleLeafSheet256(sh.albedo, sh.normal, twigProtoBank.tuftSets[layer]);
+              const spray = twigProtoBank.needleSprays[layer], set = leafSet(twigProtoBank.leafIds[layer]);
+              if (spray && set) {
+                const { albedo, normal } = drawNeedleSprays(set, spray, (sprite) => 100 * combSpan(set, sprite), S, resampled.albedo, resampled.normal);
+                [resampled.albedo, resampled.normal] = [albedo[0], normal[0]];
+                drawnMips.push({ layer, albedo: albedo.slice(1), normal: normal.slice(1) });
+              }
               if (flowered) markBlossom(sh.albedo, S, resampled.normal);
               albBuf.set(resampled.albedo, layer * S * S * 4);
               nrmBuf.set(resampled.normal, layer * S * S * 4);
@@ -9669,6 +9699,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const loadedAlb = makeLoadedArrayTex(albBuf);
             const loadedNrm = makeLoadedArrayTex(nrmBuf);
             cambiumTwigState.swapLeafTextures(loadedAlb, loadedNrm);
+            waitingMips = drawnMips.flatMap(({ layer, albedo, normal }) => [{ layer, levels: albedo, into: loadedAlb }, { layer, levels: normal, into: loadedNrm }]);
             impDirty = true;
           }
           if (!hasAnyCardOrSheet) return true;
@@ -10361,6 +10392,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         warnedDepth = true;
         console.warn("webgpu-trees: the renderer's depth is not reversed (reversedDepthBuffer: true): neighbouring crowns' leaves will flicker, their dabs lying closer in depth than it can tell apart.");
       }
+      if (waitingMips.length > 0) layMips(renderer);
       const isAux = shadowPassActive || auxiliaryPass;
       // (By the golden section, so that however few frames are gathered, each dot's shares lie evenly.)
       if (options.temporal) uPattern.value = isAux ? 0 : (patterns = (patterns + 0.6180339887) % 1);
