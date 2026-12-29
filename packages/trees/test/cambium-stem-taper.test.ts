@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ALL_SPECIES, growCambiumTree } from "../src/index.ts";
-import { speciesToCambiumDna } from "../src/cambium/dna.ts";
+import { decodeCambiumDna, encodeCambiumDna, speciesToCambiumDna } from "../src/cambium/dna.ts";
 import { stemShare, type StemKind } from "../src/cambium/stemTaper.ts";
 import { breastHeight } from "../src/grow.ts";
 
@@ -10,11 +10,15 @@ const TAPERED: Record<string, { kind: StemKind; limb: number }> = {
   "Scots pine": { kind: "pine", limb: 0.6 }, "Silver birch": { kind: "birch", limb: 0.6 }, Spruce: { kind: "spruce", limb: 0.4 },
 };
 const species = (name: string) => ALL_SPECIES.find((s) => s.name === name)!;
-/** A tree in a stand (a narrow crown high up) or in the open, 1.6 cm thick at breast height for each metre it is tall. */
-const grow = (name: string, height: number, stand: boolean, ideal: number, seed: number, stemTaper?: number) => {
-  const sp = species(name), k = height / sp.height;
+/**
+ * A tree in a stand (a narrow crown high up) or in the open, 1.6 cm thick at breast height for each metre it is tall. Its
+ * limbs as thick as they grew: a species that weighs them (`limbWood`) does that after its stem is thinned, and is looked
+ * at in test/cambium-age-habit.test.ts.
+ */
+const grow = (name: string, height: number, stand: boolean, ideal: number, seed: number, stemTaper?: number, sp = species(name)) => {
+  const k = height / sp.height;
   const crown = stand ? { crownRadius: 0.13 * height, crownBase: 0.55 * height } : { crownRadius: sp.crownRadius * k, crownBase: sp.crownBase * k };
-  return growCambiumTree(sp, { height, trunkRadius: 0.008 * height, ...crown }, seed, undefined, { ideal, ...(stemTaper === undefined ? {} : { dna: { stemTaper } }) });
+  return growCambiumTree(sp, { height, trunkRadius: 0.008 * height, ...crown }, seed, undefined, { ideal, dna: { limbWood: 0, ...(stemTaper === undefined ? {} : { stemTaper }) } });
 };
 type Skeleton = ReturnType<typeof grow>["skeleton"];
 
@@ -76,8 +80,10 @@ for (const [name, { kind, limb }] of Object.entries(TAPERED)) test(`${name}: its
 });
 
 test("a stem's leaders have its cross section between them", () => {
+  // (A birch bears its limbs on one leader to the tip. Without that habit, and in the dome that went with it, its stem ends in several.)
+  const birch = species("Silver birch"), forked = { ...birch, dna: encodeCambiumDna({ ...decodeCambiumDna(birch.dna!), weepHeight: 0, leaderLimbs: 0, crownDomeTaper: 0.44, boughIrregularity: 0.46 }) };
   for (const [name, seed] of [["Scots pine", 7], ["Scots pine", 23], ["Silver birch", 11]] as const) {
-    const s = grow(name, 18.5, false, 0, seed).skeleton, stem = stemOf(s), last = stem[stem.length - 1];
+    const s = grow(name, 18.5, false, 0, seed, undefined, name === birch.name ? forked : undefined).skeleton, stem = stemOf(s), last = stem[stem.length - 1];
     let area = 0, arms = 0;
     for (let i = 1; i < s.count; i++) if (s.parent[i] === last) { area += s.radius[i] ** 2; arms++; }
     assert.ok(arms > 1 && area <= 1.001 * s.radius[last] ** 2 && area > 0.5 * s.radius[last] ** 2, `${name} seed ${seed}: ${arms} arms with ${area / s.radius[last] ** 2} of the stem`);

@@ -48,6 +48,15 @@ export interface CambiumDna {
   leafFloor?: number;
   /** With `leafFloor`, and as little a gene: the crown radius asked for, a share of the tree's height. */
   leafRim?: number;
+  /**
+   * Not a gene, and never encoded: how far a tree of a species that weeps with age (`weepHeight`) has come to that, as a
+   * share of its `curtainLength`. Of 0, nothing on it hangs.
+   */
+  weeps?: number;
+  /** Not a gene either: how far such a tree has come to a few heavy limbs that rival its leader, with lesser ones between them (0..1). */
+  headLimbs?: number;
+  /** Nor is this: how far the crown asked of such a tree is wider than deep (0..1). Its limbs rise bare from under its leaves and spread in them (`leafFloor`). */
+  wideCrown?: number;
   matureHeight: number;
   matureYears: number;
 
@@ -329,6 +338,17 @@ export interface CambiumDna {
    * its stems out of the ground (`bushGenes`).
    */
   bushShoots?: number;
+  /**
+   * The height (m) by which a tree weeps as its other genes say, of a species that does not in its youth, as a silver
+   * birch does not (0..40). At 0 it has the habit its genes say at every size. Above 0 it is an upright tree with a pointed
+   * top and nothing hanging on it up to `WEEPS_FROM` of that, and comes to the other habit gradually (`ageGenes`).
+   */
+  weepHeight?: number;
+  /**
+   * How much wood the branches have, as a share of the stem's, on a tree of ten metres whose stem is 10 cm thick at breast
+   * height (0..1; `weighLimbs`): 0.18 for the birches Repola felled (2008). At 0 the limbs are as thick as they grew.
+   */
+  limbWood?: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -366,9 +386,9 @@ interface GeneSchemaSpec {
 }
 
 /**
- * Single ordered schema of all 131 numeric Cambium DNA genes (`0..130`).
+ * Single ordered schema of all 133 numeric Cambium DNA genes (`0..132`).
  * Order is wire-format ABI for `CDNA1-` payloads; `tierEnd` marks the cumulative
- * truncation/decoding boundaries `[49, 51, 52, ..., 131]`.
+ * truncation/decoding boundaries `[49, 51, 52, ..., 133]`.
  */
 const GENE_SCHEMA = [
   // Locus 1..6 Core Genes (indices 0..48, tierEnd = 49)
@@ -505,6 +525,8 @@ const GENE_SCHEMA = [
   { key: "limbsBetween", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "leaderLimbs", span: [0, 60], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "bushShoots", span: [0, 240], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "weepHeight", span: [0, 40], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "limbWood", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
 ] as const satisfies readonly GeneSchemaSpec[];
 
 type GeneSchemaEntry = (typeof GENE_SCHEMA)[number];
@@ -669,6 +691,8 @@ export function clampDna(d: CambiumDna): ResolvedCambiumDna {
     limbsBetween: Number.isFinite(d.limbsBetween) ? clamp(d.limbsBetween!, 0, 1) : 0,
     leaderLimbs: Number.isFinite(d.leaderLimbs) ? clamp(d.leaderLimbs!, 0, 60) : 0,
     bushShoots: Number.isFinite(d.bushShoots) ? clamp(d.bushShoots!, 0, 240) : 0,
+    weepHeight: Number.isFinite(d.weepHeight) ? clamp(d.weepHeight!, 0, 40) : 0,
+    limbWood: Number.isFinite(d.limbWood) ? clamp(d.limbWood!, 0, 1) : 0,
   };
 }
 
@@ -2252,6 +2276,49 @@ function bushGenes(dna: ResolvedCambiumDna, size: TreeSize): Partial<CambiumDna>
   };
 }
 
+/** From this share of its depth on a crown's radius is much for it (`wideCrown`). */
+const WIDE_FROM = 0.9;
+
+/** The share of its `weepHeight` up to which nothing on a tree hangs. */
+const WEEPS_FROM = 0.61;
+
+/** How far a tree that weeps with its age has come to long thin curtains, 0 where its first shoots hang and 1 on an old one. */
+export const fullyWeeps = (dna: CambiumDna): number => clamp(((dna.weeps ?? 0) - 0.35) / 0.65, 0, 1);
+
+/**
+ * The genes of a tree whose habit changes with its age (`weepHeight`), at the height it is asked for: young, a slim cone
+ * of many thin limbs that rise, on a stem that goes straight to the tip; grown, what its genes say. All goes over
+ * together and gradually, so that no two sizes near each other differ in kind.
+ */
+function ageGenes(dna: ResolvedCambiumDna, size: TreeSize): Partial<CambiumDna> {
+  const t = clamp((size.height / dna.weepHeight - WEEPS_FROM) / (1 - WEEPS_FROM), 0, 1), old = 1 - (1 - t) ** 1.7;
+  // (Heavy limbs want room: a tree drawn up in a wood keeps the many thin ones it had.)
+  const broad = old * clamp((size.crownRadius / size.height - 0.12) / 0.18, 0, 1);
+  // (A leaf is as large on a sapling: it has fewer limbs, and fewer shoots on them.)
+  const small = clamp((size.height - 4) / 6, 0, 1);
+  // (Limbs that rise as steeply fill no crown wider than it is deep: there they lie flatter.)
+  const flat = clamp(size.crownRadius / Math.max(0.1, size.height - size.crownBase) - 0.4, 0, 0.8);
+  const deep = Math.max(0.1, size.height - size.crownBase), wide = clamp((size.crownRadius / deep - WIDE_FROM) / 0.3, 0, 1);
+  // (Each limb of a crown wider than deep goes far and carries much: it has fewer of them.)
+  const young = (v: number, then: number, by = old): number => v + (then - v) * (1 - by);
+  return {
+    weeps: old * dna.curtainLength,
+    headLimbs: broad,
+    ...(wide > 0 ? { wideCrown: wide, leafFloor: Math.max(0, size.crownBase / size.height - 0.03 - 0.03 * wide) } : {}),
+    curtainOrder: 9,
+    curtainLength: 0,
+    leaderLimbs: young(dna.leaderLimbs, 36 * (0.75 + 0.25 * small), broad) * (1 - 0.2 * wide),
+    crownDomeTaper: young(dna.crownDomeTaper, 0.85),
+    lowerLimbAngleDeg: young(dna.lowerLimbAngleDeg, 50 + 44 * flat),
+    branchAngleDeg: young(dna.branchAngleDeg, 30 + 28 * flat),
+    boughIrregularity: young(dna.boughIrregularity, 0.15, broad),
+    boughArch: young(dna.boughArch, 0),
+    sprayHang: young(dna.sprayHang, 0),
+    stemDrift: young(dna.stemDrift, 0),
+    scaffoldPlanForks: young(dna.scaffoldPlanForks, 60 * (0.4 + 0.6 * small), broad) * (1 - 0.55 * wide),
+  };
+}
+
 /**
  * Compile any `TreeSpecies` row into its developmental `CambiumDna` blueprint: uses any
  * calibrated `sp.dna` (`CDNA1-...`) modulated smoothly by ontogeny (`habitAt`) and site context
@@ -2307,6 +2374,7 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     ethyleneSensitivity: cal.ethyleneSensitivity + (traitCtx.ethyleneSensitivity - traitBase.ethyleneSensitivity),
     thigmoThickening: cal.thigmoThickening + (traitCtx.thigmoThickening - traitBase.thigmoThickening),
   });
+  if (dna.weepHeight && targetSize) return clampDna({ ...dna, ...ageGenes(dna, targetSize) });
   return dna.bushShoots && !trunk && targetSize && targetSize.crownBase < BUSH_BASE * targetSize.height
     ? clampDna({ ...dna, ...bushGenes(dna, targetSize) })
     : dna;

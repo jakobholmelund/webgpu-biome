@@ -1,6 +1,6 @@
 import { breastHeight } from "../grow.ts";
-import type { GrownTree } from "../tree.ts";
-import type { CambiumDna } from "./dna.ts";
+import type { GrownTree, Skeleton } from "../tree.ts";
+import { type CambiumDna, fullyWeeps } from "./dna.ts";
 import { slenderMost } from "./slender.ts";
 
 /**
@@ -147,7 +147,72 @@ export function taperStem(tree: GrownTree, dna: CambiumDna): GrownTree {
     if (!stem[p]) power[i] = power[p];
     if (power[i] !== 1) radius[i] = twig[i] * (grown[i] / twig[i]) ** power[i];
   }
+  if (dna.limbWood) weighLimbs(sk, radius, stem, twig, LIMB[kind], dna.limbWood * stoutness(sk, radius, stem, tall, breast) ** SLENDER * (10 / tall) ** TALLER, fullyWeeps(dna) > 0);
   // (Nothing is thinner than what it carries.)
   for (let i = count - 1; i > 0; i--) if (parent[i] >= 0) radius[parent[i]] = Math.max(radius[parent[i]], radius[i]);
   return { ...tree, skeleton: { ...sk, radius } };
+}
+
+/** By what power of its stem's thickness for its height a tree has more wood in its branches (`limbWood`), and by what power of its height, from ten metres on, less. */
+const SLENDER = 1.1, TALLER = 0.5;
+/** The least and the most the limbs a tree grew are thinned or thickened to have the wood they should. */
+const THINNED_MOST = 0.5, THICKENED_MOST = 2.4;
+/** How stout branch wood may get by it for the wood beyond it, of radius r and with its farthest tip l away: l = STOUTEST * (2r)^(2/3), in metres, over the thickness of that tip. */
+const STOUTEST = 6.5;
+/** The same for the wood behind shoots as thin as hair: as the plan's limbs are held to when they grow. */
+const HAIRY_STOUTEST = 7;
+
+/** How thick a tree's stem is at breast height for its height, in centimetres a metre. */
+function stoutness({ count, parent, y }: Skeleton, radius: ArrayLike<number>, stem: Uint8Array, tall: number, breast: number): number {
+  let area = 0;
+  for (let i = 1; i < count; i++) if (stem[i] && y[i] >= breast && y[parent[i]] < breast) area += radius[i] ** 2;
+  return (200 * Math.sqrt(area)) / tall;
+}
+
+/**
+ * Give the branches of a finished tree the wood that measured ones have for their stem: `share` of the stem's. How thick a
+ * limb grew goes with what it bears, and that with how wide a crown was asked for, so a small slim birch had half the wood
+ * in its branches that it should and a wide one twice. All get thicker or thinner alike down to their twigs, which stay as
+ * they are, and none thicker than `most` of the stem where it leaves, or than what is beyond it asks for (STOUTEST). `hairy`: nor was any
+ * laid as it asks, as an old weeping tree's was not.
+ */
+function weighLimbs({ count, parent, x, y, z }: Skeleton, radius: Float32Array | Float64Array, stem: Uint8Array, twig: Float64Array, most: number, share: number, hairy: boolean): void {
+  const long = new Float64Array(count), room = new Float64Array(count).fill(THICKENED_MOST), reach = new Float64Array(count), stoutest = Float64Array.from(radius, (r) => Math.max(0.002, r));
+  let trunk = 0;
+  for (let i = 1; i < count; i++) {
+    const p = parent[i];
+    if (p < 0) continue;
+    long[i] = Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]);
+    if (stem[i]) trunk += (long[i] * (radius[i] ** 2 + radius[i] * radius[p] + radius[p] ** 2)) / 3;
+    else if (!stem[p]) room[i] = room[p];
+    else if (radius[i] > twig[i]) room[i] = Math.max(1, Math.min(room[i], (most * radius[p] - twig[i]) / (radius[i] - twig[i])));
+  }
+  for (let i = count - 1; i > 0; i--) {
+    const p = parent[i];
+    if (p >= 0 && reach[i] + long[i] > reach[p]) [reach[p], stoutest[p]] = [reach[i] + long[i], stoutest[i]];
+  }
+  for (let i = 1; i < count; i++) stoutest[i] += 0.5 * (reach[i] / STOUTEST) ** 1.5;
+  const at = (i: number, by: number): number => {
+    const r = twig[i] + (radius[i] - twig[i]) * Math.min(by, room[i]);
+    return r > radius[i] ? Math.max(radius[i], Math.min(r, stoutest[i])) : r;
+  };
+  let lo = THINNED_MOST, hi = THICKENED_MOST;
+  for (let k = 0; k < 16; k++) {
+    const by = 0.5 * (lo + hi);
+    let wood = 0;
+    for (let i = 1; i < count; i++) {
+      const p = parent[i];
+      if (p < 0 || stem[i]) continue;
+      const r = at(i, by), q = stem[p] ? r : at(p, by);
+      wood += (long[i] * (r * r + r * q + q * q)) / 3;
+    }
+    if (wood < share * trunk) lo = by;
+    else hi = by;
+  }
+  for (let i = 1; i < count; i++) if (parent[i] >= 0 && !stem[i]) radius[i] = at(i, hi);
+  if (!hairy) return;
+  // (Shoots as thin as hair ask for less under them than the wood was laid with, and than their ends had before this.)
+  const end = Float64Array.from(radius, (r) => Math.max(0.002, r));
+  for (let i = count - 1; i > 0; i--) if (parent[i] >= 0 && reach[parent[i]] === reach[i] + long[i]) end[parent[i]] = end[i];
+  for (let i = 1; i < count; i++) if (parent[i] >= 0 && !stem[i]) radius[i] = Math.min(radius[i], end[i] + 0.5 * (reach[i] / HAIRY_STOUTEST) ** 1.5);
 }

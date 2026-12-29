@@ -40,6 +40,15 @@ interface CrownSector {
 
 /** The turn from one leaf to the next on a spiral shoot (radians): points turned by it lie evenly round a circle. */
 const GOLDEN_ANGLE = 2.399963229728653;
+
+/** From this `headLimbs` on a tree's heavy limbs outgrow the others (`planLimbsUp`). */
+const GRAND_FROM = 0.25;
+/** Under this share of a crown they are great arms, and so much heavier for their length than the other heavy ones. */
+const ARMS_UNDER = 0.4, ARM_WEIGHT = 2.5;
+/** How far under the next the lowest limb of such a tree leaves its stem at the most (of its height). */
+const LOWEST_APART = 0.012;
+/** How high in a crown wider than deep it is widest (`wideCrown`). */
+const DOME_WIDEST = 0.34;
 const TAU = 2 * Math.PI;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
@@ -701,9 +710,11 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
   const elbowNorm = elbow > 0 ? clamp(elbow / 1.5, 0, 1) : 0;
   const boughIrreg = adult * clamp(dna.boughIrregularity ?? 0, 0, 1);
   const lowBreak = elbow > 0 && boughIrreg > 0.45;
-  const clearMin = (env > 0 || app > 0) ? 0.035 : lowBreak ? 0.055 : 0.10;
+  /** Whether the tree's habit goes with its age (`weepHeight`): its limbs leave the leader from where its leaves are asked for on. */
+  const aged = dna.weeps !== undefined;
+  const clearMin = (env > 0 || app > 0 || aged) ? 0.035 : lowBreak ? 0.055 : 0.10;
   const clear = clamp(Math.max((clearHeight - lift) / crownScale, dna.clearStemFraction ? clearStem : dna.crownBreakFrac,
-    dna.leaderReleaseHeight && dna.scaffoldLeaderRise ? (dna.crownBreakFrac * dna.matureHeight - lift) / crownScale : 0), clearMin, 0.64);
+    dna.leaderReleaseHeight && dna.scaffoldLeaderRise ? (dna.crownBreakFrac * dna.matureHeight - lift) / crownScale : 0), clearMin, aged ? 0.8 : 0.64);
   const span = Math.min(0.19 - 0.08 * dna.roofFlattening, 0.77 - clear);
   // (The height, in the crown's units, its leaves are to begin at above a fork that stays low. The longer its limbs are bare, the fewer of them have lived.)
   const bareTo = Math.max(0, ((dna.leafFloor ?? 0) * dna.matureHeight - lift) / crownScale);
@@ -1629,61 +1640,110 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
    * outline: a cone or an oval by `crownDomeTaper`. Each is one line with side shoots along it, to the left and to the
    * right, shorter toward its end. The leader stays the thickest and ends in one tip.
    */
-  function planLimbsUp(): void {
-    const base = mix(clear, 0.84, juvenile) + rng.range(-heightJitter, heightJitter), apexY = 0.985, top = 0.945;
-    let trunk = centralAxis(base);
-    const own = new Random(hashSeed(seed) ^ 0x3d1f60c5);
-    const widest = mix(0.42, 0.14, domeTaper), narrow = mix(0.6, 0.72, domeTaper);
+  function planLimbsUp(stem?: { n: number; az: number; share: number; half: number }): void {
+    const own = new Random(hashSeed(seed) ^ 0x3d1f60c5 ^ (stem ? 7919 * (stem.n + 1) : 0)), lower = stem?.n ? own.range(0.02, 0.1) : 0;
+    const base = mix(clear, 0.84, juvenile) + rng.range(-heightJitter, heightJitter), apexY = 0.985 - lower, top = 0.945 - lower;
+    // (One of several stems is as thick as its share of the tree makes it, and leans out from their foot in one curve.)
+    const heads = dna.headLimbs ?? 0, grand = stem ? 0 : clamp((heads - GRAND_FROM) / (1 - GRAND_FROM), 0, 1);
+    const part = stem ? Math.pow(stem.share, 1 / dna.pipeExponent) : 1, foot0 = lift / crownScale;
+    const leans = (y: number): number => (0.26 * width + 0.02) * Math.pow((y + foot0) / (apexY + foot0), 0.8);
+    let trunk = stem ? branch(0, at(leans(base), base, stem.az), 0, true, trunkWidth * part, trunkWidth * 0.92 * taper * part, "bough", false) : centralAxis(base);
+    // (A crown much wider than deep still comes to a point, over a wide foot: with a cone's sides it had a flat top, as an acacia's.)
+    const squat = aged ? clamp(width / (apexY - base) - 0.6, 0, 1) : 0, widest = mix(0.42, 0.14, domeTaper) * (1 - 0.6 * squat), narrow = mix(mix(0.6, 0.72, domeTaper), 0.9, squat);
     const outlineAt = (y: number): number => {
       const t = clamp((y - base) / (apexY - base), 0, 1);
       if (t < widest) return width * mix(narrow, 1, Math.sin(0.5 * Math.PI * t / widest));
       const u = (t - widest) / (1 - widest);
-      return width * mix(Math.pow(Math.max(0, 1 - u * u), 0.62), Math.pow(1 - u, 0.86), domeTaper);
+      return width * mix(Math.pow(Math.max(0, 1 - u * u), 0.62), Math.pow(1 - u, 0.86 + 0.6 * squat), domeTaper);
     };
+    // (That of a crown wider than deep: a dome over a drawn-in foot, from where its leaves begin.)
+    const broad = dna.wideCrown ?? 0, from = Math.max(base, bareTo);
+    const domeWide = (t: number): number => width * (t < DOME_WIDEST ? mix(0.62, 1, Math.sin(0.5 * Math.PI * t / DOME_WIDEST)) : Math.pow(Math.max(0, 1 - ((t - DOME_WIDEST) / (1 - DOME_WIDEST)) ** 2), 1.25));
     // (No leader is a ruled line: it leans a little one way and back on its way up, and its limbs with it.)
+    // (Of the heavy limbs of a grown tree the lowest are great arms. Not on a short crown high up, as one has that stood in a wood: there one is a lump on its side.)
+    const arms = Math.min(1, 1.6 * grand) * clamp((top - base - 0.45) / 0.25, 0, 1);
     const swayAz = own.range(0, TAU), swayTurn = own.range(-1.2, 1.2), swayBy = 0.045 * boughIrreg, waves = own.range(0.8, 1.3);
     const sway = (y: number): number => swayBy * Math.sin(TAU * waves * clamp((y - base) / (apexY - base), 0, 1));
-    const onLeader = (y: number): Point => at(sway(y), y, swayAz + swayTurn * y);
+    // (It goes on the way the stem's drift has brought it, in one curve, and is over the crown's centre at its top.)
+    const fork = nodes[trunk].point, centre = at(0, base, 0), offX = dna.stemDrift ? fork[0] - centre[0] : 0, offZ = dna.stemDrift ? fork[2] - centre[2] : 0;
+    const onLeader = (y: number): Point => {
+      if (stem) return at(leans(y), y, stem.az + 0.5 * sway(y) / 0.045);
+      const p = at(sway(y), y, swayAz + swayTurn * y), t = clamp((y - base) / (apexY - base), 0, 1);
+      const back = (1 - t) * (1 - t) * (1 + 2 * t + t * Math.min(2, (apexY - base) / base));
+      return [p[0] + offX * back, p[1], p[2] + offZ * back];
+    };
     // (A leaf is as large on a small tree: one under ten metres has fewer limbs, and fewer side shoots on them.)
     const few = Math.sqrt(Math.min(1, crownScale / 10));
-    const count = Math.max(5, Math.round(dna.leaderLimbs! * (top - base) / 0.75 * few));
+    // (A crown as wide on less of the stem has not lost limbs in keeping with that: they stand closer together.)
+    const close = aged ? Math.max(1, (0.75 / (top - base)) ** clamp(0.1 + 1.2 * width, 0.25, 0.7)) : 1;
+    const count = Math.max(5, Math.round(dna.leaderLimbs! * (top - base) / 0.75 * few * close * (stem ? Math.min(1, 1.35 * stem.share) : 1)));
     const limbs = Array.from({ length: count }, (_, i) => {
       // (Closer together at the crown's foot and at its top, where nothing grows below or above them to close it.)
-      const level = clamp((i + own.range(0.1, 0.9)) / count, 0, 1), y = mix(base, top, mix(level, level * level * (3 - 2 * level), 0.3));
-      const lean = (mix(dna.lowerLimbAngleDeg, dna.branchAngleDeg, Math.min(1, level / 0.8)) + own.range(-0.35, 0.35) * dna.branchAngleSpread) * Math.PI / 180;
-      const slope = 1 / Math.tan(clamp(lean, 0.2, 1.9));
+      // (Not so at the foot of one whose habit goes with its age: many limbs from one height made a goblet on a pole.)
+      const level = clamp((i + own.range(0.1, 0.9)) / count, 0, 1), y = mix(base, top, mix(level, level * level * (3 - 2 * level), aged ? 0.3 * level : 0.3));
+      // (Of an old tree every third limb is a heavy one: low down it goes out wide, higher up it rises beside the leader. The others are short, and fill what is between.)
+      const heavy = heads > 0 && level < 0.72 && i % 3 === 0 ? heads : 0, head = Math.floor(i / 3);
+      const lean = (mix(mix(dna.lowerLimbAngleDeg, dna.branchAngleDeg, Math.min(1, level / 0.8)), mix(54, 22, Math.min(1, level / 0.6)), heavy) + own.range(-0.35, 0.35) * dna.branchAngleSpread) * Math.PI / 180;
+      const slope = 1 / Math.tan(clamp(lean, 0.2, 1.9)), arm = heavy && level < ARMS_UNDER ? arms : 0;
       // (It ends where the outline is at the height it has come to by then.)
       let reach = outlineAt(y);
-      for (let k = 0; k < 5; k++) reach = 0.5 * (reach + outlineAt(Math.min(apexY, y + reach * slope)));
-      reach *= 1 - own.range(-0.05, 0.45) * boughIrreg;
-      return { level, y, slope, reach, az: startAngle + i * GOLDEN_ANGLE + own.range(-0.3, 0.3), weight: (reach * Math.hypot(1, slope)) ** 2 };
+      // (A limb of one of several stems goes out from among them, and has the way from its own stem to that outline.)
+      const out = stem ? (((i * 0.618034) % 1) * 2 - 1) * stem.half : 0, gone = stem ? leans(y) * Math.cos(out) : 0;
+      if (aged) {
+        // (Steep limbs under a flat top met it past the outline: found by halves, each ends on it.)
+        let near = 0, far = width;
+        for (let k = 0; k < 12; k++) {
+          reach = 0.5 * (near + far);
+          if (reach + gone < outlineAt(Math.min(apexY, y + reach * slope))) near = reach;
+          else far = reach;
+        }
+      } else for (let k = 0; k < 5; k++) reach = 0.5 * (reach + outlineAt(Math.min(apexY, y + reach * slope)));
+      // (Its limbs go up bare and then spread, each to a place of its own on that dome: the lowest to its rim. Sent out to it straight, they lay level on the stem's end, a tray.)
+      let rise = slope;
+      if (broad) {
+        const t = clamp(mix(DOME_WIDEST - 0.12, 0.97, level) + own.range(-0.08, 0.08), 0.05, 0.98), to = Math.max(0.08, domeWide(t) - gone);
+        reach = mix(reach, to, broad);
+        rise = mix(slope, Math.max(0.12, from + (apexY - from) * t - y) / to, broad);
+      }
+      reach *= heads > 0 ? mix(1 - own.range(-0.05, 0.45) * boughIrreg, heavy ? 1 : own.range(0.5, 0.85), heads) : 1 - own.range(-0.05, 0.45) * boughIrreg;
+      return { level, y, slope: rise, reach, az: (stem ? stem.az + out : startAngle + (heavy ? head : i) * GOLDEN_ANGLE) + own.range(-0.3, 0.3), weight: (reach * Math.hypot(1, rise)) ** 2 * (1 + 2.5 * heavy + ARM_WEIGHT * arm), heavy, arm };
     });
+    if (grand) {
+      // (Its lowest limb is one of its lowest tier: by itself, far under the next, it was a bough apart from the tree.)
+      limbs[0].y = Math.max(limbs[0].y, mix(limbs[0].y, Math.min(...limbs.slice(1).map((l) => l.y)) - LOWEST_APART, grand));
+      evenRound(limbs, grand, own);
+    }
     let left = limbs.reduce((sum, l) => sum + l.weight, 0) * 1.003;
-    const whole = left, thick = (share: number): number => trunkWidth * 0.92 * taper * Math.pow(share / whole, 1 / dna.pipeExponent);
+    const whole = left, thick = (share: number): number => trunkWidth * 0.92 * taper * part * Math.pow(share / whole, 1 / dna.pipeExponent);
     // (How far apart a limb's side shoots leave it: the more forks a species has, the closer.)
     const apart = 0.055 / few * Math.sqrt(48 / Math.max(8, forks)), side = dna.branchAngleDeg * Math.PI / 180;
     for (const limb of limbs) {
       if (nodes.length > maxNodes - 200) break;
       if (limb.y > (nodes[trunk].point[1] - lift) / crownScale + 0.002) trunk = branch(trunk, onLeader(limb.y), 0, true, nodes[trunk].radius, Math.min(nodes[trunk].radius, thick(left)), "leader", false);
       left -= limb.weight;
-      const { level, y, slope, reach, az } = limb, long = reach * Math.hypot(1, slope), r0 = Math.min(0.62 * nodes[trunk].radius, thick(limb.weight));
+      const { level, y, slope, reach, az, heavy, arm } = limb, long = reach * Math.hypot(1, slope), r0 = Math.min(0.62 * nodes[trunk].radius, thick(limb.weight));
       // (It turns up or down a little on its way.)
-      const turn = own.range(-0.1, 0.1), up = own.range(0.2, 1) * (1 - 2 * archFactor);
+      const turn = own.range(-0.1, 0.1) * (1 + 2 * heavy), up = own.range(0.2, 1) * (1 - 2 * archFactor);
       const axis = at(0, y, 0), foot = nodes[trunk].point;
       const on = (u: number): Point => {
-        const p = at(reach * u, Math.min(apexY, y + reach * slope * u * (1 - 0.3 * up * (1 - u))), az + turn * u * u);
+        // (An arm leaves steeply and arches out.)
+        const bow = (1 + 0.3 * arm * (1 - u)) * (1 + 0.8 * broad * (1 - u));
+        const p = at(reach * u, Math.min(apexY, y + reach * slope * u * (1 - 0.3 * (1 - arm) * up * (1 - u)) * bow), az + turn * u * u);
         return [p[0] + foot[0] - axis[0], p[1], p[2] + foot[2] - axis[2]];
       };
       const shoots = Math.max(1, Math.round(0.78 * long / apart));
       let node = trunk, hand = own.chance(0.5) ? 1 : -1;
       const thin = (u: number): number => r0 * mix(1, 0.24, Math.pow(u, 0.9));
+      // (The lowest limbs of a tree whose habit goes with its age have leaves from near the stem on: they leave it no lower than they must.)
+      // (And what leaves the lowest goes out level, not up: under the leaves there stood a cup of bare limbs.)
+      const under = aged ? 0.55 * (1 - heads) * Math.max(0, 1 - level / 0.25) : 0, from0 = aged ? 0.13 : mix(0.3, 0.14, level);
       for (let j = 0; j < shoots; j++) {
-        const u = mix(mix(0.3, 0.14, level), 0.92, (j + own.range(0.2, 0.8)) / shoots);
+        const u = mix(from0, 0.92, (j + own.range(0.2, 0.8)) / shoots);
         node = branch(node, on(u), 1, j > 0, j ? nodes[node].radius : r0, thin(u), "limb", false);
         hand = -hand;
         // A side shoot: the farther out, the shorter; it leans the way its limb goes, and parts in two.
-        const run = Math.min(long * (0.25 + 0.42 * (1 - u)), 0.2) * own.range(0.75, 1.2), off = az + turn * u + hand * side * own.range(0.85, 1.2);
-        const from = nodes[node].point, rise = slope * 0.7 + own.range(-0.3, 0.45), flat = run / Math.hypot(1, rise);
+        const run = Math.min(long * (0.25 + 0.42 * (1 - u)), 0.2 + 0.08 * heavy) * own.range(0.75, 1.2), off = az + turn * u + hand * side * own.range(0.85, 1.2);
+        const from = nodes[node].point, rise = slope * 0.7 + own.range(-0.3, 0.45) - under, flat = run / Math.hypot(1, rise);
         const to = (s: number, more: number): Point => [from[0] + crownScale * s * flat * Math.cos(off + more), Math.min(lift + apexY * crownScale, from[1] + crownScale * s * flat * rise), from[2] + crownScale * s * flat * Math.sin(off + more)];
         const r1 = 0.6 * nodes[node].radius, mid = branch(node, to(0.5, 0), 2, false, r1, 0.7 * r1, "limb", false);
         branch(mid, to(1, 0.12 * hand), 2, true, 0.62 * r1, 0.25 * r1, "limb", true);
@@ -1691,7 +1751,42 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
       }
       branch(node, on(1), 1, true, nodes[node].radius, 0.2 * r0, "limb", true);
     }
-    branch(trunk, onLeader(apexY), 0, true, nodes[trunk].radius, dna.tipRadiusMm / 1000, "leader", true);
+    // (An old tree's leader ends among its top shoots, which bend over: it stood out of them as a bare hook.)
+    const end = heads ? Math.max((nodes[trunk].point[1] - lift) / crownScale + 0.012, apexY - 0.07 * heads) : apexY;
+    branch(trunk, onLeader(end), 0, true, nodes[trunk].radius, dna.tipRadiusMm / 1000, "leader", true);
+  }
+
+  /**
+   * Turns the lesser limbs of an old tree to where there is most room round its stem, each a little: chance left one side of
+   * it without limbs over a stretch, a notch over the bough below.
+   */
+  function evenRound(limbs: { y: number; reach: number; slope: number; az: number; heavy: number }[], by: number, own: Random): void {
+    // (Where its leaves are, not where it leaves the stem.)
+    const high = limbs.map((l) => l.y + 0.6 * l.reach * l.slope);
+    const room = (l: number, az: number): number => limbs.reduce((sum, o, i) => {
+      if (i === l) return sum;
+      const round = Math.atan2(Math.sin(o.az - az), Math.cos(o.az - az)), up = (high[i] - high[l]) / 0.1;
+      return sum + (1 + 0.4 * o.heavy) * Math.exp(-0.5 * up * up - 0.5 * (round / 0.7) ** 2);
+    }, 0);
+    limbs.forEach((l, i) => {
+      if (l.heavy) return;
+      const turn = own.range(-0.2, 0.2);
+      let best = l.az, least = room(i, l.az);
+      for (let k = 1; k < 16; k++) {
+        const az = l.az + turn + TAU * k / 16, near = room(i, az);
+        if (near < least) { least = near; best = az; }
+      }
+      l.az += by * Math.atan2(Math.sin(best - l.az), Math.cos(best - l.az));
+    });
+  }
+
+  /** `planLimbsUp` for each of the stems of a tree. */
+  function planLeadersUp(stems: number): void {
+    if (stems < 2) planLimbsUp();
+    else {
+      const weights = Array.from({ length: Math.round(clamp(stems, 2, 4)) }, () => families.range(0.78, 1.24)), all = weights.reduce((a, b) => a + b, 0);
+      weights.forEach((w, n) => planLimbsUp({ n, az: startAngle + TAU * n / weights.length + families.range(-0.3, 0.3), share: w / all, half: 1.25 * Math.PI / weights.length }));
+    }
     // (Out in time to clothe itself: see the end of a whorled leader's plan.)
     const age = 0.86 * Math.max(8, Math.min(grown, dna.matureYears));
     let last = 0;
@@ -2224,7 +2319,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
 
   if (stool) {
     planStool(stemCount);
-  } else if (stemCount >= 2) {
+  } else if (stemCount >= 2 && !(aged && limbsUp)) {
     planMultiStems(stemCount);
   } else if (denseColumn) {
     planDenseColumn();
@@ -2233,7 +2328,7 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
   } else if ((dna.limbFan ?? 0) > 0 && boughs > 1) {
     planFan();
   } else if (limbsUp) {
-    planLimbsUp();
+    planLeadersUp(stemCount);
   } else if (leaderRise > 0 && succession > 0) {
     planSuccessors();
   } else if (leaderRise > 0) {
@@ -2428,6 +2523,8 @@ export function planScaffold(dna: CambiumDna, seed: number, clearHeight: number,
       const tip = nodes[i], p = tip.point, a = nodes[tip.parent].point;
       const bearing = Math.atan2(p[2] - a[2], p[0] - a[0]);
       let span = crownScale * shoots.range(0.046, 0.094) * (1 - 0.50 * juvenile) * Math.min(1, dna.spreadFit ?? 1) * (dna.limbFan ? 0.6 : 1);
+      // (A young crown comes to a point: what leaves its leader near the top has no room to spread.)
+      if (aged) span *= clamp((lift + 0.985 * crownScale - p[1]) / (0.3 * crownScale), mix(0.3, 1, Math.min(1, dna.weeps!)), 1);
       if (secondary && tip.sideShoot) {
         // The fan is part of the side branch it ends, and gets what is left up to 1.5 times the carried length, or a stub.
         let collar = i, length = 0;

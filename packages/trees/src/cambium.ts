@@ -14,14 +14,14 @@ import { type TreeSpecies } from "./species.ts";
 import { type Slope, type Stand, levelStand, slopeOf } from "./stand.ts";
 import { type LimbAnswer, limbAnswers, riseAt, STEM, stemAnswer } from "./cambium/slope.ts";
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
-import { type CambiumDna, clampDna, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
+import { type CambiumDna, clampDna, fullyWeeps, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
 import { clumpsOfSprays, fromNearest } from "./cambium/clumps.ts";
 import { lobeCount } from "./lobes.ts";
-import { BROAD_ROUNDS, idealGenes, idealRecipe, idealizeCrown, withoutWires } from "./cambium/ideal.ts";
+import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, withoutLoneLimbs, withoutWires } from "./cambium/ideal.ts";
 import { RIM_HANG_LEAST, RIM_HANG_MOST } from "./cambium/scaffold.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { buildTwigPrototypes } from "./cambium/twigs.ts";
-import { type CambiumTree, type GroveMemberSpec, type SimulateTreeOptions, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
+import { agedSpray, type CambiumTree, type GroveMemberSpec, type SimulateTreeOptions, simulateCambiumGrove, simulateCambiumTree } from "./cambium/simulate.ts";
 
 export interface CambiumGrowthOptions {
   /** Soft output budget after maturation and path review. Does not change the DNA or simulated years. */
@@ -216,7 +216,7 @@ function fitCambiumToGrownTree(
   const clusters = clamp(sp.clusters ?? 0, 0, 1);
   const pads = clamp(sp.pads ?? 0, 0, 1);
   const clScale = clusters > 0 ? 1 + 0.32 * clusters : 1;
-  const lobeDens = clamp(options.dna?.foliageLobeDensity ?? 0, 0, 1);
+  const lobeDens = clamp(options.dna?.foliageLobeDensity ?? 0, 0, 1), sprayOf = options.dna?.weeps === undefined ? 1 : agedSpray(size.height);
   const baseClumpR = clamp(
     (isCurtainWeep ? 0.36 : isPendulous ? 0.34 : isShrub ? 0.56 : size.height <= 7.5 ? 0.68 : isSmallTree ? 0.52 : 0.42) *
       sp.clumpSize *
@@ -724,7 +724,8 @@ function fitCambiumToGrownTree(
       }
 
       const shellFine = 1.04 - 0.30 * clamp(tw.sky[k], 0, 1);
-      let rk = clamp(baseClumpR * shellFine * clamp(tw.scale[k], 0.76, 1.22), 0.08, maxInitClumpR);
+      // (A clump is so much leaf, not one spray: smaller sprays, and more of them, make no smaller clumps.)
+      let rk = clamp(baseClumpR * shellFine * clamp(tw.scale[k] / sprayOf, 0.76, 1.22), 0.08, maxInitClumpR);
       if (wTier > 0 && dstNode >= 0 && sk.order[attach] >= 1) rk = Math.max(0.08, rk * (1 - 0.10 * wTier));
       const tipAdvance = dstNode >= 0 && !skKids[attach] && !isCurtainWeep ? 0.22 * rk : 0;
       const cx = (dstNode >= 0 ? (1 - wTw) * sk.x[attach] + wTw * txIso : txIso) + twigDir[0] * tipAdvance;
@@ -1472,7 +1473,21 @@ function fullSprays(tree: GrownTree, dna: CambiumDna): GrownTree {
 /** A tree grown from its ideal genes, its crown then drawn to its ideal (cambium/ideal.ts). */
 function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: Stand | undefined, options: CambiumGrowthOptions, dna: CambiumDna, k: number): GrownTree {
   const recipe = idealRecipe(dna);
-  if (!recipe) return matureCambiumTree(species, size, seed, stand, options);
+  if (!recipe) {
+    if (dna.weeps === undefined) return matureCambiumTree(species, size, seed, stand, options);
+    // (A tree that weeps only with age is not drawn anew: it is the one it grows as, of calmer genes and with an even outline.)
+    const tree = matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...idealGenes(dna, k) } }), native = tree.cambium;
+    if (!native?.twigs.count) return tree;
+    const by = drawIn(tree.skeleton, native.twigs, k), sk = tree.skeleton, tw = native.twigs;
+    const beside = <T extends { node: Int32Array; x: Float32Array; z: Float32Array }>(a: T): T => ({ ...a, x: a.x.map((v, i) => v + by.x[a.node[i]]), z: a.z.map((v, i) => v + by.z[a.node[i]]) });
+    return {
+      ...tree,
+      skeleton: { ...sk, x: sk.x.map((v, i) => v + by.x[i]), z: sk.z.map((v, i) => v + by.z[i]) },
+      clumps: beside(tree.clumps),
+      ...(tree.grafts ? { grafts: beside(tree.grafts) } : {}),
+      cambium: { ...native, twigs: { ...tw, x: tw.x.map((v, i) => v + by.x[tw.nodeIndex[i]]), z: tw.z.map((v, i) => v + by.z[tw.nodeIndex[i]]) } },
+    };
+  }
   // (Its crown is drawn with its sprays at their full size, and they keep the one they get there.)
   const genes = idealGenes(dna, k), tree = fullSprays(matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...genes } }), { ...dna, ...genes });
   const native = tree.cambium;
@@ -1536,7 +1551,8 @@ export function cambiumTreeAsGrown(
  */
 export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiumTreeAsGrown>, seed: number): GrownTree {
   // (A natural tree of a species that has an ideal keeps the limbs that arch over as it grew them.)
-  const laid = ramify(tree, dna, seed, drawn || !idealRecipe(dna));
+  const lay = (t: GrownTree): GrownTree => ramify(t, dna, seed, drawn || !idealRecipe(dna)), first = lay(tree);
+  const laid = first.cambium && (dna.wideCrown || fullyWeeps(dna)) ? withoutLoneLimbs(tree, first, lay, fullyWeeps(dna) > 0) : first;
   return taperStem(drawn ? laid : fullSprays(laid, dna), dna);
 }
 
@@ -1640,6 +1656,19 @@ const SPREAD_FIT_MOST = 3, BUSH_FIT_MOST = 5;
  */
 const LEAVES_UNDER_MOST = 0.08, CLEAR_RAISED_MOST = 0.2;
 
+/** The most of a tree's height its stem is planned clear where its limbs leave a leader all the way up (`leaderLimbs`). */
+const CLEAR_UP_MOST = 0.75;
+/** The share of its genes' width such a crown is first planned at: what its limbs grow past the plan is most often the rest. */
+const UP_FIT = 0.72;
+/** The farthest under its lowest leaves, as a share of the height, such a tree's lowest limb leaves the stem: a cup of bare limbs stood under a young birch's crown, the lowest from the ground. */
+const LIMBS_UNDER_MOST = 0.07;
+
+/** How much farther under them, on a tree whose crown is wider than deep (`wideCrown`): its limbs rise bare to it, and need the way. */
+const WIDE_UNDER = 0.06;
+
+/** How much lower than asked for the leaves of such a crown may begin where it is asked for much wider than deep, as a share of the tree's height. */
+const SQUAT_LOWER = 0.07;
+
 /** How far off the radius asked for, as a share of it, a crown may come out before it is planned again. */
 const WIDE_OFF_MOST = 0.06;
 
@@ -1664,26 +1693,33 @@ function crownAsAsked<D extends CambiumDna>(dna: D, seed: number, target: TreeSi
   })[0].position.filter((_, i) => i % 3 === 2));
   const whorled = (dna.crownEnvelope ?? 0) >= 0.35;
   const hung = !whorled && dna.lowerLimbAngleDeg > HUNG_LIMBS_FROM_DEG;
+  // (Limbs that leave a leader all the way up, on a tree whose habit goes with its age, begin where the leaves are asked for.)
+  // (A crown much wider than deep begins a little lower, and so has a top.)
+  const allUp = !whorled && !hung && dna.weeps !== undefined;
+  if (allUp) target = { ...target, crownBase: target.crownBase - SQUAT_LOWER * target.height * clamp(target.crownRadius / Math.max(0.1, target.height - target.crownBase) - 0.7, 0, 1) };
+  const clearMost = allUp ? CLEAR_UP_MOST : 0.6, clearLeast = allUp ? Math.max(0.02, target.crownBase / target.height - Math.max(LIMBS_UNDER_MOST, 0.3 * target.crownRadius / target.height - 0.03) - WIDE_UNDER * (dna.wideCrown ?? 0)) : 0.02;
   const spreadMost = dna.bushShoots && dna.stoolShoots ? BUSH_FIT_MOST : SPREAD_FIT_MOST;
-  let nearest = dna, least = Infinity, best: CambiumTree | undefined, spread = 1, clear = dna.clearStemFraction ?? 0, before = 0;
+  let nearest = dna, least = Infinity, best: CambiumTree | undefined, spread = allUp ? UP_FIT : 1, clear = allUp ? clearLeast : dna.clearStemFraction ?? 0, before = 0;
   let hang = 0, hungBefore = 0, highBefore = 0, lowBefore = -1;
   // (Leaves stand a little over the wood that carries them: 0.03 of a tree's height.)
   const rimFloor = Math.max(0.04, target.crownBase / target.height - 0.03);
   for (let pass = 0; pass < (hung ? 9 : 6); pass++) {
-    const trial = pass ? { ...dna, spreadFit: spread, ...(whorled && { clearStemFraction: clear }), ...(hung && { rimHang: hang, rimFloor }) } : dna;
+    const trial = pass || allUp ? { ...dna, spreadFit: spread, ...(whorled && { clearStemFraction: clear }), ...(allUp && { clearStemFraction: clear, crownBreakFrac: clear, boleFloor: clear }), ...(hung && { rimHang: hang, rimFloor }) } : dna;
     const sim = simulateCambiumTree(trial, seed, { ...options, targetSize: target, computeShadows: false, computeLightVolume: true });
     const got = crownOf(sim, target.height, spray);
     const wide = got.reach / target.crownRadius;
-    const high = whorled ? (got.base - target.crownBase) / target.height : hung ? (got.leaves - target.crownBase) / target.height : 0;
+    const high = whorled ? (got.base - target.crownBase) / target.height : hung || allUp ? (got.leaves - target.crownBase) / target.height : 0;
     const off = [Math.abs(wide - 1) / 0.04, Math.abs(high) / 0.02];
     // (Added up: a crown base that cannot be met must not hide how far the width is off.)
     if (off[0] + off[1] < least) [least, nearest, best] = [off[0] + off[1], trial, sim];
     // (More stems than are planned for: the crown does not answer.)
-    if (Math.max(...off) <= 1 || (got.reach === before && (!hung || got.leaves === lowBefore))) break;
+    if (Math.max(...off) <= 1 || (got.reach === before && (!(hung || allUp) || got.leaves === lowBefore))) break;
+    // (The width met, and the lowest limb as low or as high as it may be: no other plan is nearer.)
+    if (allUp && off[0] <= 1 && clamp(clear - high, clearLeast, clearMost) === clear) break;
     before = got.reach;
     lowBefore = got.leaves;
     spread = clamp(spread / wide, SPREAD_FIT_LEAST, spreadMost);
-    clear = clamp(clear - high, 0.02, 0.6);
+    clear = clamp(clear - high, clearLeast, clearMost);
     if (!hung) continue;
     // How far the lowest leaves moved for the last change of the rim, where there was one; else what a rim's leaves,
     // most of the crown's depth under its top, move by.

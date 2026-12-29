@@ -29,8 +29,9 @@ const encode = async (p: Pixels, kind: string) => ({ mimeType: kind === "cutout"
 const small = { pictures, encode, leafTexture: 256, barkTexture: 32 };
 
 const birch = named("Silver birch");
+// (Its first level has room for a card to a spray: with fewer triangles it is drawn as whole boughs, as the next one is.)
 const tree = growCambiumTree(birch, { height: 9, crownRadius: 2.6, crownBase: 1.8, trunkRadius: 0.11 }, 5, undefined, { targetWoodNodes: 500 });
-const out = await exportTreeGlb(tree, birch, { ...small, levels: [{ triangles: 12_000, cards: 3, thinnest: 0.004, coverage: 0.5 }, { triangles: 3_000, thinnest: 0.02, coverage: 0.2 }, { triangles: 700, thinnest: 0.03, wood: 0.3, coverage: 0.06 }, { triangles: 8, leaves: "billboard", coverage: 0.01 }] });
+const out = await exportTreeGlb(tree, birch, { ...small, levels: [{ triangles: 14_000, cards: 3, thinnest: 0.004, coverage: 0.5 }, { triangles: 3_000, thinnest: 0.02, coverage: 0.2 }, { triangles: 700, thinnest: 0.03, wood: 0.3, coverage: 0.06 }, { triangles: 8, leaves: "billboard", coverage: 0.01 }] });
 
 const SIZE = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 } as Record<number, number>, WIDE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 } as Record<string, number>;
 
@@ -82,7 +83,7 @@ function check(bytes: Uint8Array) {
 }
 
 test("each level is a sound file of its own, within its triangles, and still the tree", () => {
-  const most = [12_000, 3_000, 700, 8];
+  const most = [14_000, 3_000, 700, 8];
   out.levels.forEach((level, i) => {
     const { json, meshes } = check(out.file(i));
     // (Light through its leaves is said in words a reader may leave out; nothing is asked of it that it may not know.)

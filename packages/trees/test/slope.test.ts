@@ -53,9 +53,10 @@ test("a crown clears the hill it grows on, keeps its height, and is the same eve
 test("among others a tree leans out over the hill, further than one alone: from its light only", () => {
   const wood = { enclosure: 0.8, gap: 0.4 }, down = { slopeX: -STEEP, slopeZ: 0 };
   let alone = 0, among = 0;
+  // (A crown of boughs that divide. Where limbs leave a leader on every side, an aspen's or a birch's, each answers for itself and the whole moves less.)
   for (const seed of [7, 8]) {
-    alone += middle(grow("Silver birch", seed, down)) - middle(grow("Silver birch", seed));
-    among += middle(grow("Silver birch", seed, { ...wood, ...down })) - middle(grow("Silver birch", seed, wood));
+    alone += middle(grow("Beech", seed, down)) - middle(grow("Beech", seed));
+    among += middle(grow("Beech", seed, { ...wood, ...down })) - middle(grow("Beech", seed, wood));
   }
   assert.ok(among > 1 && among > 2 * alone, `${(among / 2).toFixed(2)} m down the hill in a wood, ${(alone / 2).toFixed(2)} m alone`);
 });

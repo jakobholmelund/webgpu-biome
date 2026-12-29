@@ -22,12 +22,12 @@ const RESCUED_16 = [
   "Scotch broom",
 ] as const;
 
-test("Run 57: GENE_SCHEMA strictly 131 loci and simulate.ts stays zero-hack", () => {
+test("Run 57: GENE_SCHEMA strictly 133 loci and simulate.ts stays zero-hack", () => {
   const dnaSrc = fs.readFileSync(new URL("../src/cambium/dna.ts", import.meta.url), "utf8");
   const m = dnaSrc.match(/const GENE_SCHEMA[^=]*=\s*\[([\s\S]*?)\n\];/);
   assert.ok(m, "GENE_SCHEMA table present");
   const keys = [...m[1].matchAll(/key:\s*"([^"]+)"/g)].map((x) => x[1]);
-  assert.equal(keys.length, 131, `Expected strictly 131 GENE_SCHEMA loci, got ${keys.length}`);
+  assert.equal(keys.length, 133, `Expected strictly 133 GENE_SCHEMA loci, got ${keys.length}`);
   const simSrc = fs.readFileSync(new URL("../src/cambium/simulate.ts", import.meta.url), "utf8");
   assert.equal(/\bdna\.twigForm\b/.test(simSrc), false, "simulate.ts must not inspect dna.twigForm");
 });

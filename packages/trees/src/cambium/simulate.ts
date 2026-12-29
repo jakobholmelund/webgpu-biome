@@ -8,7 +8,7 @@
 //
 // Pure TypeScript + Math (no `three` dependency) so Node tests & workers run directly.
 
-import { type CambiumDna, speciesToCambiumDna } from "./dna.ts";
+import { type CambiumDna, fullyWeeps, speciesToCambiumDna } from "./dna.ts";
 import { BudCompetition, CrownSpace, crownDepthFraction } from "./crownSpace.ts";
 import { GrowthPath } from "./direction.ts";
 import { growSupportRings, SupportLoads, WOOD_DENSITY } from "./support.ts";
@@ -4406,6 +4406,122 @@ function finishingSlots(dna: CambiumDna): number {
   return Math.round(9000 * clamp(dna.fineBranching || 0, 0, 1));
 }
 
+/** The size of the sprays on the limbs of a tree whose habit goes with its age (`weepHeight`), by its height (m): the smaller the tree, the shorter its twigs. */
+export const agedSpray = (height: number): number => 0.55 * mix(0.7, 1, clamp((height - 4) / 9, 0, 1));
+/** The size of those on what hangs from them, how much more steeply than their wood those rise that do not nod, and how far each turns from that (as a share of its length): side by side they were the bristles of a brush. */
+const PENDANT_SPRAY = 0.55, YOUNG_RISE = 0.4, SPRAY_STRAYS = 0.55;
+/** How long the shoots are that hang from a tree's limbs, for each metre of its height (times the root of `weeps`: the first are few, and no stubs), over how much of its length one bends (m), the most it turns (radians) and is long (m) in one piece, the most nodes they have, and the most metres over the square of its height. */
+const PENDANT_NODES = 9000, PENDANT_METRES = 3.75, PENDANT = 0.17, PENDANT_BEND = 0.65, PENDANT_TURN = 0.3, PENDANT_PIECE = 0.5;
+/** The share of an old weeping tree's shoots that end at the crown's foot, and how far over it that reaches, of its height. */
+const FOOT_SHARE = 0.06, FOOT_WITHIN = 0.05;
+/** As near the ground as an old weeping tree's lowest shoots come, of its height. */
+const LOW_END = 0.075;
+
+/** A spray stands alone that has, so far round it (of the tree's height), under this share of the company the middle one has, or fewer than so many with it. */
+const LONE_WITHIN = 0.08, LONE = 0.13, LONE_LEAST = 6;
+
+/**
+ * Those of `sel` that do not stand alone, clear of the crown: one shoot out there, or a few, is a wire or a hoop against the
+ * sky, and a tree does without it.
+ */
+function inCompany(at: { x: ArrayLike<number>; y: ArrayLike<number>; z: ArrayLike<number> }, sel: Int32Array, within: number): Int32Array {
+  // (Laid out cell by cell, and each pair looked at once: this is done for every plan that is tried.)
+  const n = sel.length, cell = (v: number): number => Math.floor(v / within) + 512, cells = new Map<number, number>(), of = new Int32Array(n), next: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const c = (cell(at.x[sel[i]]) * 1024 + cell(at.y[sel[i]])) * 1024 + cell(at.z[sel[i]]);
+    let id = cells.get(c);
+    if (id === undefined) { cells.set(c, (id = next.length)); next.push(0); }
+    of[i] = id;
+    next[id]++;
+  }
+  const from = new Int32Array(next.length + 1), put = new Int32Array(n), x = new Float64Array(n), y = new Float64Array(n), z = new Float64Array(n), near = new Int32Array(n);
+  for (let c = 0; c < next.length; c++) from[c + 1] = from[c] + next[c];
+  const fill = from.slice();
+  for (let i = 0; i < n; i++) {
+    const q = (put[i] = fill[of[i]]++), k = sel[i];
+    x[q] = at.x[k];
+    y[q] = at.y[k];
+    z[q] = at.z[k];
+  }
+  const most = within * within;
+  for (const [c, a] of cells) for (let step = 0; step <= 13; step++) {
+    // (Itself, and the thirteen of those round it that come after it.)
+    const b = step ? cells.get(c + (Math.floor((step + 13) / 9) - 1) * 1048576 + (Math.floor((step + 13) / 3) % 3 - 1) * 1024 + (step + 13) % 3 - 1) : a;
+    if (b === undefined) continue;
+    for (let i = from[a]; i < from[a + 1]; i++) for (let j = a === b ? i + 1 : from[b]; j < from[b + 1]; j++) {
+      const dx = x[j] - x[i], dy = y[j] - y[i], dz = z[j] - z[i];
+      if (dx * dx + dy * dy + dz * dz < most) { near[i]++; near[j]++; }
+    }
+  }
+  // (Each is in its own company.)
+  const least = Math.max(LONE_LEAST, LONE * (near.slice().sort()[n >> 1] + 1));
+  return sel.filter((_, i) => near[put[i]] + 1 >= least);
+}
+
+/**
+ * The long thin shoots that hang from the ends of the limbs of a tree that weeps with age (`weepHeight`): more of them,
+ * and longer, the further it has come to that (`weeps`). Each goes on from a twig the way that grows, bends over and
+ * falls. They hang limb by limb, thick under one and thin under the next, so that each limb has a curtain of its own and
+ * the sky is seen between two. They end by `hem`, those of each limb at a height of their own: cut off at one level they
+ * made a skirt. Gives a flag for each node on one.
+ */
+function hangShoots(dna: CambiumDna, seed: number, hem: number, count: number, top: number, limbReach: ArrayLike<number>,
+  append: (p: number, x: number, y: number, z: number, r: number, order: number, sky: number, az: number, young: number) => number,
+  room: () => boolean): Uint8Array {
+  // (Those of an old tree are the longest, spring closer together, and end at the most heights.)
+  const weeps = Math.min(1, dna.weeps!), hair = fullyWeeps(dna), rng = new Random(hashSeed(seed) ^ 0x4e1d7a93), flag = new Uint8Array(wX.length);
+  const long = PENDANT * (1 + 0.35 * hair) * Math.sqrt(dna.weeps!) * top, share = new Map<number, number>(), ends = new Map<number, number>(), taken = new Set<number>();
+  const apart = 0.6 - 0.12 * hair, key = (x: number, y: number, z: number): number => (Math.floor(x / apart) + 512) * 1048576 + (Math.floor(y / apart) + 512) * 1024 + Math.floor(z / apart) + 512;
+  const hung: { j: number; length: number; bend: number }[] = [];
+  let metres = 0;
+  for (let j = 1; j < count; j++) {
+    if (wState[j] !== 1 || wO[j] < 1 || wR[j] > 0.02 || wP[j] < 0) continue;
+    const limb = wL[j], out = len3(wX[j] - wX[limb], wY[j] - wY[limb], wZ[j] - wZ[limb]) / Math.max(0.3, limbReach[limb]);
+    if (!share.has(limb)) {
+      const bears = mix(0.12, 1, rng.next() ** 1.2), low = wY[limb] < hem + 0.09 * top ? hair : 0, end = hem + 0.35 * (1 - hair) + mix(top, Math.min(top, 1.18 * (top - hem)), hair) * rng.range(0.07 * hair, 0.1 + 0.16 * hair);
+      // (What hangs from the lowest limbs comes down past where they leave the stem: kept above it, they were bare sticks under a weeping crown. Those of a long one, which rises farther, less.)
+      share.set(limb, mix(bears, 0.3, low));
+      ends.set(limb, low ? Math.min(end, mix(end, Math.max(LOW_END * top, hem - 0.05 * top, wY[limb] + (0.09 * clamp(limbReach[limb] / top / 0.15 - 1, 0, 1) - rng.range(-0.05, 0.06)) * top), low)) : end);
+    }
+    if (out < 0.5 || !rng.chance(0.85 * weeps * share.get(limb)! * (wKids[j] ? 0.5 : 1))) continue;
+    const at = key(wX[j], wY[j], wZ[j]);
+    if (taken.has(at)) continue;
+    taken.add(at);
+    const high = (wY[j] - ends.get(limb)!) * rng.range(0.45, 1);
+    const length = Math.min(high + PENDANT_BEND, long * rng.range(0.4, 1.25) * mix(0.7, 1.1, share.get(limb)!)), bend = PENDANT_BEND * rng.range(0.7, 1.5);
+    if (high < 0.3) continue;
+    hung.push({ j, length, bend });
+    metres += length;
+  }
+  if (hair) {
+    // (Only some of them come down as far as the crown's foot: the others end higher up, or they would be the hem of a skirt.)
+    const foot = hem + FOOT_WITHIN * top, low = hung.filter((h) => wY[h.j] - h.length + 0.4 * h.bend < foot), most = (FOOT_SHARE * hung.length) / Math.max(1, low.length);
+    for (const h of low) if (!rng.chance(most)) h.length = Math.max(0.5, wY[h.j] + 0.4 * h.bend - foot - rng.range(0, 0.1) * top);
+  }
+  // (More than a tree has leaves for are fewer all over it: the last were left out, and with them one side of its crown. A smaller one has fewer: with as many metres as one of 20 m, one of 16 m was a haystack.)
+  const some = Math.min(1, (PENDANT_METRES * Math.max(mix(20, 13, hair), top) ** 2) / Math.max(1, metres));
+  for (const { j, length, bend } of hung) {
+    if (!rng.chance(some)) continue;
+    const p = wP[j], l = len3(wX[j] - wX[p], wY[j] - wY[p], wZ[j] - wZ[p]) || 1;
+    // (It leaves its twig as that goes, but not down, and turns down in one arc, the faster the nearer. At the very top of an old tree it goes over at once: it stood out of the crown as a hook.)
+    let az = Math.atan2(wZ[j] - wZ[p], wX[j] - wX[p]) + rng.range(-0.4, 0.4), at0 = j;
+    const from = Math.asin(clamp((wY[j] - wY[p]) / l, 0, 0.9)) * (1 - 0.75 * hair * clamp((wY[j] / top - 0.86) / 0.08, 0, 1)), to = -rng.range(1.38, 1.54), order = Math.min(6, wO[j] + 1), kept = wAz[j], sway = rng.range(-0.25, 0.25);
+    const pitch = (s: number): number => to + (from - to) * Math.exp(-((s / bend) ** 1.4));
+    for (let s = 0; s < length - 0.05 && room(); ) {
+      let step = Math.min(s < bend ? PENDANT_PIECE / 3 : PENDANT_PIECE, length - s);
+      while (step > 0.08 && pitch(s) - pitch(s + step) > PENDANT_TURN) step *= 0.8;
+      const down = pitch(s + 0.5 * step), flat = step * Math.cos(down), y = wY[at0] + step * Math.sin(down);
+      if (y < ends.get(wL[j])!) break;
+      at0 = append(at0, wX[at0] + flat * Math.cos(az), y, wZ[at0] + flat * Math.sin(az), wR[at0] * Math.pow(0.8, step / 0.32), order, Math.max(0.4, wSky[j]), kept, 1);
+      if (at0 < 0) break;
+      flag[at0] = 1;
+      s += step;
+      az += sway * step;
+    }
+  }
+  return flag;
+}
+
 function lateralSupport(dna: CambiumDna, strength: number): number {
   return strength * (dna.terminalFan ?? 0) * (dna.supportTaper ?? 0) * (dna.scaffoldSideBranching ?? 0);
 }
@@ -4435,7 +4551,7 @@ function extractCambiumTree(
   // The longest path spans at most 27 steps plus rounding at each of four runs.
   // Reserve room for all eight terminal paths, even before shared runs are counted.
   const recruit = !curtain && (dna.crownRecruitment ?? 0) > 0;
-  const reserve = extraBudget + dorsal * 8 * 32 + (recruit ? MAX_RECRUITS : 0) + filigreeBudget;
+  const reserve = extraBudget + dorsal * 8 * 32 + (recruit ? MAX_RECRUITS : 0) + filigreeBudget + (dna.weeps ? PENDANT_NODES : 0);
   ensureExtractScratch(Math.max(count + 4000, 9200) + reserve);
   const keptFlags = exKeptFlags;
   const liveChildCount = exLiveChildCount;
@@ -5542,6 +5658,7 @@ function extractCambiumTree(
       passTo = n;
     }
   }
+  const pendant = dna.weeps ? hangShoots(dna, arena.seed, hem === undefined ? 0 : hem * maxOldY, n, maxOldY, limbMaxReach, appendChild, () => n < capacity - 4) : undefined;
   const skX = wX.slice(0, n);
   const skY = wY.slice(0, n);
   const skZ = wZ.slice(0, n);
@@ -5881,9 +5998,10 @@ function extractCambiumTree(
     const upperAllowance = dna.apicalDominance < 0.72 ? smoothstep01((hFrac - 0.68) / 0.25) * 0.48 : 0;
     const effReachScale = clamp(Math.max(reachScale, upperAllowance), dna.apicalDominance < 0.72 ? (lobeDens > 0 ? 0.42 : 0.30) : (lobeDens > 0 ? 0.34 : 0.18), 1.04);
 
-    const isCurtainSeg = dna.curtainLength > 0.35 && skO[j] >= dna.curtainOrder;
+    const isCurtainSeg = (dna.curtainLength > 0.35 && skO[j] >= dna.curtainOrder) || pendant?.[j] === 1;
     if (dna.curtainLength > 1.2 && skY[j] < (air > 0 ? mix(1.65, maxSkY * 0.22, air) : 1.65) + rise(skX[j], skZ[j])) continue;
-    if (air > 0 && isCurtainSeg && !isTip && sky < 0.68) {
+    const onPendant = pendant?.[j] === 1;
+    if (air > 0 && isCurtainSeg && !onPendant && !isTip && sky < 0.68) {
       if (((hashSeed(j * 37 + arena.seed) >>> 0) / 0x100000000) < 0.44 * air * (1 - 0.35 * sky)) continue;
     }
     const microTier = filigreeMicro ? filigreeMicro[j] : 0;
@@ -6030,7 +6148,7 @@ function extractCambiumTree(
       const airLatScale = air > 0 && isCurtainSeg ? 1 - 0.30 * air : 1;
       const maxLatScale = lobeDens > 0 ? mix(1.52, 1.38, lobeDens) : 1.52;
       const scale = clamp((0.84 + 0.34 * sky) * (0.86 + 0.22 * rng.next()) * sprayScaleBias * effReachScale * territoryBoost * cleftTrim * airLatScale, lobeDens > 0 ? mix(0.20, 0.40, lobeDens) : 0.20, maxLatScale);
-      if (shy > 0 && arena.shyStats) {
+      if (shy > 0 && arena.shyStats && !onPendant) {
         arena.shyStats.sprayChecks++;
         const latCut = Math.max(0.22, 0.62 - 0.38 * shy);
         const latProx = boughProxInfo(skX[j], skY[j], skZ[j], exDir1[0], exDir1[1], exDir1[2], scale * 0.6, skL[j]);
@@ -6082,7 +6200,15 @@ function extractCambiumTree(
   if (n > flushStart && rwLen) {
     let established = rwLen;
     while (established && rwSkIdx[established - 1] >= flushStart) established--;
-    selIdx = competeForLight(sprays, rwLen, established, maxTwigs);
+    // (What hangs from the limbs has its own light: it takes none of the room there is for the others.)
+    let own = rwLen;
+    while (own && pendant?.[rwSkIdx[own - 1]]) own--;
+    selIdx = competeForLight(sprays, own, established, maxTwigs);
+    // (Where there is room for fewer of those than hang, they are fewer all over the tree: the last were cut off, and a whole limb was bare.)
+    if (own < rwLen) {
+      const room = Math.min(maxTwigs - selIdx.length, rwLen - own), each = (rwLen - own) / Math.max(1, room);
+      selIdx = Int32Array.from({ length: selIdx.length + room }, (_, i) => (i < selIdx!.length ? selIdx![i] : own + Math.floor((i - selIdx!.length) * each)));
+    }
   } else if (rwLen > maxTwigs) {
     const hasCurtain = dna.curtainLength > 0.35;
     const scores = new Float64Array(rwLen);
@@ -6111,6 +6237,10 @@ function extractCambiumTree(
     selIdx = idxs;
   }
 
+  if (rwLen && (dna.wideCrown || fullyWeeps(dna))) {
+    const all = selIdx ?? Int32Array.from({ length: rwLen }, (_, i) => i);
+    selIdx = inCompany(sprays, all.subarray(0, Math.min(maxTwigs, all.length)), LONE_WITHIN * maxSkY);
+  }
   const tc = selIdx ? Math.min(maxTwigs, selIdx.length) : rwLen;
   const targets = cohesion && tc ? shootTargets(dna, origin, grid, sprays, rwSkIdx, skO, tc, selIdx) : null;
   const twigs: CambiumTwigs = {
@@ -6149,6 +6279,8 @@ function extractCambiumTree(
     const limb = skL[i], reach = limbMaxReach[limb];
     return reach > 0 ? len3(skX[i] - skX[limb], skY[i] - skY[limb], skZ[i] - skZ[limb]) / reach : 0;
   };
+  // (Under a crown much wider than deep the limbs lie flatter, and what is on them rises less: it made the top flat.)
+  const youngRise = YOUNG_RISE * clamp((90 - dna.lowerLimbAngleDeg) / 40, 0.3, 1), stray = (v: number, by: number): number => (v * 997 * by) % 1;
   for (let k = 0; k < tc; k++) {
     const src = selIdx ? selIdx[k] : k;
     const twSkIdx = rwSkIdx[src];
@@ -6166,7 +6298,8 @@ function extractCambiumTree(
     twigs.x[k] = twX;
     twigs.y[k] = twY;
     twigs.z[k] = twZ;
-    const isCurtainTwig = dna.curtainLength > 0.3 && (skO[twSkIdx] >= dna.curtainOrder || (skO[twSkIdx] === 0 && dna.sprayHang >= 0.65));
+    const onPendant = pendant?.[twSkIdx] === 1;
+    const isCurtainTwig = !onPendant && dna.curtainLength > 0.3 && (skO[twSkIdx] >= dna.curtainOrder || (skO[twSkIdx] === 0 && dna.sprayHang >= 0.65));
     // (A leader that ends in a spire stands, however its side shoots' sprays hang: see YOUNG_TWIG_OF_BOUGH.)
     const isLeaderTip = skO[twSkIdx] === 0 && dna.apicalDominance >= 0.65 && (dna.sprayHang < 0.55 || hasSpireTop(dna));
     const hang = isLeaderTip ? 0 : isCurtainTwig ? dna.sprayHang : dna.sprayHang * 0.62;
@@ -6180,12 +6313,18 @@ function extractCambiumTree(
           : 0.08 * (1 - dna.leafDroop);
     let outDx = twDx;
     let outDz = twDz;
-    if (!isCurtainTwig && !isLeaderTip && !isExcurrentWhorled && !stool) {
+    // (Of a tree that comes to weep the outer sprays nod first, one by one; the others still go on the way their wood grows.)
+    const aged = dna.weeps !== undefined && !onPendant, nods = aged && twVar < Math.min(1, dna.weeps!) * (0.4 + 0.8 * alongLimb(twSkIdx));
+    if (!isCurtainTwig && !onPendant && (!aged || nods) && !isLeaderTip && !isExcurrentWhorled && !stool) {
       const rRad = len2(twX, twZ);
       if (rRad > 0.25) {
         outDx = twDx * 0.65 + (twX / rRad) * 0.35;
         outDz = twDz * 0.65 + (twZ / rRad) * 0.35;
       }
+    }
+    if (aged && !isLeaderTip) {
+      outDx += SPRAY_STRAYS * (stray(twVar, 3) - 0.5);
+      outDz += SPRAY_STRAYS * (stray(twVar, 5) - 0.5);
     }
     const plumb =
       isCurtainTwig && !isLeaderTip
@@ -6204,8 +6343,10 @@ function extractCambiumTree(
         ? hang > 0.50
           ? Math.min(-0.12, twDy * 0.45 + pitch)
           : twDy + pitch
-        : stool
+        : stool || onPendant
           ? twDy
+        : aged
+          ? nods ? twDy * 0.3 - 0.45 : twDy + youngRise + 0.5 * SPRAY_STRAYS * (stray(twVar, 7) - 0.5)
         : dna.apicalDominance < 0.68 && !isExcurrentWhorled
           ? twDy * 0.26 + 0.06 * (1 - dna.leafDroop)
           : sprayTaper > 0
@@ -6279,7 +6420,9 @@ function extractCambiumTree(
     twigs.uz[k] = uLen > 1e-9 ? uzRaw / uLen : 0;
 
     let finalScale = twScale;
-    if (dna.curtainLength > 1.0 && dyv < -0.55) {
+    // (A leaf is as large on a young tree, and its twigs are short: a long spray on one is a branch of its own. What hangs from an old one is thin as well.)
+    if (dna.weeps !== undefined) finalScale *= onPendant ? PENDANT_SPRAY : agedSpray(maxOldY);
+    if ((dna.curtainLength > 1.0 || dna.weeps) && dyv < -0.55) {
       const maxHangScale = Math.max(0.22, (twY - 0.62) / Math.max(0.35, -dyv * 1.52));
       if (finalScale > maxHangScale) finalScale = maxHangScale;
     }

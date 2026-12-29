@@ -70,8 +70,9 @@ test("its limbs keep to the size asked for, on a small tree and a tall one", () 
   }
 });
 
-test("only the three are planned this way, and the gene survives the code", () => {
-  assert.deepEqual(ALL_SPECIES.filter((s) => s.dna && decodeCambiumDna(s.dna).leaderLimbs).map((s) => s.name).sort(), NAMES);
+test("only the three and the silver birch are planned this way, and the gene survives the code", () => {
+  // (The birch by its age, many thin limbs while it is young and few when it is old: test/cambium-age-habit.test.ts.)
+  assert.deepEqual(ALL_SPECIES.filter((s) => s.dna && decodeCambiumDna(s.dna).leaderLimbs).map((s) => s.name).sort(), [...NAMES, "Silver birch"].sort());
   const own = decodeCambiumDna(species("Oak").dna!);
   assert.equal(encodeCambiumDna({ ...own, leaderLimbs: 0 }), encodeCambiumDna(own));
   assert.equal(decodeCambiumDna(encodeCambiumDna({ ...own, leaderLimbs: 30 })).leaderLimbs, 30);

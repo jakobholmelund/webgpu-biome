@@ -85,11 +85,15 @@ export function idealRecipe(dna: CambiumDna): Recipe | undefined {
 /** `gnarl` above which a broadleaf's limbs are too crooked for an ideal one (an oak's 1, a sweet chestnut's 0.64). A beech's (0.3) are not. */
 const CROOKED = 0.6;
 
-/** The genes that change on the way to an ideal tree. A willow's or a gum's: an upright stem. A crooked broadleaf's: longer, calmer lines, limbs that rise, a clear stem. `k` how far, 0..1. */
+/** The genes that change on the way to an ideal tree. A willow's or a gum's: an upright stem. One that weeps only with age (`weepHeight`) is drawn by its genes alone: a straight stem, calm limbs of even lengths. A crooked broadleaf's: longer, calmer lines, limbs that rise, a clear stem. `k` how far, 0..1. */
 export function idealGenes(dna: CambiumDna, k: number): Partial<CambiumDna> {
   const most = (v: number | undefined, goal: number) => (v ?? 0) + (Math.min(v ?? 0, goal) - (v ?? 0)) * k, r = idealRecipe(dna);
   // (A dome stands over its stem: a willow's lean left one side of it to thin wands.)
   if (r === NODDING || r === CLOUDS) return { trunkLeanDeg: most(dna.trunkLeanDeg, 2), woodCrook: most(dna.woodCrook, 0.4) };
+  if (dna.weeps !== undefined && !r) return {
+    gnarl: most(dna.gnarl, 0.15), woodCrook: most(dna.woodCrook, 0.15), fineBend: most(dna.fineBend, 0.3), stemDrift: most(dna.stemDrift, 0.15),
+    boughIrregularity: most(dna.boughIrregularity, 0.1 + 0.3 * Math.min(1, dna.weeps)), branchAngleSpread: most(dna.branchAngleSpread, 5),
+  };
   if (dna.gnarl <= CROOKED || r !== DOME) return {};
   const least = (v: number | undefined, goal: number) => (v ?? 0) + (Math.max(v ?? 0, goal) - (v ?? 0)) * k;
   return {
@@ -114,6 +118,59 @@ export function idealGenes(dna: CambiumDna, k: number): Partial<CambiumDna> {
     innerShootReduction: most(dna.innerShootReduction, 0),
     ...(dna.scaffoldPlanForks ? { scaffoldPlanForks: Math.round(dna.scaffoldPlanForks * (1 + 0.69 * k)) } : {}),
   };
+}
+
+/** How far a limb may stand out past the mean outline of its crown, the least it is drawn in to, the slices and bearings that is measured in, and the most the crown is widened again for it. */
+const OUT_MOST = 1.12, DRAWN_LEAST = 0.65, SLICES = 6, BEARINGS = 8, WIDENED_MOST = 1.25;
+
+/**
+ * Where the wood of a crown that is not drawn anew goes when its outline is tidied: each limb that stands out past what the
+ * crown is on the mean at that height is drawn in toward the stem, whole, as far as that, and then all limbs are let out
+ * alike until the leaves reach as far as they did. Gives how far each node moves sideways (x and z), `k` of the way.
+ */
+export function drawIn(sk: Skeleton, tw: TwigInstances, k: number): { x: Float32Array; z: Float32Array } {
+  const x = new Float32Array(sk.count), z = new Float32Array(sk.count), limb = new Int32Array(sk.count).fill(-1);
+  for (let i = 1; i < sk.count; i++) if (sk.order[i] && sk.parent[i] >= 0) limb[i] = sk.order[sk.parent[i]] ? limb[sk.parent[i]] : i;
+  let low = Infinity, high = -Infinity;
+  for (let j = 0; j < tw.count; j++) { low = Math.min(low, tw.y[j]); high = Math.max(high, tw.y[j]); }
+  const step = Math.max(0.1, high - low) / SLICES, slice = (j: number): number => clamp(Math.floor((tw.y[j] - low) / step), 0, SLICES - 1);
+  const out = new Float64Array(tw.count);
+  /** The farthest a spray ends in each slice and bearing, with the wood where it is moved to. */
+  const reach = (slices: boolean): Float64Array => {
+    const far = new Float64Array(slices ? SLICES * BEARINGS : 16), round = slices ? BEARINGS : 16;
+    for (let j = 0; j < tw.count; j++) {
+      const n = tw.nodeIndex[j], u = tw.x[j] + x[n] + tw.dx[j] * tw.scale[j], w = tw.z[j] + z[n] + tw.dz[j] * tw.scale[j];
+      const at = (slices ? slice(j) * BEARINGS : 0) + (Math.floor((Math.atan2(w, u) / (2 * Math.PI) + 1) * round) % round);
+      out[j] = Math.hypot(u, w);
+      far[at] = Math.max(far[at], out[j]);
+    }
+    return far;
+  };
+  const whole = (): number => reach(false).reduce((a, b) => a + b, 0) / 16, was = whole(), far = reach(true);
+  const wide = Array.from({ length: SLICES }, (_, s) => {
+    const met = far.subarray(s * BEARINGS, (s + 1) * BEARINGS).filter((v) => v > 0);
+    return met.reduce((a, b) => a + b, 0) / Math.max(1, met.length);
+  });
+  const past = new Map<number, number>();
+  for (let j = 0; j < tw.count; j++) {
+    const l = limb[tw.nodeIndex[j]];
+    if (l >= 0) past.set(l, Math.max(past.get(l) ?? 0, out[j] / Math.max(0.1, OUT_MOST * wide[slice(j)])));
+  }
+  const move = (all: number): void => {
+    for (let i = 1; i < sk.count; i++) {
+      if (limb[i] < 0) continue;
+      const foot = sk.parent[limb[i]], by = (all * clamp(1 / Math.max(0.1, past.get(limb[i]) ?? 0), DRAWN_LEAST, 1) - 1) * k;
+      x[i] = (sk.x[i] - sk.x[foot]) * by;
+      z[i] = (sk.z[i] - sk.z[foot]) * by;
+    }
+  };
+  let all = 1;
+  for (let pass = 0; pass < 3; pass++) {
+    move(all);
+    all = clamp((all * was) / Math.max(0.05, whole()), 1, WIDENED_MOST);
+  }
+  move(all);
+  return { x, z };
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -1159,6 +1216,37 @@ export function withoutWires(tree: GrownTree, k: number, lay: (tree: GrownTree) 
     tree = { ...tree, cambium: { ...native, twigs: pick({ ...t, scale }, Array.from(scale.keys()).filter((i) => scale[i] > 0.08)) } };
   }
   return tree;
+}
+
+/** Wood is a bare wire that goes so far without a fork (of the tree's height) and bears fewer sprays than this (for that length); what falls steeper than this from a limb hangs, and is none. */
+const LONE_LIMB = 0.12, LONE_BEARS = 12, LONE_FALL = -0.3;
+
+/**
+ * An old weeping tree, or one whose crown is wider than deep, without the few sprays for which a bare wire would leave its
+ * stem or, on an `old` one, go up from a limb of it: a hoop or a rod clear of the crown. As on a flat-padded one, only the wood laid for them shows it.
+ */
+export function withoutLoneLimbs(tree: GrownTree, laid: GrownTree, lay: (tree: GrownTree) => GrownTree, old: boolean): GrownTree {
+  for (let round = 0; round < ROUNDS; round++) {
+    const sk = laid.skeleton, t = laid.cambium!.twigs, height = tree.size.height, bears = new Int32Array(sk.count), kids = new Int32Array(sk.count), run = new Float64Array(sk.count), lone = new Uint8Array(sk.count), off = new Uint8Array(sk.count);
+    for (let k = 0; k < t.count; k++) bears[t.nodeIndex[k]]++;
+    for (let i = sk.count - 1; i > 0; i--) if (sk.parent[i] >= 0) { bears[sk.parent[i]] += bears[i]; kids[sk.parent[i]]++; }
+    // (A wire is found at its far end, and all it bears goes.)
+    const wire = new Uint8Array(sk.count);
+    for (let i = 1; i < sk.count; i++) {
+      const p = sk.parent[i];
+      if (p < 0 || sk.order[i] === 0) continue;
+      const l = Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]);
+      off[i] = sk.order[p] === 0 || (off[p] && kids[p] === 1) ? 1 : 0;
+      run[i] = (sk.order[p] === 0 ? 0 : kids[p] > 1 ? (old ? 0 : -Infinity) : run[p]) + (off[i] || sk.y[i] - sk.y[p] > LONE_FALL * l ? l : 0);
+      if (run[i] > LONE_LIMB * height && bears[i] < LONE_BEARS * (old ? run[i] / (LONE_LIMB * height) : 1)) for (let j = i; !wire[j]; j = sk.parent[j]) { wire[j] = 1; if (sk.order[sk.parent[j]] === 0 || kids[sk.parent[j]] > 1) break; }
+    }
+    for (let i = 1; i < sk.count; i++) lone[i] = wire[i] || (sk.parent[i] >= 0 && sk.order[i] > 0 && lone[sk.parent[i]]) ? 1 : 0;
+    const native = tree.cambium!, stays = Array.from({ length: t.count }, (_, k) => k).filter((k) => !lone[t.nodeIndex[k]]);
+    if (stays.length === t.count) break;
+    tree = { ...tree, cambium: { ...native, twigs: pick(native.twigs, stays) } };
+    laid = lay(tree);
+  }
+  return laid;
 }
 
 /** The least window that is closed, beside the square of the crown's half width: a light crown keeps its many small ones. */

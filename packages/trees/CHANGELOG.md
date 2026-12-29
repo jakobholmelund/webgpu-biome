@@ -12,6 +12,7 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 - Pacific madrone and bigleaf maple fork low into heavy limbs that carry their leaves in clumps, with air between them. Their own size is wider and on a thicker trunk.
 - A stem thins on its way up as measured ones do, for Scots pine, Norway spruce and silver birch. At 1.3 m it is as thick as asked for.
 - A tree much smaller than its species grows to a tree of its age: years follow from its height.
+- A silver birch keeps the habit of its age. Young, it is a narrow spire on light limbs; from about 14 m it grows into a grand tree round an upright leader, with strong low limbs and shoots that hang. Its limbs weigh what measured ones do.
 - A hawthorn asked for with leaves from the ground is a bush on several stems. It was a small tree on a bare trunk.
 - Perfected conifers differ from one another: each species keeps its own way of bearing its limbs.
 - Shoots of spruces, firs, Douglas fir, hemlock and larch are drawn needle by needle (realistic look, `foliage: "native"`). From a few metres off they read as smooth broad leaves before. Norway spruce's are a conifer's dark green. Trees of these species cooked before still load, and build their shoots anew as they do. A forest of them costs about what it did: a shoot has fewer triangles close to than before, and small shoots turn plainer sooner.
@@ -19,7 +20,7 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 
 ### Added
 
-- Genes `limbScatter`, `leaderNod`, `limbFan`, `lowFork`, `stemTaper`, `limbsBetween`, `leaderLimbs` and `bushShoots`. All are 0 where a code does not have them, and an older code reads as it did.
+- Genes `limbScatter`, `leaderNod`, `limbFan`, `lowFork`, `stemTaper`, `limbsBetween`, `leaderLimbs`, `bushShoots`, `weepHeight` and `limbWood`. All are 0 where a code does not have them, and an older code reads as it did.
 
 ## 0.6.1
 
