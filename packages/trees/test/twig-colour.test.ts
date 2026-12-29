@@ -116,8 +116,8 @@ test("in the realistic look a shoot's twigs have the colour and the light of the
     assert.ok(!NEAR_BLACK.test(code), `${name}: near black`);
     // (What a branch takes of the sky its crown lets in, `branchSky`: nothing else mixes these two.)
     assert.match(code, /mix\( 0\.72, 1\.0, sqrt\(/, `${name}: its branch's light`);
-    // The species' rows: 16 of four numbers each, the tenth its thin branches' colour.
-    const rows = buffers.find((b) => b.length === names.length * 16 * 4);
+    // The species' rows: 17 of four numbers each, the tenth its thin branches' colour.
+    const rows = buffers.find((b) => b.length === names.length * 17 * 4);
     assert.ok(rows, `${name} reads the species' rows`);
     names.forEach((n, i) => {
       const at = (i * 17 + 10) * 4, got = [0, 1, 2].map((k) => rows[at + k]), own = twigOf(SCAN_LOOKS[n]).color;

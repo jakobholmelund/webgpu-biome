@@ -22,7 +22,7 @@
     "webgpu-grass": "0.2.8",
     "webgpu-rocks": "0.4.0",
     "webgpu-stage": "0.2.0",
-    "webgpu-trees": "0.6.0"
+    "webgpu-trees": "0.6.1"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

@@ -14,10 +14,18 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 - A tree much smaller than its species grows to a tree of its age: years follow from its height.
 - A hawthorn asked for with leaves from the ground is a bush on several stems. It was a small tree on a bare trunk.
 - Perfected conifers differ from one another: each species keeps its own way of bearing its limbs.
+- Shoots of spruces, firs, Douglas fir, hemlock and larch are drawn needle by needle (realistic look, `foliage: "native"`). From a few metres off they read as smooth broad leaves before. Norway spruce's are a conifer's dark green. Trees of these species cooked before still load, and build their shoots anew as they do.
+- Past the near distance a Cambium tree's trunk and limbs keep the colour and the light they have close to (realistic look), with and without `midBark`. A white birch turned grey one step away, a spruce a third as light.
 
 ### Added
 
 - Genes `limbScatter`, `leaderNod`, `limbFan`, `lowFork`, `stemTaper`, `limbsBetween`, `leaderLimbs` and `bushShoots`. All are 0 where a code does not have them, and an older code reads as it did.
+
+## 0.6.1
+
+### Fixed
+
+- Far trees no longer stay without leaves and without shade where a host has its programs made beside its frames (`makePipelinesAsync` of `webgpu-stage`) and the pictures arrive before those programs do. Their pictures were taken once, empty, and never again; now they are taken again until all of them could be drawn. A program that fails for good is not waited for: only what it draws is missing.
 
 ## 0.6.0
 
