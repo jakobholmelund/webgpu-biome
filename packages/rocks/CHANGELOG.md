@@ -2,6 +2,17 @@
 
 Changes in `webgpu-rocks`, newest first. The release on npm before 0.4.0 was 0.3.1.
 
+## Unreleased
+
+### Changed
+
+- A stone under `environment.waterLevel` no longer glints: what shines there is the water's surface, over it. `environment.shineUnderWater = 1` gives the old look.
+
+### Added
+
+- `webgpu-rocks/scanned`: `world.floor(xz)` gives the ground as it is drawn, colour and height. With it a stone goes into that ground at a ragged line one to three centimetres up, with damp over it, and has no collar of litter. Without it the collar is as before, in the colour of `world.soil`.
+- `webgpu-rocks/scanned`: `world.grown(xz)`, with `world.floor`, gives how high the grass stands round a stone. Up to there the stone is darker and a little earthy, as it is among blades. Left out, nothing changes.
+
 ## 0.4.0
 
 Nothing you call has been taken away, but rocks look different.

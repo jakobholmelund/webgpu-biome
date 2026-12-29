@@ -222,7 +222,7 @@ console.log(x, z);
 ```
 
 - **Moss, lichen, leaves, wet.** Moss grows in the hollows, on what faces up and near the ground. `rocks.environment` sets how much there is of each, for all of them; a placement's `moss` sets it for one stone. Below `waterLevel` the stone is wet, with a dark band along the edge.
-- **The foot.** Leaves and earth bank up where a thing goes into the ground. `world.soil(xz, leaves)` gives your ground's own colour for that, and `bed` in a placement says how high.
+- **The foot.** Leaves and earth bank up where a thing goes into the ground. `world.soil(xz, leaves)` gives your ground's own colour for that, and `bed` in a placement says how high. `world.floor(xz)` is for a ground you can read back in the shader: give its colour and how high its bits stand, and the stone goes straight into it, with no bank.
 - **Shadows.** `rocks.setShadowPass(true)`, `rocks.update(...)`, draw your shadow map, `rocks.setShadowPass(false)`.
 - **Around them.** `scannedCover(instances, assets, area)` says which ground they take (no grass there) and where it is sheltered (ferns, darker earth). `strewScanned` and `scannedGroup` lay them out from a seed.
 - **Memory.** A thing's pictures take 11 MB on the graphics card, and some things share theirs; `pictureSize: 512` takes a quarter of that. Only the `assets` you pass are fetched.
