@@ -24,7 +24,7 @@ A water plant stands where its row's `y` says. In a scatter rule `standsAt: () =
 
 ## Species
 
-A species is plain data: its archetype or habit, size, colours, leaf form, stiffness, how far off it is drawn, and its season. `FLORA_SPECIES` has them by name, `ALL_FLORA_SPECIES` as a list, and `HERB_FLORA_SPECIES` those with a `habit`. One `createFlora` takes up to 96 (`MAX_FLORA_SPECIES`).
+A species is plain data: its archetype or habit, size, colours, leaf form, stiffness, how far off it is drawn, and its season. `FLORA_SPECIES` has them by name, `ALL_FLORA_SPECIES` the 28 of woods and heaths as a list, and `HERB_FLORA_SPECIES` the 55 others. One `createFlora` takes up to 96 (`MAX_FLORA_SPECIES`).
 
 There are seven kinds of season:
 
@@ -68,7 +68,7 @@ Lady fern, bracken, sword fern, royal fern and hart's-tongue are drawn finely wi
 
 The species with a `habit` have two compute passes and a draw of their own, which a set without them does not have. Each habit is grown in four shapes, and `seed` picks one. There are three levels of detail: modelled leaves and stems near, fewer farther off, and a few turning cards beyond. A plant a metre high changes at about 9 and 30 m with the default `lodDistance`. A stem never gets thinner than a pixel; it fades instead.
 
-A species' three colours recolour its pictures, beside those of the species its habit was made for. The canes of bramble, hazel and rose stand through the winter and lose their leaves.
+A species' three colours recolour its pictures, beside those of the species its habit was made for. The canes of bramble, hazel and rose and the green twigs of bilberry stand through the winter and lose their leaves. Bilberry, bluebell and the seven others of `FOREST_HABITS` keep dates of their own within their `season`: when they come up, flower, fruit and turn.
 
 Herbs take sun, sky, haze, wind, wetness and snow as the other plants do, and bend for people. They have only the `real` look, and no pools.
 
@@ -94,7 +94,7 @@ Deadwood, bracket fungi and what grows on trunks stay stiff. `evalFloraThingResp
 
 | For | Files | Size | To make them again, in a clone |
 | --- | --- | --- | --- |
-| Herbs | 47 sheets, `herb_*`, colour and relief | colour 512 × 512, relief 256 × 256 | `node packages/biome/tools/scans/herbs.mjs [sheet ...]` |
+| Herbs | 56 sheets, `herb_*`, colour and relief | colour 512 × 512, relief 256 × 256 | `node packages/biome/tools/scans/herbs.mjs [sheet ...]` |
 | Ferns | 15 files, `fern_*`, three a species, about 330 KB a species | 1024 × 1024, with smaller copies beside it for far off | `node packages/biome/tools/scans/ferns.mjs` (writes `src/fernOutline.ts` too) |
 | The others | 32 pictures, colour and relief | 256 × 256 | `node packages/biome/tools/scans/build.mjs --only flora` |
 

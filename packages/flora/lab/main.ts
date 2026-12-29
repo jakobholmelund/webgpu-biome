@@ -1533,6 +1533,8 @@ async function start(status: HTMLElement): Promise<void> {
       return activePickedSet?.toRecipe() ?? null;
     },
     renderer,
+    camera,
+    controls,
     labScansReady: labScansPromise,
     frame,
     settle,

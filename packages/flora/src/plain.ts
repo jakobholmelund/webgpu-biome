@@ -4,9 +4,11 @@
 
 import { HERB_CELLS, type HerbCell } from "./herbCells.ts";
 import { HERB_SETUP, HERB_SHADE, HERB_SHADES, type HerbMesh, growHerb } from "./herbs.ts";
-import { evalHerbYear, herbModel, herbTint } from "./herbLayer.ts";
+import { REDS, evalHerbYear, herbModel, herbTint } from "./herbLayer.ts";
+import { FOREST_RED } from "./herbs/forestSpecies.ts";
+import { PETAL_AGE, TWO_TONED } from "./herbs/wildSpecies.ts";
 import { readHerbSheet } from "./herbScans.ts";
-import { type V3, add, cross, dot, squared, unit } from "./herbPen.ts";
+import { BAND_TIP, SPRAY, type V3, add, cross, dot, squared, unit } from "./herbPen.ts";
 import { fernSheetOf } from "./fernPictures.ts";
 import { APART, type PlainFern, plainFern, plainFernPictures } from "./plainFern.ts";
 import { ALL_FLORA_SPECIES, type FloraSpecies, HERB_FLORA_SPECIES } from "./species.ts";
@@ -45,6 +47,8 @@ export interface PlainPlantCell {
   y: number;
   /** What its colour is multiplied by, linear. */
   tint: V3;
+  /** Of two colours: what takes the place of the blue in it, linear (TWO_TONED in herbs/wildSpecies.ts). */
+  petal?: V3;
   roughness: number;
 }
 
@@ -68,7 +72,7 @@ export interface PlainPicture { width: number; height: number; data: Uint8Array 
 /** Texels inside the edge of a cut-out's place that run on in the cut-out's own edge, so that a smaller size of the picture mixes in no other. */
 const GUTTER = 6;
 /** The thinnest a stem is made (radius, m). */
-const THINNEST = 0.0012;
+const THINNEST = [0.0004, 0.0012, 0.0012] as const;
 const CELLS = Object.values(HERB_CELLS) as HerbCell[];
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -142,21 +146,21 @@ function cellsWorn(m: HerbMesh): HerbCell[] {
   });
 }
 
-/** For each band of a mesh (a stem that turns to the eye), two ways square to it, that turn along with it. */
-function bandFrames(m: HerbMesh, isBand: (i: number) => boolean): Map<number, [V3, V3]> {
+/** For each band of a mesh (a stem that turns to the eye), two ways square to it, that turn along with it, and half its width where it is widest. */
+function bandFrames(m: HerbMesh, isBand: (i: number) => boolean): Map<number, [V3, V3, number]> {
   const root = new Map<number, number>(), find = (i: number): number => { let r = i; while (root.get(r) !== r) r = root.get(r)!; root.set(i, r); return r; };
   for (let t = 0; t < m.index.length; t += 3) {
     if (!isBand(m.index[t])) continue;
     for (let k = 0; k < 3; k++) if (!root.has(m.index[t + k])) root.set(m.index[t + k], m.index[t + k]);
     for (let k = 1; k < 3; k++) root.set(find(m.index[t + k]), find(m.index[t]));
   }
-  const strands = new Map<number, number[]>(), out = new Map<number, [V3, V3]>();
+  const strands = new Map<number, number[]>(), out = new Map<number, [V3, V3, number]>();
   for (const i of root.keys()) { const r = find(i); (strands.get(r) ?? strands.set(r, []).get(r)!).push(i); }
   const wayOf = (i: number): V3 => unit([m.normal[i * 3], m.normal[i * 3 + 1], m.normal[i * 3 + 2]]);
   for (const all of strands.values()) {
     // (Reckoned from the axis it never comes near to running along, or it would twist where it does.)
-    const axes: V3[] = [[1, 0, 0], [0, 0, 1], [0, 1, 0]], worst = axes.map((a) => Math.max(...all.map((i) => Math.abs(dot(wayOf(i), a))))), want = axes[worst.indexOf(Math.min(...worst))];
-    for (const i of all) { const way = wayOf(i), a = squared(way, want); out.set(i, [a, cross(way, a)]); }
+    const axes: V3[] = [[1, 0, 0], [0, 0, 1], [0, 1, 0]], worst = axes.map((a) => Math.max(...all.map((i) => Math.abs(dot(wayOf(i), a))))), want = axes[worst.indexOf(Math.min(...worst))], widest = Math.max(...all.map((i) => Math.abs(m.part[i * 4 + 3])));
+    for (const i of all) { const way = wayOf(i), a = squared(way, want); out.set(i, [a, cross(way, a), widest]); }
   }
   return out;
 }
@@ -169,33 +173,34 @@ export function plainPlant(species: FloraSpecies, { seed = 1, day = bestDayOf(sp
   const model = herbModel(habit) ?? species, year = evalHerbYear(species, day), S = HERB_SHADE;
   const wide = (species.radius / model.radius) * year.scale * size, tall = (species.height / model.height) * year.scale * size, top = Math.max(0.01, model.height * tall);
   const leafTint = herbTint(species.foliageColor, model.foliageColor), stemTint = herbTint(species.baseColor, model.baseColor), headTint = herbTint(species.accentColor, model.accentColor);
-  const bloom = species.accentShare > 0 ? year.bloom : 0, young = smooth(0.3, 0.6, model.height);
+  const bloom = species.accentShare > 0 ? year.bloom : 0, young = smooth(0.3, 0.6, model.height), red = FOREST_RED.has(habit), twoToned = TWO_TONED.has(habit), HEADS: readonly number[] = [S.flower, S.heart, S.fruit, S.seed];
 
   /** What the cut-out's colour is multiplied by at a vertex, on the leaf's upper side or its lower. */
   const colourAt = (shade: number, own: number, open: number, y: number, mean: V3, dead: number, under: boolean): V3 => {
     const isLeaf = shade === S.leaf, isStem = shade === S.stem || shade === S.skin, isFlower = shade === S.flower;
     const high = Math.min(1.1, Math.max(0, y / Math.max(model.height, 0.05)));
-    let tint: V3 = isLeaf || shade === S.water || shade === S.spine || shade === S.wool || shade === S.flesh ? leafTint : isStem ? stemTint : headTint;
+    let tint: V3 = isLeaf || shade === S.water || shade === S.spine || shade === S.wool || shade === S.flesh ? leafTint : isStem ? stemTint : twoToned ? [1, 1, 1] : headTint;
     if (isLeaf) tint = times(tint, blend([1, 1, 1], blend([0.76, 0.82, 0.96], [1.34, 1.26, 0.92], smooth(0.1, 1, high)), young));
     const shift = (own - 0.5) * 0.9;
-    tint = times(tint, blend([1, 1, 1], shift > 0 ? [1.32, 1.18, 0.86] : [0.72, 0.82, 0.98], Math.min(1, Math.abs(shift) * 1.5 * (isFlower ? 0.25 : 1))));
+    if (twoToned && isFlower) tint = times(tint, blend(PETAL_AGE.old as unknown as V3, [1, 1, 1], smooth(0, PETAL_AGE.faded, own)));
+    else tint = times(tint, blend([1, 1, 1], shift > 0 ? [1.32, 1.18, 0.86] : [0.72, 0.82, 0.98], Math.min(1, Math.abs(shift) * 1.5 * (isFlower ? 0.25 : 1))));
     // (Yellowing, and a leaf's paler lower side, go by how light the picture is: by its mean, here.)
     let c = times(mean, tint);
-    const turned = Math.min(0.92, Math.max(0, year.autumn * 1.5 - own * 0.5)) * (isLeaf || isStem || shade === S.water ? 1 : 0.5), L = lightOf(c);
-    c = blend(c, own > 0.55 ? [1.75 * L, 1.05 * L, 0.24 * L] : [1.5 * L, 0.86 * L, 0.34 * L], turned);
-    if (under && isLeaf) { const l = lightOf(c); c = blend(c, [1.05 * l, 1.25 * l, 0.82 * l], 0.4 * (1 - dead)); }
+    const turned = Math.min(0.92, Math.max(0, year.autumn * 1.5 - own * 0.5)) * (isStem && red ? 0.25 : isLeaf || isStem || shade === S.water ? 1 : 0.5), L = lightOf(c), to = red ? REDS[own > 0.55 ? 0 : 1] : own > 0.55 ? [1.75, 1.05, 0.24] : [1.5, 0.86, 0.34];
+    c = blend(c, [to[0] * L, to[1] * L, to[2] * L], turned);
+    if (under && isLeaf) { const l = lightOf(c); c = blend(c, [1.05 * l, 1.25 * l, 0.82 * l], 0.4 * (1 - dead) * (red ? 1 - 0.8 * year.autumn : 1)); }
     const deep = Math.max(0.12, open) ** 0.8;
     return [0, 1, 2].map((k) => (c[k] / Math.max(1e-4, mean[k])) * deep) as V3;
   };
 
-  const raw = growHerb(habit, seed).map((m) => {
+  const raw = growHerb(habit, seed).map((m, level) => {
     const worn = cellsWorn(m), setupOf = (i: number) => Math.floor(m.part[i * 4] / HERB_SHADES + 0.01), shadeOf = (i: number) => m.part[i * 4] % HERB_SHADES;
     const frames = bandFrames(m, (i) => setupOf(i) === HERB_SETUP.band), loosest = Math.max(1e-6, ...m.sway.filter((_, i) => i % 2 === 0).map(Math.abs));
     const share: Record<number, number> = { [S.leaf]: year.leaf, [S.flower]: bloom, [S.heart]: bloom, [S.fruit]: year.fruit, [S.seed]: year.autumn };
     const there = (i: number) => (share[shadeOf(i)] ?? 1) * 1.02 > m.part[i * 4 + 1] * 0.98 + 0.02;
     const out = { position: [] as number[], normal: [] as number[], color: [] as number[], sway: [] as number[], flutter: [] as number[], from: [] as number[], under: [] as boolean[], index: [] as number[] };
     const put = (i: number, p: V3, n: V3, under: boolean): number => {
-      const shade = shadeOf(i), own = m.part[i * 4 + 1], w = m.part[i * 4 + 3], dead = setupOf(i) === HERB_SETUP.plain && w > 0.99 ? Math.min(1, w - 1) : 0;
+      const shade = shadeOf(i), own = m.part[i * 4 + 1], w = m.part[i * 4 + 3], dead = setupOf(i) === HERB_SETUP.plain && w > 0.99 ? Math.min(1, w < SPRAY ? w - 1 : w - SPRAY) : 0;
       out.position.push(...p); out.normal.push(...n);
       out.color.push(...colourAt(shade, own, m.part[i * 4 + 2], p[1] / tall, worn[i].mean as unknown as V3, dead, under));
       out.sway.push(Math.min(1, Math.max(0, p[1] / top)), 0); out.flutter.push(Math.min(1, Math.max(0, own)), Math.min(1, Math.abs(m.sway[i * 2]) / loosest));
@@ -216,10 +221,11 @@ export function plainPlant(species: FloraSpecies, { seed = 1, day = bestDayOf(sp
       const at = tri.map((i): V3 => [m.position[i * 3] * wide, m.position[i * 3 + 1] * tall, m.position[i * 3 + 2] * wide]), nor = tri.map((i): V3 => [m.normal[i * 3], m.normal[i * 3 + 1], m.normal[i * 3 + 2]]);
       const setup = setupOf(tri[0]);
       if (setup === HERB_SETUP.band) {
-        // A stem of three sides, as wide to the eye, on the whole, as the band is.
-        for (let side = 0; side < 3; side++) {
-          const n = tri.map((i): V3 => { const [a, b] = frames.get(i)!, q = ((side + (m.part[i * 4 + 3] < 0 ? 0 : 1)) * Math.PI * 2) / 3; return unit([0, 1, 2].map((k) => a[k] * Math.cos(q) + b[k] * Math.sin(q)) as V3); });
-          lay(face(tri, tri.map((i, k) => add(at[k], n[k], Math.max(THINNEST, Math.abs(m.part[i * 4 + 3]) * wide) * 1.2)), n), `b${side}`);
+        // A stem of three sides, or near by of five if it is no thread: as wide to the eye, on the whole, as the band is.
+        const sides = level === 0 && frames.get(tri[0])![2] * wide > 0.0016 ? 5 : 3, fair = sides > 3 ? 1.05 : 1.2;
+        for (let side = 0; side < sides; side++) {
+          const n = tri.map((i): V3 => { const [a, b] = frames.get(i)!, w = m.part[i * 4 + 3], q = ((side + (Math.abs(w) < BAND_TIP * 1.5 ? 0.5 : w < 0 ? 0 : 1)) * Math.PI * 2) / sides; return unit([0, 1, 2].map((k) => a[k] * Math.cos(q) + b[k] * Math.sin(q)) as V3); });
+          lay(face(tri, tri.map((i, k) => { const w = Math.abs(m.part[i * 4 + 3]); return add(at[k], n[k], w < BAND_TIP * 1.5 ? 0 : Math.max(THINNEST[level], w * wide) * fair); }), n), `b${side}`);
         }
       } else if (setup === HERB_SETUP.card) {
         // A picture that turns to the eye: two that cross, each seen from both sides, lit as the round thing they stand for.
@@ -240,14 +246,15 @@ export function plainPlant(species: FloraSpecies, { seed = 1, day = bestDayOf(sp
   });
 
   // Each picture once, as light as the lightest that wears it; the vertices hold how much darker each of the others is.
-  const used = [...new Set(raw.flatMap((r) => r.out.from.map((i) => r.worn[i])))], tint = new Map<HerbCell, V3>(used.map((c) => [c, [1e-3, 1e-3, 1e-3]])), rough = new Map<HerbCell, number>(used.map((c) => [c, 1]));
+  const used = [...new Set(raw.flatMap((r) => r.out.from.map((i) => r.worn[i])))], tint = new Map<HerbCell, V3>(used.map((c) => [c, [1e-3, 1e-3, 1e-3]])), rough = new Map<HerbCell, number>(used.map((c) => [c, 1])), petals = new Set<HerbCell>();
   for (const { out, m, worn } of raw) out.from.forEach((i, v) => {
     const c = worn[i], most = tint.get(c)!, w = m.part[i * 4 + 3], waxy = Math.floor(m.part[i * 4] / HERB_SHADES + 0.01) === HERB_SETUP.plain && w < 0 ? Math.min(1, -w) : 0;
     // (By the upper sides alone: a reader that leaves the vertices' colour out then still has the plant's own.)
     if (!out.under[v]) for (let k = 0; k < 3; k++) most[k] = Math.max(most[k], out.color[v * 3 + k]);
+    if (twoToned && HEADS.includes(m.part[i * 4] % HERB_SHADES)) petals.add(c);
     rough.set(c, Math.min(rough.get(c)!, roughnessOf(m.part[i * 4] % HERB_SHADES, waxy)));
   });
-  const packed = packCells(used), cells = used.map((cell, i): PlainPlantCell => ({ cell, ...packed.at[i], tint: tint.get(cell)!, roughness: rough.get(cell)! }));
+  const packed = packCells(used), cells = used.map((cell, i): PlainPlantCell => ({ cell, ...packed.at[i], tint: tint.get(cell)!, ...(petals.has(cell) ? { petal: headTint } : {}), roughness: rough.get(cell)! }));
   const placed = new Map(cells.map((c) => [c.cell, c]));
   const levels = raw.map(({ out, m, worn }): PlainPlantLevel => {
     const uv = new Float32Array(out.from.length * 2), color = Float32Array.from(out.color);
@@ -278,7 +285,7 @@ export async function plainPlantPictures(plant: PlainPlant, readFrom?: (sheet: s
   const { width, height } = plant, blank = (fill: readonly number[]): PlainPicture => { const data = new Uint8Array(width * height * 4); for (let i = 0; i < data.length; i++) data[i] = fill[i % 4]; return { width, height, data }; };
   const color = blank([90, 100, 60, 0]), normal = blank([128, 128, 255, 255]), surface = blank([255, 204, 0, 255]);
   const sheets = new Map(await Promise.all([...new Set(plant.cells.map((c) => c.cell.sheet))].map(async (s) => [s, await read(s)] as const)));
-  for (const { cell, x, y, tint, roughness } of plant.cells) {
+  for (const { cell, x, y, tint, petal, roughness } of plant.cells) {
     const { colour, bumps } = sheets.get(cell.sheet)!, { w, h } = cell, own = new Float32Array(w * h * 3), alpha = new Uint8Array(w * h), known = new Uint8Array(w * h);
     let solid = 0;
     const mean = [0, 0, 0];
@@ -287,7 +294,9 @@ export async function plainPlantPictures(plant: PlainPlant, readFrom?: (sheet: s
       alpha[o] = colour[from + 3];
       if (alpha[o] < 40) continue;
       known[o] = 1; solid++;
-      for (let k = 0; k < 3; k++) mean[k] += (own[o * 3 + k] = linear[colour[from + k]] * tint[k]);
+      const own3 = [linear[colour[from]], linear[colour[from + 1]], linear[colour[from + 2]]], blue = petal ? Math.max(0, own3[2] - Math.max(own3[0], own3[1])) : 0;
+      if (petal) { own3[2] -= blue; for (let k = 0; k < 3; k++) own3[k] += blue * petal[k]; }
+      for (let k = 0; k < 3; k++) mean[k] += (own[o * 3 + k] = own3[k] * tint[k]);
     }
     // (What is cut away takes its neighbours' colour, or a dark rim would show where a smaller picture mixes the two.)
     for (let pass = 0; pass < 6; pass++) {

@@ -212,9 +212,9 @@ test("all 7 flora archetypes support seeded variants, form shapes, and low-poly 
   }
 
   for (const [arch, forms] of [
-    ["cushion", [0, 1, 2]],
-    ["rosette", [0, 1, 2, 3, 4, 5, 6]],
-    ["forb", [0, 1, 2, 3, 4, 5]],
+    ["cushion", [0]],
+    ["rosette", [0, 1, 2, 3, 4, 5]],
+    ["forb", [0]],
     ["fungi", [0, 1, 2, 3]],
     ["deadwood", [0]],
     ["bracket", [0, 1, 2]],
@@ -260,9 +260,9 @@ test("all 7 flora archetypes support seeded variants, form shapes, and low-poly 
 
 test("all 4 quality tiers scale triangles monotonically and bake valid aFloraAo + bent normals", () => {
   const formSpecs = [
-    ["cushion", [0, 1, 2]],
-    ["rosette", [0, 1, 2, 3, 4, 5, 6]],
-    ["forb", [0, 1, 2, 3, 4, 5]],
+    ["cushion", [0]],
+    ["rosette", [0, 1, 2, 3, 4, 5]],
+    ["forb", [0]],
     ["fungi", [0, 1, 2, 3]],
     ["deadwood", [0]],
     ["bracket", [0, 1, 2]],
@@ -303,4 +303,18 @@ test("all 4 quality tiers scale triangles monotonically and bake valid aFloraAo 
       `expected ${FLORA_QUALITY_TIERS[i]} (${tierSums[i]}) > ${FLORA_QUALITY_TIERS[i - 1]} (${tierSums[i - 1]})`,
     );
   }
+});
+
+test("a kind keeps to its colonies, and stands between them only as evenly as its rule says", () => {
+  const species = [FLORA_SPECIES.oxeyeDaisy], sampleAt = (x: number, z: number) => ({ x, z, height: 0, slopeDeg: 0, moisture: 0.5, soilPh: 0.6, fertility: 0.5, exposure: 0.5, shelter: 0, litter: 0, coniferShare: 0, mycorrhiza: 0 });
+  // How many squares of 2 m have none, in a meadow of 40 m.
+  const bare = (even?: number) => {
+    const { instances, count } = scatterFlora({ x0: 0, z0: 0, width: 40, depth: 40, maxInstances: 20000, species, rules: [{ speciesIndex: 0, spacing: 0.45, colonyRadius: 3.4, suitability: () => 1, ...(even !== undefined && { even: () => even }) }], sampleAt }), seen = new Set<number>();
+    for (let k = 0; k < count; k++) seen.add(Math.floor(instances[k * FLORA_STRIDE] / 2) + 20 * Math.floor(instances[k * FLORA_STRIDE + 2] / 2));
+    return { empty: 400 - seen.size, count };
+  };
+  const asIs = bare(), none = bare(0), some = bare(0.4), all = bare(1);
+  assert.deepEqual(none, asIs);
+  assert.ok(asIs.empty > 20 && some.empty === 0 && all.empty === 0, `${asIs.empty}, ${some.empty}, ${all.empty}`);
+  assert.ok(asIs.count < some.count && some.count < all.count);
 });

@@ -38,7 +38,7 @@ export const DRY_CELLS = {
   "bellAloe": {"sheet":"dryBlooms","x":0,"y":0,"w":64,"h":128,"aspect":0.227,"mean":[0.6651,0.1685,0.0922]},
   "stalkAloe": {"sheet":"dryBlooms","x":64,"y":0,"w":64,"h":128,"aspect":4.838,"mean":[0.1676,0.0948,0.09]},
   "headAloe": {"sheet":"dryBlooms","x":128,"y":0,"w":128,"h":128,"aspect":0.931,"mean":[0.604,0.2176,0.1464]},
-  "woolBarrel": {"sheet":"dryBlooms","x":384,"y":64,"w":64,"h":64,"aspect":0.578,"mean":[0.4313,0.3652,0.2659]},
+  "woolBarrel": {"sheet":"dryBlooms","x":384,"y":64,"w":64,"h":64,"aspect":0.578,"mean":[0.2588,0.1943,0.1254]},
   "stalkGreen": {"sheet":"dryBlooms","x":448,"y":0,"w":32,"h":128,"aspect":0.084,"mean":[0.2139,0.2364,0.1319]},
   "stalkDry": {"sheet":"dryBlooms","x":480,"y":0,"w":32,"h":128,"aspect":0.084,"mean":[0.2726,0.2092,0.1252]},
   "spraySageA": {"sheet":"drySage","x":0,"y":256,"w":256,"h":256,"aspect":1,"mean":[0.2887,0.3015,0.2491]},

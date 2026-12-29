@@ -5,7 +5,6 @@
 import type * as THREE from "three/webgpu";
 import {
   type MeshBuilder,
-  addCuppedBlossom,
   addQuad,
   createBuilder,
   finalizeGeometry,
@@ -615,7 +614,7 @@ export function addFernPinnaeAlongSpine(
 
 /**
  * Add 3 individual 3D `V`-folded obcordate heart leaflets around petiole apex `(tipX, tipY, tipZ)`.
- * Shared by `woodSorrel` (`partKind = 0`) and `nurseLog` dorsal colonizer shamrocks (`partKind = 3, cohort = 3`).
+ * The shamrocks on a `nurseLog`'s back (`partKind = 3, cohort = 3`), and those of a sorrel grown from a pool (`grow.ts`).
  */
 export function addSorrelCluster(
   b: FloraMeshBuilderLike,
@@ -674,23 +673,19 @@ export function addSorrelCluster(
 }
 
 /**
- * Cushion (`heather`, `bellHeather`, `crowberry` form 0, `cistusScrub` form 1, `bilberry` form 2):
+ * Cushion (`heather`, `bellHeather`):
  * Gnarled multi-order 3D woody skeletons + dead grey lower twigs (`partKind = 0`), compact 3D
  * branch-borne shoot clusters (`partKind = 1`) with discrete 3D hanging ericoid urn florets
- * (`cohort = 3`), cupped 5-petal Cistus flowers & pointed buds (`partKind = 2`), and berries (`partKind = 3`).
+ * (`cohort = 3`).
  */
 export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.BufferGeometry {
   const variant = Math.max(0, Math.floor(opts.variant ?? 0));
   const tier = opts.tier ?? 0;
-  const form = opts.form ?? 0;
   const quality = opts.quality ?? "high";
   const qIdx = qualityIndex(quality);
   const azOff = jitter(variant, 1) * 0.85;
-  const cistus = form === 1;
-  const bilberry = form === 2;
-  const loose = form >= 1;
-  const yAspect = cistus ? 0.875 : bilberry ? 0.692 : 0.677;
-  const b = createBuilder(yAspect, 1, "cushion", form, tier, quality);
+  const yAspect = 0.677;
+  const b = createBuilder(yAspect, 1, "cushion", 0, tier, quality);
 
   if (tier === 1) {
     const cards = 4;
@@ -698,22 +693,13 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
       const ang = (k / cards) * Math.PI * 2 + azOff;
       const dx = Math.cos(ang);
       const dz = Math.sin(ang);
-      // Bilberry is vase-shaped (narrow woody base, airy bright leafy crown); other cushions are mounded.
-      const baseScale = bilberry ? 0.30 : loose ? 0.56 : 0.64;
-      const topScale = bilberry ? 0.56 : loose ? 0.44 : 0.50;
-      const rx0 = -dz * baseScale;
-      const rz0 = dx * baseScale;
-      const rx1 = -dz * topScale;
-      const rz1 = dx * topScale;
-      const topH = (bilberry ? 0.80 : loose ? 0.88 : 0.72) + jitter(variant, 10 + k) * 0.08;
-      const baseOcc = bilberry ? 0.38 : 0.375;
-      const topOcc = bilberry ? 0.65 : 0.875;
-      const nyBase = bilberry ? 0.78 : 0.94;
-      const nyTop = bilberry ? 0.80 : 0.86;
-      const i0 = pushVertex(b, -rx0, 0.08 * (bilberry ? 1 : 0), -rz0, dx * 0.45, nyBase, dz * 0.45, 0, 0, 1, baseOcc);
-      const i1 = pushVertex(b, rx0, 0.08 * (bilberry ? 1 : 0), rz0, dx * 0.45, nyBase, dz * 0.45, 1, 0, 1, baseOcc);
-      const i2 = pushVertex(b, -rx1 + dx * 0.14, topH, -rz1 + dz * 0.14, dx * 0.48, nyTop, dz * 0.48, 0, 1, 1, topOcc);
-      const i3 = pushVertex(b, rx1 + dx * 0.14, topH, rz1 + dz * 0.14, dx * 0.48, nyTop, dz * 0.48, 1, 1, 1, topOcc);
+      const rx = -dz * 0.64;
+      const rz = dx * 0.64;
+      const topH = 0.72 + jitter(variant, 10 + k) * 0.08;
+      const i0 = pushVertex(b, -rx, 0, -rz, dx * 0.35, 0.94, dz * 0.35, 0, 0, 1, 0.375);
+      const i1 = pushVertex(b, rx, 0, rz, dx * 0.35, 0.94, dz * 0.35, 1, 0, 1, 0.375);
+      const i2 = pushVertex(b, -rx * 0.72 + dx * 0.16, topH, -rz * 0.72 + dz * 0.16, dx * 0.5, 0.86, dz * 0.5, 0, 1, 1, 0.875);
+      const i3 = pushVertex(b, rx * 0.72 + dx * 0.16, topH, rz * 0.72 + dz * 0.16, dx * 0.5, 0.86, dz * 0.5, 1, 1, 1, 0.875);
       setVertexSkin(b, i0, 0, 0, 0, k, 0, 0);
       setVertexSkin(b, i1, 0, 0, 0, k, 0, 0);
       setVertexSkin(b, i2, 0, 0, 0, k, 0.95, 0.8);
@@ -775,9 +761,8 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
   };
 
   // Gnarled multi-order 3D woody skeleton (`partKind = 0`) + exposed dead silver-grey lower twigs (`cohort = 2`).
-  const stemCount = bilberry ? [10, 14, 18, 24][qIdx] : [8, 12, 16, 20][qIdx];
+  const stemCount = [8, 12, 16, 20][qIdx];
   const twigNodes: TwigNode[] = [];
-  const twigTipPts: { x: number; y: number; z: number; az: number; r: number }[] = [];
   for (let st = 0; st < stemCount; st++) {
     const h01 = hash01(st * 37 + variant * 11);
     const h02 = hash01(st * 73 + variant * 19);
@@ -789,30 +774,25 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
     const rootR = 0.03 + (st % 4) * 0.038;
     const sx = ca * rootR + px * (h02 - 0.5) * 0.04;
     const sz = sa * rootR + pz * (h02 - 0.5) * 0.04;
-    const reach = bilberry ? 0.42 + (st % 3) * 0.09 : cistus ? 0.40 + (st % 3) * 0.07 : 0.38 + (st % 3) * 0.08;
-    const topY = bilberry ? 0.54 + (st % 3) * 0.12 : cistus ? 0.48 + (st % 3) * 0.08 : 0.34 + (st % 3) * 0.10;
+    const reach = 0.38 + (st % 3) * 0.08;
+    const topY = 0.34 + (st % 3) * 0.10;
     const ch = st % 4;
-    const zig = (st % 2 === 0 ? 1 : -1) * (bilberry ? 0.08 : 0.065);
+    const zig = (st % 2 === 0 ? 1 : -1) * 0.065;
     const mx = sx + ca * reach * 0.46 + px * zig;
     const mz = sz + sa * reach * 0.46 + pz * zig;
     const my = 0.06 + topY * 0.48;
     const txTop = sx + ca * reach - px * zig * 0.3;
     const tzTop = sz + sa * reach - pz * zig * 0.3;
 
-    const deadBasal = !bilberry && st % 4 === 3;
+    const deadBasal = st % 4 === 3;
     const stemPIdx = deadBasal ? 20 + (st % 8) + 0.5 : (st % 8) + 0.5;
     pushWoodSegment([sx, -0.02, sz], [mx, my, mz], 0.017, 0.012, stemPIdx, sx, sz, ch, 0.0, 0.28);
     pushWoodSegment([mx, my, mz], [txTop, topY, tzTop], 0.012, 0.007, stemPIdx, sx, sz, ch, 0.28, 0.55);
-
-    if (bilberry) {
-      twigTipPts.push({ x: mx, y: my, z: mz, az: az + (st % 2 === 0 ? 0.55 : -0.55), r: reach * 0.52 });
-      twigTipPts.push({ x: txTop, y: topY, z: tzTop, az, r: reach });
-    }
     twigNodes.push({ x: mx, y: my, z: mz, dx: ca, dy: 0.7, dz: sa, az, rFrac: 0.45, isUpper: false });
     twigNodes.push({ x: txTop, y: topY, z: tzTop, dx: ca * 0.7, dy: 0.85, dz: sa * 0.7, az, rFrac: 0.85, isUpper: true });
 
     // Forked secondary & tertiary branchlets (`qIdx >= 0`) breaking up any flat hub structure.
-    const forks = bilberry ? (qIdx >= 1 ? 2 : 1) : qIdx >= 1 ? 2 : 1;
+    const forks = qIdx >= 1 ? 2 : 1;
     for (let fk = 0; fk < forks; fk++) {
       const side = fk === 0 ? (st % 2 === 0 ? -1 : 1) : st % 2 === 0 ? 1 : -1;
       const fAz = az + side * (0.48 + 0.24 * h02);
@@ -822,7 +802,7 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
       const fY = my + topY * (0.34 + fk * 0.14);
       const fxEnd = mx + fca * fLen;
       const fzEnd = mz + fsa * fLen;
-      const forkDead = !bilberry && ((st + fk) % 5 === 4);
+      const forkDead = ((st + fk) % 5 === 4);
       const forkPIdx = forkDead ? 20 + (st % 8) + 0.5 : (st % 8) + 0.5;
       pushWoodSegment([mx, my, mz], [fxEnd, fY, fzEnd], 0.010, 0.0055, forkPIdx, sx, sz, ch, 0.28, 0.62);
       if (!forkDead) {
@@ -834,121 +814,15 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
 
   const mjx = jitter(variant, 2) * 0.06;
   const mjz = jitter(variant, 3) * 0.06;
-  const mounds: [number, number, number][] = loose
-    ? [
-        [mjx, mjz, 1.0],
-        [0.26 - mjx, 0.14 + mjz, 0.88],
-        [-0.24 + mjz, 0.2 - mjx, 0.84],
-        [0.06 + mjz, -0.22 + mjx, 0.8],
-      ]
-    : [
+  const mounds: [number, number, number][] = [
         [mjx, mjz, 1.0],
         [0.21 - mjx, 0.13 + mjz, 0.9],
         [-0.2 + mjz, 0.16 - mjx, 0.86],
         [0.04 + mjz, -0.2 + mjx, 0.82],
       ];
 
-  if (bilberry) {
-    const leafPairs = [28, 44, 68, 108][qIdx];
-    const singleLeafMode = qIdx >= 2;
-    for (let k = 0; k < leafPairs; k++) {
-      const mound = mounds[k % 4];
-      const stemIdx = k % stemCount;
-      const h01 = hash01(k * 43 + variant * 19);
-      const h02 = hash01(k * 71 + variant * 31);
-      const az = stemIdx * 2.399963 + 0.35 + azOff * 0.5 + (k % 2 === 0 ? 0.38 : -0.38);
-      const tAlong = 0.22 + 0.72 * ((Math.floor(k / stemCount) + h01 * 0.45) / Math.max(1, Math.ceil(leafPairs / stemCount)));
-      const reach = (0.14 + 0.54 * tAlong) * mound[2];
-      const bx = mound[0] * 0.45 + Math.cos(az) * reach * 0.65;
-      const bz = mound[1] * 0.45 + Math.sin(az) * reach * 0.65;
-      const by = 0.14 + tAlong * 0.68 * mound[2];
-      const leafAz = az + (k % 2 === 0 ? 0.68 : -0.68) + (h02 - 0.5) * 0.42;
-      const dx = Math.cos(leafAz);
-      const dz = Math.sin(leafAz);
-      const rx = -dz;
-      const rz = dx;
-      const occ = tAlong < 0.4 ? 0.375 : tAlong < 0.7 ? 0.625 : 0.875;
-      const cohort = tAlong < 0.30 && k % 3 === 0 ? 2 : tAlong > 0.86 && k % 4 === 0 ? 1 : 0;
-      const ch = k % 8;
-
-      if (singleLeafMode && k >= 12) {
-        const cropCode = cohort * 10 + 2 + (k % 2) + occ;
-        const len = 0.175 * (0.82 + 0.34 * h01);
-        const hw = 0.088 * (0.85 + 0.30 * h01);
-        const pitchLift = (-0.03 + 0.16 * h02) / yAspect;
-        const roll = (k % 2 === 0 ? 1 : -1) * (0.018 + 0.024 * h01);
-        const mX = bx + dx * len * 0.50;
-        const mZ = bz + dz * len * 0.50;
-        const mY = by + pitchLift * 0.55;
-        const tX = bx + dx * len;
-        const tZ = bz + dz * len;
-        const tY = by + pitchLift;
-        const i0 = pushVertex(b, bx - rx * hw * 0.24, by, bz - rz * hw * 0.24, dx * 0.2, 0.98, dz * 0.2, 0.38, 0.02, 1, cropCode);
-        const i1 = pushVertex(b, bx + rx * hw * 0.24, by, bz + rz * hw * 0.24, dx * 0.2, 0.98, dz * 0.2, 0.62, 0.02, 1, cropCode);
-        const i2 = pushVertex(b, mX - rx * hw, mY + (0.014 - roll) / yAspect, mZ - rz * hw, dx * 0.22 - rx * 0.35, 0.92, dz * 0.22 - rz * 0.35, 0.04, 0.50, 1, cropCode);
-        const i3 = pushVertex(b, mX, mY, mZ, dx * 0.2, 0.98, dz * 0.2, 0.5, 0.50, 1, cropCode);
-        const i4 = pushVertex(b, mX + rx * hw, mY + (0.014 + roll) / yAspect, mZ + rz * hw, dx * 0.22 + rx * 0.35, 0.92, dz * 0.22 + rz * 0.35, 0.96, 0.50, 1, cropCode);
-        const i5 = pushVertex(b, tX, tY, tZ, dx * 0.38, 0.91, dz * 0.38, 0.5, 0.96, 1, cropCode);
-        setVertexSkin(b, i0, bx, by * 0.3, bz, ch, tAlong * 0.45, 0.1);
-        setVertexSkin(b, i1, bx, by * 0.3, bz, ch, tAlong * 0.45, 0.1);
-        setVertexSkin(b, i2, bx, by * 0.3, bz, ch, tAlong * 0.72, 0.65);
-        setVertexSkin(b, i3, bx, by * 0.3, bz, ch, tAlong * 0.72, 0.2);
-        setVertexSkin(b, i4, bx, by * 0.3, bz, ch, tAlong * 0.72, 0.65);
-        setVertexSkin(b, i5, bx, by * 0.3, bz, ch, Math.min(1, tAlong * 0.88), 0.95);
-        b.indices.push(i0, i1, i3, i0, i3, i2, i1, i4, i3, i2, i3, i5, i3, i4, i5);
-      } else {
-        const cropCode = cohort * 10 + occ;
-        const len = 0.28 * (0.85 + 0.3 * h01);
-        const hw = 0.128 * (0.88 + 0.24 * h01);
-        const mX = bx + dx * len * 0.52;
-        const mZ = bz + dz * len * 0.52;
-        const mY = by + 0.055;
-        const tX = bx + dx * len;
-        const tZ = bz + dz * len;
-        const tY = by + 0.025;
-        const i0 = pushVertex(b, bx - rx * hw * 0.28, by, bz - rz * hw * 0.28, dx * 0.2, 0.98, dz * 0.2, 0.36, 0.0, 1, cropCode);
-        const i1 = pushVertex(b, bx + rx * hw * 0.28, by, bz + rz * hw * 0.28, dx * 0.2, 0.98, dz * 0.2, 0.64, 0.0, 1, cropCode);
-        const i2 = pushVertex(b, mX - rx * hw, mY + 0.014, mZ - rz * hw, dx * 0.25 - rx * 0.3, 0.92, dz * 0.25 - rz * 0.3, 0.0, 0.52, 1, cropCode);
-        const i3 = pushVertex(b, mX, mY, mZ, dx * 0.2, 0.98, dz * 0.2, 0.5, 0.52, 1, cropCode);
-        const i4 = pushVertex(b, mX + rx * hw, mY + 0.014, mZ + rz * hw, dx * 0.25 + rx * 0.3, 0.92, dz * 0.25 + rz * 0.3, 1.0, 0.52, 1, cropCode);
-        const i5 = pushVertex(b, tX, tY, tZ, dx * 0.4, 0.9, dz * 0.4, 0.5, 1.0, 1, cropCode);
-        setVertexSkin(b, i0, bx, by * 0.3, bz, ch, tAlong * 0.4, 0.1);
-        setVertexSkin(b, i1, bx, by * 0.3, bz, ch, tAlong * 0.4, 0.1);
-        setVertexSkin(b, i2, bx, by * 0.3, bz, ch, tAlong * 0.7, 0.65);
-        setVertexSkin(b, i3, bx, by * 0.3, bz, ch, tAlong * 0.7, 0.2);
-        setVertexSkin(b, i4, bx, by * 0.3, bz, ch, tAlong * 0.7, 0.65);
-        setVertexSkin(b, i5, bx, by * 0.3, bz, ch, Math.min(1, tAlong * 0.85), 0.95);
-        b.indices.push(i0, i1, i3, i0, i3, i2, i1, i4, i3, i2, i3, i5, i3, i4, i5);
-      }
-    }
-    const berryCount = [10, 14, 18, 24][qIdx];
-    for (let br = 0; br < berryCount; br++) {
-      const h01 = hash01(br * 67 + variant * 29);
-      const anchor = twigTipPts.length > 0 ? twigTipPts[(br * 3) % twigTipPts.length] : null;
-      const ang = anchor ? anchor.az + (br % 2 === 0 ? 0.5 : -0.5) : br * 2.399963 + 0.55 + azOff;
-      const dist = anchor ? anchor.r * (0.72 + 0.22 * h01) : 0.22 + 0.38 * ((br % 4) / 3);
-      const ax = anchor ? anchor.x * 0.82 + Math.cos(ang) * 0.06 : Math.cos(ang) * dist;
-      const az = anchor ? anchor.z * 0.82 + Math.sin(ang) * 0.06 : Math.sin(ang) * dist;
-      const ay = anchor ? anchor.y : 0.26 + h01 * 0.34;
-      const bx = ax + Math.cos(ang) * 0.032;
-      const bz = az + Math.sin(ang) * 0.032;
-      const by = Math.max(0.10, ay - 0.042 / yAspect);
-      const px = -Math.sin(ang) * 0.004;
-      const pz = Math.cos(ang) * 0.004;
-      const p0 = pushVertex(b, ax - px, ay, az - pz, Math.cos(ang), 0.4, Math.sin(ang), 0.45, 0.2, 0, 0.75);
-      const p1 = pushVertex(b, ax + px, ay, az + pz, Math.cos(ang), 0.4, Math.sin(ang), 0.55, 0.2, 0, 0.75);
-      const p2 = pushVertex(b, bx - px, by, bz - pz, Math.cos(ang), 0.4, Math.sin(ang), 0.45, 0.4, 0, 0.75);
-      const p3 = pushVertex(b, bx + px, by, bz + pz, Math.cos(ang), 0.4, Math.sin(ang), 0.55, 0.4, 0, 0.75);
-      for (const vi of [p0, p1, p2, p3]) setVertexSkin(b, vi, ax, ay * 0.3, az, br % 8, 0.52, 0.1);
-      b.indices.push(p0, p1, p2, p1, p3, p2);
-      const rad = 0.025 + h01 * 0.006;
-      addEllipsoidOrb(b, bx, by, bz, rad, (rad * 0.94) / yAspect, rad, 3, 0.875, qIdx >= 2 ? 4 : 3, qIdx >= 2 ? 7 : 6, br % 8, 0.58);
-    }
-    return finalizeGeometry(b);
-  }
-
-  // `heather`/`bellHeather`/`crowberry` (`form 0`) or `cistusScrub` (`form 1`): compact branch-borne 3D clusters + discrete 3D hanging urns
-  const cards = cistus ? [54, 74, 96, 134][qIdx] : [52, 76, 102, 144][qIdx];
+  // `heather`/`bellHeather`: compact branch-borne 3D clusters + discrete 3D hanging urns
+  const cards = [52, 76, 102, 144][qIdx];
   for (let k = 0; k < cards; k++) {
     const h01 = hash01(k * 43 + variant * 17);
     const h02 = hash01(k * 89 + variant * 29);
@@ -960,20 +834,20 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
     const radF = node ? node.rFrac * (0.78 + 0.25 * h01) : Math.sqrt((localIdx + 0.12) / Math.ceil(cards / 4));
     const baseX = node ? node.x * 0.85 + Math.cos(angle) * 0.06 * h01 : mound[0] + Math.cos(angle) * (0.04 + 0.44 * radF) * mound[2];
     const baseZ = node ? node.z * 0.85 + Math.sin(angle) * 0.06 * h01 : mound[1] + Math.sin(angle) * (0.04 + 0.44 * radF) * mound[2];
-    const baseY = node ? node.y * 0.78 : Math.max(0.02, (1 - radF * radF * 0.72) * (cistus ? 0.34 : 0.30) * mound[2]);
+    const baseY = node ? node.y * 0.78 : Math.max(0.02, (1 - radF * radF * 0.72) * 0.30 * mound[2]);
 
-    const shootH = (cistus ? 0.34 : 0.44) * (0.78 + 0.38 * h01);
-    const lean = (0.08 + (cistus ? 0.28 : 0.30) * (0.4 + 0.6 * radF)) * (k % 2 === 0 ? 1 : 0.84);
+    const shootH = 0.44 * (0.78 + 0.38 * h01);
+    const lean = (0.08 + 0.30 * (0.4 + 0.6 * radF)) * (k % 2 === 0 ? 1 : 0.84);
     const dirX = Math.cos(angle);
     const dirZ = Math.sin(angle);
     const yaw = angle + (k % 3 === 0 ? 0.62 : k % 3 === 1 ? -0.58 : 0.08);
-    const cardW = (cistus ? 0.155 : 0.15) * (0.82 + 0.32 * h01);
+    const cardW = 0.15 * (0.82 + 0.32 * h01);
     const tx = -Math.sin(yaw) * cardW;
     const tz = Math.cos(yaw) * cardW;
 
     const exMid = baseX + dirX * lean * 0.48;
     const ezMid = baseZ + dirZ * lean * 0.48;
-    const eyMid = baseY + shootH * (cistus ? 0.54 : 0.62);
+    const eyMid = baseY + shootH * 0.62;
     const exTop = baseX + dirX * lean;
     const ezTop = baseZ + dirZ * lean;
     const eyTop = baseY + shootH * 0.96;
@@ -984,8 +858,8 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
     const occMid = cohort * 10 + sprigSlot + 0.625;
     const occTip = cohort * 10 + sprigSlot + 0.875;
 
-    const ridgeOffset = cistus ? 0.028 : 0.036;
-    const baseWidthMul = cistus ? 0.45 : 0.65;
+    const ridgeOffset = 0.036;
+    const baseWidthMul = 0.65;
     const ch = k % 8;
     const r0L = pushVertex(b, baseX - tx * baseWidthMul, baseY, baseZ - tz * baseWidthMul, dirX * 0.38, 0.92, dirZ * 0.38, 0.06, 0.0, 1, occBase);
     const r0C = pushVertex(b, baseX + dirX * ridgeOffset * 0.4, baseY + 0.014, baseZ + dirZ * ridgeOffset * 0.4, dirX * 0.38, 0.92, dirZ * 0.38, 0.5, 0.0, 1, occBase);
@@ -1013,67 +887,34 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
     b.indices.push(r1L, r1C, r2L, r1C, r2C, r2L, r1C, r1R, r2C, r1R, r2R, r2C);
   }
 
-  if (cistus) {
-    const flCount = [8, 12, 16, 22][qIdx];
-    for (let fl = 0; fl < flCount; fl++) {
-      const mound = mounds[fl % 4];
-      const ang = fl * 2.399963 + 0.45 + azOff;
-      const radF = 0.18 + 0.7 * ((fl + 0.5) / flCount);
-      const fx = mound[0] + Math.cos(ang) * radF * 0.62 * mound[2];
-      const fz = mound[1] + Math.sin(ang) * radF * 0.62 * mound[2];
-      const fy = Math.max(0.32, (0.76 + (1 - radF * 0.5) * 0.24) * mound[2]);
-      const tiltOut = 0.22 + 0.42 * radF;
-      const flStart = b.positions.length / 3;
-      addCuppedBlossom(b, fx, fy, fz, Math.cos(ang) * tiltOut, 1 - tiltOut * 0.25, Math.sin(ang) * tiltOut, 0.155, ang * 1.3, 2, 0.75 + (fl % 2 === 0 ? 0.125 : 0), 5);
-      const flEnd = b.positions.length / 3;
-      for (let vi = flStart; vi < flEnd; vi++) {
-        const uvY = b.uvs[vi * 2 + 1];
-        setVertexSkin(b, vi, fx, fy * 0.35, fz, fl % 8, 0.8, uvY > 0.2 ? 0.9 : 0.2);
-      }
-      if (fl % 2 === 0 && qIdx >= 1) {
-        addEllipsoidOrb(b, fx * 0.88, fy - 0.04, fz * 0.88, 0.022, 0.032 / yAspect, 0.022, 0, 10 + (fl % 8) + 0.5, 2, 4, fl % 8, 0.65);
-      }
-    }
-  } else {
-    // Discrete 3D hanging ericoid urn florets (`cohort = 3, partKind = 1, partIndex = 30 + (fl % 8) + 0.75`) on heather & bellHeather (`engine.ts` discards on crowberry).
-    const urnCount = [12, 24, 38, 56][qIdx];
-    for (let u = 0; u < urnCount; u++) {
-      const h01 = hash01(u * 59 + variant * 17);
-      const node = twigNodes.length > 0 ? twigNodes[(u * 3) % twigNodes.length] : null;
-      const ang = node ? node.az + (h01 - 0.5) * 1.2 : u * 2.399963 + azOff;
-      const ux = (node ? node.x : Math.cos(ang) * 0.32) + Math.cos(ang) * (0.04 + 0.08 * h01);
-      const uz = (node ? node.z : Math.sin(ang) * 0.32) + Math.sin(ang) * (0.04 + 0.08 * h01);
-      const uy = Math.max(0.28, (node ? node.y : 0.45) + 0.10 + 0.16 * h01);
-      const bellR = 0.017 + 0.006 * h01;
-      const bellL = 0.038 + 0.012 * h01;
-      const blStart = b.positions.length / 3;
-      addTubularBell(b, ux, uy, uz, Math.cos(ang), Math.sin(ang), bellR, bellL, 1, 30 + (u % 8) + 0.75, 0.68, false, 4, true);
-      const blEnd = b.positions.length / 3;
-      for (let vi = blStart; vi < blEnd; vi++) setVertexSkin(b, vi, ux, uy * 0.35, uz, u % 8, 0.78, 0.25);
-    }
-    const crCount = [10, 14, 18, 24][qIdx];
-    for (let br = 0; br < crCount; br++) {
-      const ang = br * 2.399963 + 0.65 + azOff;
-      const dist = 0.14 + 0.38 * ((br % 4) / 3);
-      const bx = Math.cos(ang) * dist;
-      const bz = Math.sin(ang) * dist;
-      const by = 0.62 + (1 - dist) * 0.26;
-      addEllipsoidOrb(b, bx, by, bz, 0.028, 0.028 / yAspect, 0.028, 3, 0.875, 3, 6, br % 8, 0.55);
-    }
+  // Discrete 3D hanging ericoid urn florets (`cohort = 3, partKind = 1, partIndex = 30 + (fl % 8) + 0.75`) on heather & bellHeather.
+  const urnCount = [12, 24, 38, 56][qIdx];
+  for (let u = 0; u < urnCount; u++) {
+    const h01 = hash01(u * 59 + variant * 17);
+    const node = twigNodes.length > 0 ? twigNodes[(u * 3) % twigNodes.length] : null;
+    const ang = node ? node.az + (h01 - 0.5) * 1.2 : u * 2.399963 + azOff;
+    const ux = (node ? node.x : Math.cos(ang) * 0.32) + Math.cos(ang) * (0.04 + 0.08 * h01);
+    const uz = (node ? node.z : Math.sin(ang) * 0.32) + Math.sin(ang) * (0.04 + 0.08 * h01);
+    const uy = Math.max(0.28, (node ? node.y : 0.45) + 0.10 + 0.16 * h01);
+    const bellR = 0.017 + 0.006 * h01;
+    const bellL = 0.038 + 0.012 * h01;
+    const blStart = b.positions.length / 3;
+    addTubularBell(b, ux, uy, uz, Math.cos(ang), Math.sin(ang), bellR, bellL, 1, 30 + (u % 8) + 0.75, 0.68, false, 4, true);
+    const blEnd = b.positions.length / 3;
+    for (let vi = blStart; vi < blEnd; vi++) setVertexSkin(b, vi, ux, uy * 0.35, uz, u % 8, 0.78, 0.25);
   }
 
   return finalizeGeometry(b);
 }
 
 /**
- * Rosette (`ladyFern` 0, `bracken` 1, `forestSedge` 2, `hartstongueFern` 3, `swordFern` 4, `royalFern` 5, `cottonGrassTussock` 6):
+ * Rosette (`ladyFern` 0, `bracken` 1, `forestSedge` 2, `hartstongueFern` 3, `swordFern` 4, `royalFern` 5):
  * - `0` (`ladyFern`): Shuttlecock vase bipinnate fern (`0` croziers + slender 3D rachises, `1` lacy fronds)
  * - `1` (`bracken`): Separated-rhizome 3D stipes splitting into 5 diverging tripartite/pentapartite canopy wings (`0, 1`)
  * - `2` (`forestSedge`): 56 slender V-keeled sedge blades radiating from a mounded tussock crown (`1`)
  * - `3` (`hartstongueFern`): 20 5-column sunken-midrib crispate ruffled glossy strap tongues (`1`) + croziers (`0`)
  * - `4` (`swordFern`): 20 arching 1-pinnate pectinate saber ribbons (`4`) + slender 3D rachises & croziers (`0`)
  * - `5` (`royalFern`): 9 arching primary rachises bearing 9 diverging secondary pinna sprays (`5`) + 4 3D fertile panicles (`6`)
- * - `6` (`cottonGrassTussock`): 64 filiform bog sedge blades (`1`) + 8 nodding culms (`2`) & 4-plane silk cotton plumes (`3`)
  */
 export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.BufferGeometry {
   const variant = Math.max(0, Math.floor(opts.variant ?? 0));
@@ -1086,16 +927,15 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
   const strap = form === 3;
   const sword = form === 4;
   const royal = form === 5;
-  const cotton = form === 6;
   const azOff = jitter(variant, 31) * 0.78;
-  const rosAspects = [1.088, 1.141, 1.095, 0.955, 0.929, 1.229, 1.222];
+  const rosAspects = [1.088, 1.141, 1.095, 0.955, 0.929, 1.229];
   const yAspect = rosAspects[form] ?? 1.0;
   const b = createBuilder(yAspect, 1, "rosette", form, tier, quality);
 
   if (tier === 1) {
-    if (sedge || cotton) {
+    if (sedge) {
       // Matched tussock LOD: 18 arching crossed blades with matching cohorts, tussock crown & side normals (~88 tris vs ~1500 in tier 0).
-      addEllipsoidOrb(b, 0, -0.015, 0, cotton ? 0.165 : 0.15, 0.075 / yAspect, cotton ? 0.165 : 0.15, 0, 20, 2, 5, 0, 0.05);
+      addEllipsoidOrb(b, 0, -0.015, 0, 0.15, 0.075 / yAspect, 0.15, 0, 20, 2, 5, 0, 0.05);
       const fronds = 18;
       for (let f = 0; f < fronds; f++) {
         const h01 = hash01(f * 53 + variant * 19);
@@ -1111,7 +951,7 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
         const r0 = inner ? 0.03 : senescent ? 0.08 : 0.05;
         const reach = (inner ? 0.44 : senescent ? 0.72 : 0.68) + h01 * 0.18;
         const lift = (inner ? 0.94 : senescent ? 0.46 : 0.68) + h01 * 0.16;
-        const wMid = (cotton ? 0.068 : 0.095) * (senescent ? 1.1 : 1.0);
+        const wMid = 0.095 * (senescent ? 1.1 : 1.0);
         const start = b.positions.length / 3;
         for (let s = 0; s <= 2; s++) {
           const v = s / 2;
@@ -1287,13 +1127,13 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
     return finalizeGeometry(b);
   }
 
-  if (sedge || cotton) {
+  if (sedge) {
     // Raised organic peat/straw tussock pedestal mound (`partKind = 0, partIndex = 20`) + juvenile, mature & 35% dead-straw winter blades (`cohort = 2`).
     if (qIdx >= 1) {
-      addEllipsoidOrb(b, 0, -0.015, 0, cotton ? 0.165 : 0.145, 0.075 / yAspect, cotton ? 0.165 : 0.145, 0, 20, 2, 7, 0, 0.05);
+      addEllipsoidOrb(b, 0, -0.015, 0, 0.145, 0.075 / yAspect, 0.145, 0, 20, 2, 7, 0, 0.05);
     }
     const blades = [36, 48, 64, 84][qIdx];
-    const segs = cotton ? [6, 8, 9, 11][qIdx] : [7, 9, 11, 13][qIdx];
+    const segs = [7, 9, 11, 13][qIdx];
     for (let f = 0; f < blades; f++) {
       const h01 = hash01(f * 53 + variant * 19);
       const h02 = hash01(f * 89 + variant * 31);
@@ -1306,10 +1146,10 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
       const senescent = f >= Math.floor(blades * 0.65);
       const cohort = inner ? 1 : senescent ? 2 : 0;
       const r0 = inner ? 0.02 + h01 * 0.035 : senescent ? 0.065 + h02 * 0.105 : 0.04 + h01 * 0.075;
-      const y0 = (cotton ? 0.042 : 0.024) * Math.max(0.15, 1 - r0 * 4.2);
-      const lift = (inner ? (cotton ? 0.78 : 0.96) : senescent ? (cotton ? 0.24 : 0.32) : cotton ? 0.48 : 0.62) + h01 * 0.20;
+      const y0 = 0.024 * Math.max(0.15, 1 - r0 * 4.2);
+      const lift = (inner ? 0.96 : senescent ? 0.32 : 0.62) + h01 * 0.20;
       const reach = (inner ? 0.42 : senescent ? 0.72 : 0.68) + h01 * 0.26;
-      const baseW = (cotton ? 0.014 : 0.026) * (senescent ? 1.12 : 1.0);
+      const baseW = 0.026 * (senescent ? 1.12 : 1.0);
       const baseStart = b.positions.length / 3;
       const pIdx = cohort * 10 + (f % 9);
       const bendYaw = (h02 - 0.5) * (senescent ? 0.46 : 0.18);
@@ -1400,75 +1240,6 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
             const a = spStart + s * 2;
             b.indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
           }
-        }
-      }
-    }
-
-    if (cotton) {
-      // Wire-thin (`~0.0046`) nodding bog culms (`partKind = 2`), scaly involucre bract glume, and spherical 3D 10..16-plane silk-wisp burst (`partKind = 3`).
-      const culmCount = [6, 9, 11, 14][qIdx];
-      for (let c = 0; c < culmCount; c++) {
-        const h01 = hash01(c * 71 + variant * 29);
-        const h02 = hash01(c * 37 + variant * 13);
-        const az = c * 2.399963 + 0.5 + azOff;
-        const ca = Math.cos(az);
-        const sa = Math.sin(az);
-        const rx = -sa * 0.0046;
-        const rz = ca * 0.0046;
-        const r0 = 0.03 + (c % 3) * 0.028;
-        const culmH = 0.72 + h01 * 0.34;
-        const lean = 0.32 + h02 * 0.34;
-        const cStart = b.positions.length / 3;
-        let tx = 0;
-        let ty = culmH;
-        let tz = 0;
-        for (let s = 0; s <= 5; s++) {
-          const v = s / 5;
-          const lx = ca * (r0 + Math.pow(v, 1.6) * lean);
-          const lz = sa * (r0 + Math.pow(v, 1.6) * lean);
-          const nodTip = v > 0.75 ? Math.pow((v - 0.75) / 0.25, 2) * (0.045 + 0.035 * h01) : 0;
-          const y = culmH * Math.sin(v * Math.PI * 0.52) - nodTip;
-          if (s === 5) {
-            tx = lx;
-            ty = y;
-            tz = lz;
-          }
-          const iA = pushVertex(b, lx - rx, y, lz - rz, ca * 0.6, 0.75, sa * 0.6, 0.45, v, 2, c % 9);
-          const iB = pushVertex(b, lx + rx, y, lz + rz, ca * 0.6, 0.75, sa * 0.6, 0.55, v, 2, c % 9);
-          setVertexSkin(b, iA, ca * r0, 0, sa * r0, c, v, v * 0.2);
-          setVertexSkin(b, iB, ca * r0, 0, sa * r0, c, v, v * 0.2);
-        }
-        for (let s = 0; s < 5; s++) {
-          const a = cStart + s * 2;
-          b.indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-        }
-        addCalyxStar(b, tx, ty - 0.018 / yAspect, tz, 0.042, 0, 20 + (c % 9), c, 0.9);
-        const pr = 0.088 + h01 * 0.024;
-        const prY = pr / yAspect;
-        const plumeCy = ty + prY * 0.22;
-        const pushPuffVert = (vx: number, vy: number, vz: number, u: number, v: number, edge: number) => {
-          const rdx = vx - tx;
-          const rdy = (vy - plumeCy) * yAspect + 0.02;
-          const rdz = vz - tz;
-          const iv = pushVertex(b, vx, vy, vz, rdx, rdy, rdz, u, v, 3, c % 9);
-          setVertexSkin(b, iv, ca * r0, 0, sa * r0, c, 0.95, edge);
-          return iv;
-        };
-        const planeCount = [5, 8, 12, 16][qIdx];
-        for (let k = 0; k < planeCount; k++) {
-          const pa = az + k * 2.399963 + h02 * 0.8;
-          const elevPitch = ((k % 4) / 3 - 0.35) * 1.15;
-          const tiltF = Math.sin(elevPitch);
-          const uprightCos = Math.cos(elevPitch * 0.75);
-          const px = Math.cos(pa) * pr * 0.92;
-          const pz = Math.sin(pa) * pr * 0.92;
-          const tiltDx = -Math.sin(pa) * pr * (0.45 * tiltF + 0.18);
-          const tiltDz = Math.cos(pa) * pr * (0.45 * tiltF + 0.18);
-          const p0 = pushPuffVert(tx - px - tiltDx, ty - prY * 0.44 * uprightCos, tz - pz - tiltDz, 0.10, 0.06, 0.35);
-          const p1 = pushPuffVert(tx + px - tiltDx, ty - prY * 0.44 * uprightCos, tz + pz - tiltDz, 0.90, 0.06, 0.35);
-          const p2 = pushPuffVert(tx - px + tiltDx, ty + prY * 0.92 * uprightCos, tz - pz + tiltDz, 0.10, 0.94, 0.95);
-          const p3 = pushPuffVert(tx + px + tiltDx, ty + prY * 0.92 * uprightCos, tz + pz + tiltDz, 0.90, 0.94, 0.95);
-          b.indices.push(p0, p1, p2, p1, p3, p2);
         }
       }
     }
@@ -1760,37 +1531,26 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
 }
 
 /**
- * Forb (`foxglove` 0, `bluebell` 1, `woodAnemone` 2, `ramsons` 3, `cloudberry` 4, `woodSorrel` 5):
- * Sculpted V-cambered basal & cauline/involucral/trifoliate leaves (`partKind = 0`), slender scapes/calyces
- * (`partKind = 1`), cupped 5/6-tepal blossoms & umbels (`partKind = 2`), tubular bells (`partKind = 3`),
- * and multi-drupelet aggregate berries (`partKind = 4`).
+ * Forb (`foxglove`): sculpted V-cambered basal & cauline leaves (`partKind = 0`), slender scapes/calyces (`partKind = 1`) and
+ * tubular bells (`partKind = 3`).
  */
 export function makeForbGeometry(opts: FloraGeometryOptions = {}): THREE.BufferGeometry {
   const variant = Math.max(0, Math.floor(opts.variant ?? 0));
   const tier = opts.tier ?? 0;
-  const form = opts.form ?? 0;
   const quality = opts.quality ?? "high";
   const qIdx = qualityIndex(quality);
-  const spire = form === 0;
-  const raceme = form === 1;
-  const anemone = form === 2;
-  const umbel = form === 3;
-  const berry = form === 4;
-  const sorrel = form === 5;
-  const cup = anemone || umbel || sorrel;
   const azOff = jitter(variant, 41) * 0.8;
-  const forbAspects = [3.857, 1.5, 1.053, 1.214, 0.9, 0.75];
-  const yAspect = forbAspects[form] ?? 1.0;
-  const b = createBuilder(yAspect, 1, "forb", form, tier, quality);
+  const yAspect = 3.857;
+  const b = createBuilder(yAspect, 1, "forb", 0, tier, quality);
 
-  if (tier === 1 && !sorrel) {
+  if (tier === 1) {
     // Low-poly LOD forb: 4 basal leaves + 2 single-quad stalks + 2 diamond blossoms (~18 tris).
     for (let l = 0; l < 4; l++) {
       const az = (l / 4) * Math.PI * 2 + azOff;
       const ca = Math.cos(az);
       const sa = Math.sin(az);
-      const rx = -sa * (raceme ? 0.14 : umbel ? 0.28 : 0.24);
-      const rz = ca * (raceme ? 0.14 : umbel ? 0.28 : 0.24);
+      const rx = -sa * 0.24;
+      const rz = ca * 0.24;
       const i0 = pushVertex(b, -rx * 0.4, 0, -rz * 0.4, ca * 0.2, 0.98, sa * 0.2, 0.2, 0, 0, 0);
       const i1 = pushVertex(b, rx * 0.4, 0, rz * 0.4, ca * 0.2, 0.98, sa * 0.2, 0.8, 0, 0, 0);
       const i2 = pushVertex(b, ca * 0.82 - rx * 0.55, 0.18, sa * 0.82 - rz * 0.55, ca * 0.35, 0.94, sa * 0.35, 0, 1, 0, 0);
@@ -1807,7 +1567,7 @@ export function makeForbGeometry(opts: FloraGeometryOptions = {}): THREE.BufferG
       const dz = Math.sin(az);
       const rx = -dz * 0.025;
       const rz = dx * 0.025;
-      const maxH = cup ? 0.82 : spire ? 1.04 : berry ? 0.86 : 0.92;
+      const maxH = 1.04;
       const s0 = pushVertex(b, -rx, 0, -rz, dx * 0.7, 0.7, dz * 0.7, 0, 0, 1, st % 2);
       const s1 = pushVertex(b, rx, 0, rz, dx * 0.7, 0.7, dz * 0.7, 1, 0, 1, st % 2);
       const s2 = pushVertex(b, dx * 0.2 - rx * 0.5, maxH, dz * 0.2 - rz * 0.5, dx * 0.7, 0.7, dz * 0.7, 0, 1, 1, st % 2);
@@ -1817,11 +1577,11 @@ export function makeForbGeometry(opts: FloraGeometryOptions = {}): THREE.BufferG
       setVertexSkin(b, s2, 0, 0, 0, st, 0.95, 0.3);
       setVertexSkin(b, s3, 0, 0, 0, st, 0.95, 0.3);
       b.indices.push(s0, s1, s2, s1, s3, s2);
-      const fk = berry ? 4 : cup ? 2 : 3;
-      const fy = maxH * (cup || berry ? 0.94 : 0.76);
+      const fk = 3;
+      const fy = maxH * 0.76;
       const fx = dx * 0.18;
       const fz = dz * 0.18;
-      const r = umbel ? 0.16 : cup ? 0.12 : 0.09;
+      const r = 0.09;
       const f0 = pushVertex(b, fx - r, fy, fz, 0, 0.95, 0.3, 0, 0.5, fk, st % 2);
       const f1 = pushVertex(b, fx + r, fy, fz, 0, 0.95, 0.3, 1, 0.5, fk, st % 2);
       const f2 = pushVertex(b, fx, fy + r * 0.6, fz + r, 0, 0.85, 0.5, 0.5, 1, fk, st % 2);
@@ -1836,7 +1596,7 @@ export function makeForbGeometry(opts: FloraGeometryOptions = {}): THREE.BufferG
   }
 
   // Basal foliage layer (`partKind = 0`) with biological age cohorts (`cohort = 1` juvenile, `2` senescent) and 3D basal bryophyte collars (`cohort = 3`).
-  if (!sorrel && qIdx >= 1) {
+  if (qIdx >= 1) {
     const collarCards = [0, 4, 6, 8][qIdx];
     for (let c = 0; c < collarCards; c++) {
       const h0 = hash01(c * 59 + variant * 23);
@@ -1845,8 +1605,8 @@ export function makeForbGeometry(opts: FloraGeometryOptions = {}): THREE.BufferG
       const sa = Math.sin(ang);
       const rx = -sa;
       const rz = ca;
-      const rIn = (spire ? 0.07 : berry ? 0.08 : 0.05) + 0.05 * h0;
-      const wCol = (spire ? 0.18 : 0.16) + 0.06 * h0;
+      const rIn = 0.07 + 0.05 * h0;
+      const wCol = 0.18 + 0.06 * h0;
       const hCol = (0.09 + 0.05 * h0) / yAspect;
       const cIdx = 30 + (c % 2);
       const bx = ca * rIn;
@@ -1863,430 +1623,119 @@ export function makeForbGeometry(opts: FloraGeometryOptions = {}): THREE.BufferG
     }
   }
 
-  if (sorrel) {
-    // Wide creeping stoloniferous Oxalis mat with individual 3D V-folded heart leaflets (`addSorrelCluster`) overlapping into broad carpets.
-    const petioleCount = tier === 1 ? [6, 9, 12, 16][qIdx] : [12, 18, 26, 36][qIdx];
-    for (let pt = 0; pt < petioleCount; pt++) {
-      const h01 = hash01(pt * 43 + variant * 19);
-      const h02 = hash01(pt * 79 + variant * 31);
-      const h03 = hash01(pt * 113 + variant * 41);
-      const az = pt * 2.399963 + 0.3 + azOff + (h01 - 0.5) * 0.34;
-      const ca = Math.cos(az);
-      const sa = Math.sin(az);
-      const stratum = pt % 3;
-      const r0 = 0.04 + Math.sqrt((pt + 0.5) / petioleCount) * 0.68 + (h03 - 0.5) * 0.08;
-      const reach = 0.08 + h01 * 0.14;
-      const tipX = ca * (r0 + reach);
-      const tipZ = sa * (r0 + reach);
-      const tipY = 0.18 + stratum * 0.115 + h02 * 0.11;
-      const cohort = pt % 7 === 6 ? 2 : stratum === 0 && pt % 4 === 1 ? 1 : 0;
-      const pIdx = cohort * 10 + (pt % 2);
-      if (tier === 0) {
-        addCurvedRachis(
-          b,
-          [
-            { x: ca * r0, y: 0, z: sa * r0 },
-            { x: ca * (r0 + reach * 0.55), y: tipY * 0.62, z: sa * (r0 + reach * 0.55) },
-            { x: tipX, y: tipY, z: tipZ },
-          ],
-          0.0085,
-          0.0042,
-          ca * r0,
-          0,
-          sa * r0,
-          pt % 8,
-          pt % 2,
-          1,
-        );
-      } else {
-        const rxS = -sa * 0.006;
-        const rzS = ca * 0.006;
-        addQuad(
-          b,
-          [ca * r0 - rxS, 0, sa * r0 - rzS],
-          [ca * r0 + rxS, 0, sa * r0 + rzS],
-          [tipX - rxS, tipY, tipZ - rzS],
-          [tipX + rxS, tipY, tipZ + rzS],
-          [ca * 0.3, 0.9, sa * 0.3],
-          1,
-          pt % 2,
-        );
-      }
-      const leafletLen = 0.135 + h01 * 0.048;
-      const tiltPitch = -0.18 + (pt % 5) * 0.14;
-      addSorrelCluster(
-        b,
-        tipX,
-        tipY,
-        tipZ,
-        ca * r0,
-        0,
-        sa * r0,
-        az + h02 * 1.4,
-        leafletLen,
-        tiltPitch,
-        0,
-        pIdx,
-        pt % 8,
-        0.84,
-        pt * 17 + variant,
-      );
-    }
-  } else {
-    const leafCount = raceme
-      ? [14, 19, 24, 30][qIdx]
-      : umbel
-        ? [9, 12, 14, 18][qIdx]
-        : spire
-          ? [12, 16, 20, 26][qIdx]
-          : [8, 10, 12, 16][qIdx];
-    for (let l = 0; l < leafCount; l++) {
-      const h01 = hash01(l * 41 + variant * 17);
-      const az = l * 2.399963 + 0.25 + azOff + (h01 - 0.5) * 0.18;
-      const bx = spire ? Math.cos(az) * (0.04 + 0.06 * h01) : berry ? Math.cos(az) * (0.08 + 0.08 * h01) : 0;
-      const bz = spire ? Math.sin(az) * (0.04 + 0.06 * h01) : berry ? Math.sin(az) * (0.08 + 0.08 * h01) : 0;
-      const outerSenesc = l >= Math.floor(leafCount * 0.75);
-      const innerJuv = l < Math.max(2, Math.floor(leafCount * 0.18));
-      const cohort = outerSenesc ? 2 : innerJuv ? 1 : 0;
-      const by = spire ? (l % 3) * 0.01 : berry ? 0.04 : 0.0;
-      const reach = (raceme ? 0.68 + h01 * 0.28 : umbel ? 0.84 + h01 * 0.22 : spire ? 0.94 + h01 * 0.30 : berry ? 0.56 + h01 * 0.16 : 0.44 + h01 * 0.16) * (outerSenesc ? 0.94 : 1.0);
-      const halfWMax = raceme ? 0.058 : umbel ? 0.235 : spire ? 0.26 : berry ? 0.265 : 0.185;
-      const liftY = raceme ? (0.24 + (l < 10 ? 0.16 : 0.05)) / yAspect : umbel ? 0.34 + (l < 5 ? 0.14 : 0.04) : spire ? (outerSenesc ? 0.08 : innerJuv ? 0.38 : 0.22) / yAspect : berry ? 0.3 + h01 * 0.12 : 0.18;
-      const tipY = raceme ? -0.12 / yAspect : umbel ? -0.06 : spire ? (outerSenesc ? -0.03 : -0.06) / yAspect : -0.03;
-      // CRITICAL: keep ones digit `l % 2` in `0..1` so `partActive` NEVER culls basal leaves on `sp.parts = 2` species (`foxglove`, `ramsons`, `woodAnemone`, `cloudberry`)!
-      addBasalLeafBlade(b, bx, by, bz, az, reach, liftY, tipY, halfWMax, cohort * 10 + (l % 2), cohort * 10 + (l % 2), spire || raceme ? 4 : 5);
-    }
+  const leafCount = [12, 16, 20, 26][qIdx];
+  for (let l = 0; l < leafCount; l++) {
+    const h01 = hash01(l * 41 + variant * 17);
+    const az = l * 2.399963 + 0.25 + azOff + (h01 - 0.5) * 0.18;
+    const bx = Math.cos(az) * (0.04 + 0.06 * h01);
+    const bz = Math.sin(az) * (0.04 + 0.06 * h01);
+    const outerSenesc = l >= Math.floor(leafCount * 0.75);
+    const innerJuv = l < Math.max(2, Math.floor(leafCount * 0.18));
+    const cohort = outerSenesc ? 2 : innerJuv ? 1 : 0;
+    const by = (l % 3) * 0.01;
+    const reach = (0.94 + h01 * 0.30) * (outerSenesc ? 0.94 : 1.0);
+    const halfWMax = 0.26;
+    const liftY = (outerSenesc ? 0.08 : innerJuv ? 0.38 : 0.22) / yAspect;
+    const tipY = (outerSenesc ? -0.03 : -0.06) / yAspect;
+    // CRITICAL: keep ones digit `l % 2` in `0..1` so `partActive` NEVER culls basal leaves on a species with `sp.parts = 2` (`foxglove`)!
+    addBasalLeafBlade(b, bx, by, bz, az, reach, liftY, tipY, halfWMax, cohort * 10 + (l % 2), cohort * 10 + (l % 2), 4);
   }
 
-  if (spire) {
-    // Tall foxglove racemes (`2` spires, `partIndex = st % 2`): cauline leaves (`0`), 5-sepal calyces & apical green buds (`1`), inflated pendulous bells (`3`).
-    for (let st = 0; st < 2; st++) {
-      const az = st * 2.45 + 0.4 + azOff;
-      const dirX = Math.cos(az);
-      const dirZ = Math.sin(az);
-      const maxH = st === 0 ? 0.94 : 0.76;
-      const maxLean = st === 0 ? 0.1 : 0.19;
-      const baseOffX = st === 1 ? dirX * 0.07 : 0;
-      const baseOffZ = st === 1 ? dirZ * 0.07 : 0;
-      const stalkPts: { x: number; y: number; z: number }[] = [];
-      for (let s = 0; s <= 7; s++) {
-        const v = s / 7;
-        stalkPts.push({
-          x: baseOffX + dirX * Math.pow(v, 1.8) * maxLean,
-          y: maxH * v,
-          z: baseOffZ + dirZ * Math.pow(v, 1.8) * maxLean,
-        });
-      }
-      const sides = 5;
-      const stride = sides + 1;
-      const stStart = b.positions.length / 3;
-      for (let s = 0; s < stalkPts.length; s++) {
-        const v = s / (stalkPts.length - 1);
-        const p = stalkPts[s];
-        const rad = 0.038 * (1 - 0.62 * v);
-        for (let k = 0; k <= sides; k++) {
-          const th = (k / sides) * Math.PI * 2;
-          const cx = Math.cos(th);
-          const cz = Math.sin(th);
-          const iv = pushVertex(b, p.x + cx * rad, p.y, p.z + cz * rad, cx, 0.1, cz, k / sides, v, 1, st);
-          setVertexSkin(b, iv, 0, 0, 0, st, v, 0.1);
-        }
-      }
-      for (let s = 0; s < stalkPts.length - 1; s++) {
-        for (let k = 0; k < sides; k++) {
-          const a = stStart + s * stride + k;
-          const c = a + stride;
-          b.indices.push(a, a + 1, c, a + 1, c + 1, c);
-        }
-      }
-
-      // Prominent ascending cauline stem leaves climbing the lower-mid stalk (`vt = 0.06..0.46`, `partIndex = sl % 2`).
-      const stemLeaves = st === 0 ? [5, 7, 9, 11][qIdx] : [3, 4, 5, 6][qIdx];
-      for (let sl = 0; sl < stemLeaves; sl++) {
-        const frac = sl / Math.max(1, stemLeaves - 1);
-        const vt = 0.06 + frac * 0.40;
-        const px = baseOffX + dirX * Math.pow(vt, 1.8) * maxLean;
-        const pz = baseOffZ + dirZ * Math.pow(vt, 1.8) * maxLean;
-        const py = maxH * vt;
-        const lAz = az + sl * 2.399963 + 0.5;
-        const sScale = 1 - frac * 0.64;
-        addBasalLeafBlade(b, px, py, pz, lAz, 0.54 * sScale, (0.20 * sScale) / yAspect, -0.04 / yAspect, 0.18 * sScale, sl % 2, sl % 2, 3);
-      }
-
-      const bells = st === 0 ? [10, 14, 19, 26][qIdx] : [5, 7, 9, 14][qIdx];
-      const bellSegsHi = [9, 10, 12, 14][qIdx];
-      const bellSegsLo = [6, 7, 8, 10][qIdx];
-      for (let bl = 0; bl < bells; bl++) {
-        const t = bl / Math.max(1, bells - 1);
-        const vt = 0.28 + t * 0.52;
-        // Broad secund frontal sweep with fuller thimble bells hugging the sturdy stalk.
-        const bellYaw = az + Math.sin(bl * 2.15 + st) * 0.88 + ((bl % 3) - 1) * 0.24;
-        const stemX = baseOffX + dirX * Math.pow(vt, 1.8) * maxLean;
-        const stemZ = baseOffZ + dirZ * Math.pow(vt, 1.8) * maxLean;
-        const cx = stemX + Math.cos(bellYaw) * 0.056;
-        const cz = stemZ + Math.sin(bellYaw) * 0.056;
-        const cy = maxH * vt;
-        const sizeScale = 1 - 0.34 * t;
-        if (qIdx >= 1) {
-          addBasalLeafBlade(b, stemX, cy + 0.01 / yAspect, stemZ, bellYaw, 0.095 * sizeScale, 0.025 / yAspect, -0.02 / yAspect, 0.028 * sizeScale, st, 0, 2);
-        }
-        addCalyxStar(b, cx, cy + 0.014 / yAspect, cz, 0.054 * sizeScale, 1, st, st, vt);
-        const blStart = b.positions.length / 3;
-        addTubularBell(b, cx, cy, cz, Math.cos(bellYaw), Math.sin(bellYaw), 0.072 * sizeScale, 0.23 * sizeScale, 3, st, 1.35, true, t < 0.26 ? bellSegsHi : bellSegsLo, t >= 0.26);
-        const blEnd = b.positions.length / 3;
-        for (let vi = blStart; vi < blEnd; vi++) {
-          const uvY = b.uvs[vi * 2 + 1];
-          setVertexSkin(b, vi, cx, cy, cz, st, vt, uvY * 0.35, 0.5 + uvY * 0.5);
-        }
-      }
-
-      // Dense overlapping spire of plump ovoid unopened buds crowning spire apex (`vt = 0.80..0.98`).
-      const buds = st === 0 ? [7, 9, 12, 16][qIdx] : [3, 5, 6, 9][qIdx];
-      for (let bd = 0; bd < buds; bd++) {
-        const budT = bd / Math.max(1, buds - 1);
-        const vt = 0.80 + budT * 0.18;
-        const budYaw = az + Math.sin(bd * 2.15 + st) * 0.72;
-        const budR = 0.068 * (1 - 0.42 * budT);
-        const lat = 0.048 * (1 - 0.55 * budT);
-        const cx = baseOffX + dirX * Math.pow(vt, 1.8) * maxLean + Math.cos(budYaw) * lat;
-        const cz = baseOffZ + dirZ * Math.pow(vt, 1.8) * maxLean + Math.sin(budYaw) * lat;
-        const cy = maxH * vt;
-        addEllipsoidOrb(b, cx, cy, cz, budR, (budR * 1.85) / yAspect, budR, 1, st, 2, 4, st, vt);
-      }
-    }
-    return finalizeGeometry(b);
-  }
-
-  if (raceme) {
-    // Arching shepherd's-crook scapes (`partKind = 1`) carrying flared nodding bluebell flowers (`partKind = 3`).
-    const scapes = [3, 4, 5, 7][qIdx];
-    const bellCount = [5, 6, 7, 9][qIdx];
-    const bellSegHi = [8, 9, 10, 12][qIdx];
-    const bellSegLo = [6, 7, 8, 10][qIdx];
-    for (let st = 0; st < scapes; st++) {
-      const h01 = hash01(st * 61 + variant * 23);
-      const az = st * 2.399963 + 0.35 + azOff + (h01 - 0.5) * 0.25;
-      const dirX = Math.cos(az);
-      const dirZ = Math.sin(az);
-      const rx = -dirZ * 0.015;
-      const rz = dirX * 0.015;
-      const maxH = (0.98 - st * 0.065) * (0.95 + 0.1 * h01);
-      const maxLean = 0.34 + (st % 2) * 0.1;
-      const segs = 8;
-      const evalScape = (v: number) => {
-        const crook = v > 0.5 ? (v - 0.5) / 0.5 : 0;
-        const dist = Math.pow(v, 1.6) * maxLean + crook * 0.11;
-        const y = maxH * (v < 0.7 ? v * 1.16 : 0.812 + (v - 0.7) * 0.32 - crook * crook * 0.18);
-        return { x: dirX * dist, y, z: dirZ * dist };
-      };
-      const stStart = b.positions.length / 3;
-      const pIdx = st % 3;
-      for (let s = 0; s <= segs; s++) {
-        const v = s / segs;
-        const p = evalScape(v);
-        const w = 1 - 0.55 * v;
-        const ia = pushVertex(b, p.x - rx * w, p.y, p.z - rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 0, v, 1, pIdx);
-        const ib = pushVertex(b, p.x + rx * w, p.y, p.z + rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 1, v, 1, pIdx);
-        setVertexSkin(b, ia, 0, 0, 0, st, v, v * 0.2);
-        setVertexSkin(b, ib, 0, 0, 0, st, v, v * 0.2);
-      }
-      for (let s = 0; s < segs; s++) {
-        const a = stStart + s * 2;
-        b.indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-      }
-      for (let bl = 0; bl < bellCount; bl++) {
-        const t = bl / Math.max(1, bellCount - 1);
-        const vt = 0.46 + t * 0.52;
-        const sp = evalScape(vt);
-        const sideA = az + (bl % 2 === 0 ? 0.52 : -0.52);
-        const bx = sp.x + Math.cos(sideA) * 0.048;
-        const bz = sp.z + Math.sin(sideA) * 0.048;
-        const by = sp.y - 0.012 / yAspect;
-        const blStart = b.positions.length / 3;
-        addTubularBell(b, bx, by, bz, Math.cos(sideA), Math.sin(sideA), 0.048 * (1 - 0.18 * t), 0.125 * (1 - 0.16 * t), 3, pIdx, 0.56, false, t < 0.35 ? bellSegHi : bellSegLo, t >= 0.35);
-        const blEnd = b.positions.length / 3;
-        for (let vi = blStart; vi < blEnd; vi++) {
-          const uvY = b.uvs[vi * 2 + 1];
-          setVertexSkin(b, vi, bx, by, bz, st, vt, uvY * 0.4, 0.5 + uvY * 0.5);
-        }
-      }
-    }
-    return finalizeGeometry(b);
-  }
-
-  if (umbel) {
-    // `form 3` (`ramsons`): tall triangular scapes (`partKind = 1`) each with radiating pedicel spokes (`1`) and starry 6-tepal white florets (`2`).
-    const scapeCount = [2, 3, 4, 5][qIdx];
-    const floretCount = [10, 14, 18, 24][qIdx];
-    for (let st = 0; st < scapeCount; st++) {
-      const h01 = hash01(st * 73 + variant * 19);
-      const az = st * 2.399963 + 0.4 + azOff;
-      const dirX = Math.cos(az);
-      const dirZ = Math.sin(az);
-      const rx = -dirZ * 0.016;
-      const rz = dirX * 0.016;
-      const maxH = (0.98 - st * 0.065) * (0.94 + 0.1 * h01);
-      const maxLean = st === 0 ? 0.11 : 0.22;
-      const segs = 5;
-      const pIdx = st % 2;
-      const stStart = b.positions.length / 3;
-      for (let s = 0; s <= segs; s++) {
-        const v = s / segs;
-        const lx = dirX * Math.pow(v, 1.4) * maxLean;
-        const lz = dirZ * Math.pow(v, 1.4) * maxLean;
-        const y = maxH * v;
-        const w = 1 - 0.45 * v;
-        const ia = pushVertex(b, lx - rx * w, y, lz - rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 0, v, 1, pIdx);
-        const ib = pushVertex(b, lx + rx * w, y, lz + rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 1, v, 1, pIdx);
-        setVertexSkin(b, ia, 0, 0, 0, st, v, v * 0.2);
-        setVertexSkin(b, ib, 0, 0, 0, st, v, v * 0.2);
-      }
-      for (let s = 0; s < segs; s++) {
-        const a = stStart + s * 2;
-        b.indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-      }
-      const ux = dirX * maxLean;
-      const uz = dirZ * maxLean;
-      const uy = maxH;
-      const florets = floretCount;
-      for (let fl = 0; fl < florets; fl++) {
-        const isTop = fl === 0;
-        const ringAz = fl * 2.399963 + st * 1.1;
-        const tilt = isTop ? 0.08 : 0.36 + (fl % 3) * 0.28;
-        const pedR = isTop ? 0.015 : 0.072 + (fl % 2) * 0.038;
-        const nx = Math.cos(ringAz) * Math.sin(tilt);
-        const nz = Math.sin(ringAz) * Math.sin(tilt);
-        const ny = Math.cos(tilt);
-        const fx = ux + Math.cos(ringAz) * pedR;
-        const fz = uz + Math.sin(ringAz) * pedR;
-        const fy = uy + (ny * 0.095) / yAspect;
-        // Radiating umbel pedicel spoke (`partKind = 1`)
-        const pedPerpX = -Math.sin(ringAz) * 0.005;
-        const pedPerpZ = Math.cos(ringAz) * 0.005;
-        const pedV = b.positions.length / 3;
-        addQuad(
-          b,
-          [ux - pedPerpX, uy, uz - pedPerpZ],
-          [ux + pedPerpX, uy, uz + pedPerpZ],
-          [fx - pedPerpX, fy, fz - pedPerpZ],
-          [fx + pedPerpX, fy, fz + pedPerpZ],
-          [nx, ny, nz],
-          1,
-          pIdx,
-        );
-        for (let vi = 0; vi < 4; vi++) setVertexSkin(b, pedV + vi, 0, 0, 0, st, vi >= 2 ? 0.94 : 0.85, 0.2);
-        const flStart = b.positions.length / 3;
-        addCuppedBlossom(b, fx, fy, fz, nx, ny, nz, 0.062, ringAz, 2, pIdx, 6);
-        const flEnd = b.positions.length / 3;
-        for (let vi = flStart; vi < flEnd; vi++) {
-          const uvY = b.uvs[vi * 2 + 1];
-          setVertexSkin(b, vi, 0, 0, 0, st, 0.96, uvY > 0.2 ? 0.9 : 0.25);
-        }
-      }
-    }
-    return finalizeGeometry(b);
-  }
-
-  if (berry) {
-    // `form 4` (`cloudberry`): erect bog stems (`partKind = 1`), 5-sepal star calyces (`1`), and 9-drupelet golden amber berries (`partKind = 4`).
-    const scapes = [2, 3, 4, 5][qIdx];
-    for (let st = 0; st < scapes; st++) {
-      const h01 = hash01(st * 67 + variant * 23);
-      const az = st * 2.399963 + 0.35 + azOff;
-      const dx = Math.cos(az);
-      const dz = Math.sin(az);
-      const rx = -dz * 0.015;
-      const rz = dx * 0.015;
-      const maxH = (0.94 - st * 0.08) * (0.94 + 0.1 * h01);
-      const lean = 0.14 + (st % 2) * 0.08;
-      const pIdx = st % 2;
-      const stStart = b.positions.length / 3;
-      for (let s = 0; s <= 4; s++) {
-        const v = s / 4;
-        const lx = dx * Math.pow(v, 1.3) * lean;
-        const lz = dz * Math.pow(v, 1.3) * lean;
-        const y = maxH * v;
-        const ia = pushVertex(b, lx - rx, y, lz - rz, dx * 0.7, 0.7, dz * 0.7, 0, v, 1, pIdx);
-        const ib = pushVertex(b, lx + rx, y, lz + rz, dx * 0.7, 0.7, dz * 0.7, 1, v, 1, pIdx);
-        setVertexSkin(b, ia, 0, 0, 0, st, v, v * 0.2);
-        setVertexSkin(b, ib, 0, 0, 0, st, v, v * 0.2);
-      }
-      for (let s = 0; s < 4; s++) {
-        const a = stStart + s * 2;
-        b.indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-      }
-      const fx = dx * lean;
-      const fz = dz * lean;
-      const fy = maxH;
-      addCalyxStar(b, fx, fy - 0.01 / yAspect, fz, 0.11, 1, pIdx, st, 0.88);
-      // 9-drupelet aggregate ruby-amber cloudberry (`partKind = 4`)
-      addEllipsoidOrb(b, fx, fy + 0.095 / yAspect, fz, 0.048, 0.048 / yAspect, 0.048, 4, pIdx, 3, 6, st, 0.95);
-      for (let d = 0; d < 8; d++) {
-        const da = (d / 8) * Math.PI * 2 + st * 0.6;
-        const rowY = (d < 4 ? 0.032 : 0.072) / yAspect;
-        const ringR = d < 4 ? 0.056 : 0.042;
-        addEllipsoidOrb(b, fx + Math.cos(da) * ringR, fy + rowY, fz + Math.sin(da) * ringR, 0.042, 0.042 / yAspect, 0.042, 4, pIdx, 3, 6, st, 0.95);
-      }
-    }
-    return finalizeGeometry(b);
-  }
-
-  // `form 2` (`woodAnemone`) & `form 5` (`woodSorrel`): slender flower pedicels + involucral bracts (`woodAnemone`) + tilted 5/6-petal blossoms (`partKind = 2`).
-  const stemTotal = sorrel ? (tier === 1 ? 1 : 2) : 5;
-  const partMod = sorrel ? 3 : 2;
-  const petalCnt = anemone ? 6 : 5;
-  for (let st = 0; st < stemTotal; st++) {
-    const h01 = hash01(st * 59 + variant * 17);
-    const az = st * 2.399963 + 0.35 + azOff;
+  // Tall foxglove racemes (`2` spires, `partIndex = st % 2`): cauline leaves (`0`), 5-sepal calyces & apical green buds (`1`), inflated pendulous bells (`3`).
+  for (let st = 0; st < 2; st++) {
+    const az = st * 2.45 + 0.4 + azOff;
     const dirX = Math.cos(az);
     const dirZ = Math.sin(az);
-    const rx = -dirZ * 0.013;
-    const rz = dirX * 0.013;
-    const maxH = sorrel
-      ? (st === 0 ? 0.74 : 0.66) * (0.95 + 0.10 * h01)
-      : (st === 0 ? 0.92 : st === 1 ? 0.84 : st === 2 ? 0.78 : 0.7) * (0.94 + 0.12 * h01);
-    const maxLean = sorrel ? 0.22 : st === 0 ? 0.16 : 0.28;
-    const segs = 4;
+    const maxH = st === 0 ? 0.94 : 0.76;
+    const maxLean = st === 0 ? 0.1 : 0.19;
+    const baseOffX = st === 1 ? dirX * 0.07 : 0;
+    const baseOffZ = st === 1 ? dirZ * 0.07 : 0;
+    const stalkPts: { x: number; y: number; z: number }[] = [];
+    for (let s = 0; s <= 7; s++) {
+      const v = s / 7;
+      stalkPts.push({
+        x: baseOffX + dirX * Math.pow(v, 1.8) * maxLean,
+        y: maxH * v,
+        z: baseOffZ + dirZ * Math.pow(v, 1.8) * maxLean,
+      });
+    }
+    const sides = 5;
+    const stride = sides + 1;
     const stStart = b.positions.length / 3;
-    const pIdx = st % partMod;
-    for (let s = 0; s <= segs; s++) {
-      const v = s / segs;
-      const lx = dirX * Math.pow(v, 1.45) * maxLean;
-      const lz = dirZ * Math.pow(v, 1.45) * maxLean;
-      const y = maxH * v;
-      const w = 1 - 0.5 * v;
-      const ia = pushVertex(b, lx - rx * w, y, lz - rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 0, v, 1, pIdx);
-      const ib = pushVertex(b, lx + rx * w, y, lz + rz * w, dirX * 0.7, 0.7, dirZ * 0.7, 1, v, 1, pIdx);
-      setVertexSkin(b, ia, 0, 0, 0, st, v, v * 0.2);
-      setVertexSkin(b, ib, 0, 0, 0, st, v, v * 0.2);
-    }
-    for (let s = 0; s < segs; s++) {
-      const a = stStart + s * 2;
-      b.indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-    if (anemone) {
-      // Whorl of 3 spreading ternate involucral bracts midway up each wood anemone flower stem!
-      const vtBr = 0.56;
-      const brX = dirX * Math.pow(vtBr, 1.45) * maxLean;
-      const brZ = dirZ * Math.pow(vtBr, 1.45) * maxLean;
-      const brY = maxH * vtBr;
-      for (let br = 0; br < 3; br++) {
-        addBasalLeafBlade(b, brX, brY, brZ, az + br * ((Math.PI * 2) / 3), 0.3, 0.04, -0.06, 0.15, st, 0);
+    for (let s = 0; s < stalkPts.length; s++) {
+      const v = s / (stalkPts.length - 1);
+      const p = stalkPts[s];
+      const rad = 0.038 * (1 - 0.62 * v);
+      for (let k = 0; k <= sides; k++) {
+        const th = (k / sides) * Math.PI * 2;
+        const cx = Math.cos(th);
+        const cz = Math.sin(th);
+        const iv = pushVertex(b, p.x + cx * rad, p.y, p.z + cz * rad, cx, 0.1, cz, k / sides, v, 1, st);
+        setVertexSkin(b, iv, 0, 0, 0, st, v, 0.1);
       }
     }
-    const fx = dirX * maxLean;
-    const fz = dirZ * maxLean;
-    const fy = maxH + 0.012;
-    const flStart = b.positions.length / 3;
-    const tiltSide = 0.45 + (st % 2) * 0.18;
-    addCuppedBlossom(b, fx, fy, fz, dirX * tiltSide, 0.88, dirZ * tiltSide, anemone ? 0.165 : 0.098, az * 1.2, 2, pIdx, petalCnt);
-    const flEnd = b.positions.length / 3;
-    for (let vi = flStart; vi < flEnd; vi++) {
-      const uvY = b.uvs[vi * 2 + 1];
-      setVertexSkin(b, vi, 0, 0, 0, st, 0.96, uvY > 0.2 ? 0.95 : 0.25);
+    for (let s = 0; s < stalkPts.length - 1; s++) {
+      for (let k = 0; k < sides; k++) {
+        const a = stStart + s * stride + k;
+        const c = a + stride;
+        b.indices.push(a, a + 1, c, a + 1, c + 1, c);
+      }
+    }
+
+    // Prominent ascending cauline stem leaves climbing the lower-mid stalk (`vt = 0.06..0.46`, `partIndex = sl % 2`).
+    const stemLeaves = st === 0 ? [5, 7, 9, 11][qIdx] : [3, 4, 5, 6][qIdx];
+    for (let sl = 0; sl < stemLeaves; sl++) {
+      const frac = sl / Math.max(1, stemLeaves - 1);
+      const vt = 0.06 + frac * 0.40;
+      const px = baseOffX + dirX * Math.pow(vt, 1.8) * maxLean;
+      const pz = baseOffZ + dirZ * Math.pow(vt, 1.8) * maxLean;
+      const py = maxH * vt;
+      const lAz = az + sl * 2.399963 + 0.5;
+      const sScale = 1 - frac * 0.64;
+      addBasalLeafBlade(b, px, py, pz, lAz, 0.54 * sScale, (0.20 * sScale) / yAspect, -0.04 / yAspect, 0.18 * sScale, sl % 2, sl % 2, 3);
+    }
+
+    const bells = st === 0 ? [10, 14, 19, 26][qIdx] : [5, 7, 9, 14][qIdx];
+    const bellSegsHi = [9, 10, 12, 14][qIdx];
+    const bellSegsLo = [6, 7, 8, 10][qIdx];
+    for (let bl = 0; bl < bells; bl++) {
+      const t = bl / Math.max(1, bells - 1);
+      const vt = 0.28 + t * 0.52;
+      // Broad secund frontal sweep with fuller thimble bells hugging the sturdy stalk.
+      const bellYaw = az + Math.sin(bl * 2.15 + st) * 0.88 + ((bl % 3) - 1) * 0.24;
+      const stemX = baseOffX + dirX * Math.pow(vt, 1.8) * maxLean;
+      const stemZ = baseOffZ + dirZ * Math.pow(vt, 1.8) * maxLean;
+      const cx = stemX + Math.cos(bellYaw) * 0.056;
+      const cz = stemZ + Math.sin(bellYaw) * 0.056;
+      const cy = maxH * vt;
+      const sizeScale = 1 - 0.34 * t;
+      if (qIdx >= 1) {
+        addBasalLeafBlade(b, stemX, cy + 0.01 / yAspect, stemZ, bellYaw, 0.095 * sizeScale, 0.025 / yAspect, -0.02 / yAspect, 0.028 * sizeScale, st, 0, 2);
+      }
+      addCalyxStar(b, cx, cy + 0.014 / yAspect, cz, 0.054 * sizeScale, 1, st, st, vt);
+      const blStart = b.positions.length / 3;
+      addTubularBell(b, cx, cy, cz, Math.cos(bellYaw), Math.sin(bellYaw), 0.072 * sizeScale, 0.23 * sizeScale, 3, st, 1.35, true, t < 0.26 ? bellSegsHi : bellSegsLo, t >= 0.26);
+      const blEnd = b.positions.length / 3;
+      for (let vi = blStart; vi < blEnd; vi++) {
+        const uvY = b.uvs[vi * 2 + 1];
+        setVertexSkin(b, vi, cx, cy, cz, st, vt, uvY * 0.35, 0.5 + uvY * 0.5);
+      }
+    }
+
+    // Dense overlapping spire of plump ovoid unopened buds crowning spire apex (`vt = 0.80..0.98`).
+    const buds = st === 0 ? [7, 9, 12, 16][qIdx] : [3, 5, 6, 9][qIdx];
+    for (let bd = 0; bd < buds; bd++) {
+      const budT = bd / Math.max(1, buds - 1);
+      const vt = 0.80 + budT * 0.18;
+      const budYaw = az + Math.sin(bd * 2.15 + st) * 0.72;
+      const budR = 0.068 * (1 - 0.42 * budT);
+      const lat = 0.048 * (1 - 0.55 * budT);
+      const cx = baseOffX + dirX * Math.pow(vt, 1.8) * maxLean + Math.cos(budYaw) * lat;
+      const cz = baseOffZ + dirZ * Math.pow(vt, 1.8) * maxLean + Math.sin(budYaw) * lat;
+      const cy = maxH * vt;
+      addEllipsoidOrb(b, cx, cy, cz, budR, (budR * 1.85) / yAspect, budR, 1, st, 2, 4, st, vt);
     }
   }
-
   return finalizeGeometry(b);
 }
 
