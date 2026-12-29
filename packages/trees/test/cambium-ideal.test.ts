@@ -75,3 +75,14 @@ test("a form without a recipe grows as it does", () => {
   assert.deepEqual(kinds(["Oak", "Beech", "Scots pine", "Stone pine", "Spruce", "Corsican pine", "Weeping willow", "Silver birch", "White willow", "Crack willow", "Eucalyptus"]), Array(11).fill(true));
   assert.deepEqual(kinds(["Lombardy poplar", "Queen palm", "Hawthorn", "Leyland cypress"]), Array(4).fill(false));
 });
+
+test("a perfected broadleaf no taller than a person stays about its own size, and out of the ground", () => {
+  // (The windows in its crown were looked for in masses larger than the tree: an oak of a metre grew to one and a half, with eighteen pieces of wood under the ground, one of half a metre with thirty.)
+  for (const [name, height] of [["Oak", 1], ["Oak", 0.5], ["Beech", 1], ["Ash", 1]] as const) for (const seed of [3, 11]) {
+    const sp = species(name), f = height / sp.height, tree = growCambiumTree(sp, { height, crownRadius: sp.crownRadius * f, crownBase: sp.crownBase * f, trunkRadius: sp.trunkRadius * f ** 1.2 }, seed, undefined, { ideal: 1 });
+    const sk = tree.skeleton, high = Math.max(...sk.y.slice(0, sk.count)), under = Array.from({ length: sk.count }, (_, i) => i).filter((i) => sk.order[i] > 0 && sk.y[i] < 0).length;
+    // (One of half a metre may still stand over its height: the faces of its masses are closed before its windows are, and some lie there.)
+    if (height >= 1) assert.ok(high < 1.1 * height, `${name} of ${height} m, seed ${seed}: its wood ends at ${high.toFixed(2)} m`);
+    assert.ok(under <= 1, `${name} of ${height} m, seed ${seed}: ${under} pieces of wood under the ground`);
+  }
+});

@@ -56,3 +56,13 @@ test("a weeping willow as stored keeps its curtain within the pieces a tree may 
     assert.ok(tree.skeleton.count < 9000, `seed ${seed}: ${tree.skeleton.count} pieces`);
   }
 });
+
+test("a small perfected willow grows on a steep hill, where none of its billows clears the ground", () => {
+  // (Its strands were lit by the nearest of no billows at all: the grower threw.)
+  const height = 3, stand = { enclosure: 0, lopsided: 0, openX: 1, openZ: 0, canopy: 1, gap: 1, slopeX: 0.3, slopeZ: 0 };
+  for (const seed of [3, 7]) {
+    const t = growCambiumTree(willow, { height, crownBase: 0.1 * height, crownRadius: 0.4 * height, trunkRadius: 0.01 * height }, seed, stand, { ideal: 1 }).cambium!.twigs;
+    assert.ok(t.count > 50, `seed ${seed}: ${t.count} sprays`);
+    for (const a of [t.x, t.y, t.z, t.scale, t.sunVis4, t.lobeNx, t.lobeNy, t.lobeNz]) assert.ok(a.every(Number.isFinite), `seed ${seed}`);
+  }
+});

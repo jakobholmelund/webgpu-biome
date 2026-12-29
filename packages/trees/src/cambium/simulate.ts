@@ -4463,11 +4463,11 @@ function inCompany(at: { x: ArrayLike<number>; y: ArrayLike<number>; z: ArrayLik
  * and longer, the further it has come to that (`weeps`). Each goes on from a twig the way that grows, bends over and
  * falls. They hang limb by limb, thick under one and thin under the next, so that each limb has a curtain of its own and
  * the sky is seen between two. They end by `hem`, those of each limb at a height of their own: cut off at one level they
- * made a skirt. Gives a flag for each node on one.
+ * made a skirt. On a hill (`rise`) they end over it as well. Gives a flag for each node on one.
  */
 function hangShoots(dna: CambiumDna, seed: number, hem: number, count: number, top: number, limbReach: ArrayLike<number>,
   append: (p: number, x: number, y: number, z: number, r: number, order: number, sky: number, az: number, young: number) => number,
-  room: () => boolean): Uint8Array {
+  room: () => boolean, rise: (x: number, z: number) => number): Uint8Array {
   // (Those of an old tree are the longest, spring closer together, and end at the most heights.)
   const weeps = Math.min(1, dna.weeps!), hair = fullyWeeps(dna), rng = new Random(hashSeed(seed) ^ 0x4e1d7a93), flag = new Uint8Array(wX.length);
   const long = PENDANT * (1 + 0.35 * hair) * Math.sqrt(dna.weeps!) * top, share = new Map<number, number>(), ends = new Map<number, number>(), taken = new Set<number>();
@@ -4511,8 +4511,9 @@ function hangShoots(dna: CambiumDna, seed: number, hem: number, count: number, t
       let step = Math.min(s < bend ? PENDANT_PIECE / 3 : PENDANT_PIECE, length - s);
       while (step > 0.08 && pitch(s) - pitch(s + step) > PENDANT_TURN) step *= 0.8;
       const down = pitch(s + 0.5 * step), flat = step * Math.cos(down), y = wY[at0] + step * Math.sin(down);
-      if (y < ends.get(wL[j])!) break;
-      at0 = append(at0, wX[at0] + flat * Math.cos(az), y, wZ[at0] + flat * Math.sin(az), wR[at0] * Math.pow(0.8, step / 0.32), order, Math.max(0.4, wSky[j]), kept, 1);
+      const x = wX[at0] + flat * Math.cos(az), z = wZ[at0] + flat * Math.sin(az), hill = rise(x, z);
+      if (y < ends.get(wL[j])! || (hill && y < hill + LOW_END * top)) break;
+      at0 = append(at0, x, y, z, wR[at0] * Math.pow(0.8, step / 0.32), order, Math.max(0.4, wSky[j]), kept, 1);
       if (at0 < 0) break;
       flag[at0] = 1;
       s += step;
@@ -5658,7 +5659,7 @@ function extractCambiumTree(
       passTo = n;
     }
   }
-  const pendant = dna.weeps ? hangShoots(dna, arena.seed, hem === undefined ? 0 : hem * maxOldY, n, maxOldY, limbMaxReach, appendChild, () => n < capacity - 4) : undefined;
+  const pendant = dna.weeps ? hangShoots(dna, arena.seed, hem === undefined ? 0 : hem * maxOldY, n, maxOldY, limbMaxReach, appendChild, () => n < capacity - 4, rise) : undefined;
   const skX = wX.slice(0, n);
   const skY = wY.slice(0, n);
   const skZ = wZ.slice(0, n);
@@ -6423,7 +6424,7 @@ function extractCambiumTree(
     // (A leaf is as large on a young tree, and its twigs are short: a long spray on one is a branch of its own. What hangs from an old one is thin as well.)
     if (dna.weeps !== undefined) finalScale *= onPendant ? PENDANT_SPRAY : agedSpray(maxOldY);
     if ((dna.curtainLength > 1.0 || dna.weeps) && dyv < -0.55) {
-      const maxHangScale = Math.max(0.22, (twY - 0.62) / Math.max(0.35, -dyv * 1.52));
+      const maxHangScale = Math.max(0.22, (twY - rise(twX, twZ) - 0.62) / Math.max(0.35, -dyv * 1.52));
       if (finalScale > maxHangScale) finalScale = maxHangScale;
     }
     const twEth = nodeEthylene[twSkIdx];

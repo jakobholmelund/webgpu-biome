@@ -1470,6 +1470,35 @@ function fullSprays(tree: GrownTree, dna: CambiumDna): GrownTree {
   return { ...tree, cambium: { ...native, twigs } };
 }
 
+/** How far over the hill a spray that would end in it is turned to end (m), and at how much of its length it ends. */
+const OVER_HILL = 0.03, SPRAY_ENDS = 0.9;
+
+/**
+ * A tree on a hill with no spray's end in the ground: one that goes into it is turned up off it, as little as will do. (A
+ * bush's lowest shoots lie along the ground, and get their full length, and the crown its width, after they are laid.)
+ */
+function overHill(tree: GrownTree): GrownTree {
+  const native = tree.cambium, slope = native?.slope;
+  if (!native || !slope) return tree;
+  const t = native.twigs, normal = [-slope[0], 1, -slope[1]], steep = Math.hypot(...normal), up = normal.map((v) => v / steep);
+  const twigs = { ...t, dx: t.dx.slice(), dy: t.dy.slice(), dz: t.dz.slice(), upx: t.upx.slice(), upy: t.upy.slice(), upz: t.upz.slice() };
+  let turned = 0;
+  for (let i = 0; i < t.count; i++) {
+    const long = SPRAY_ENDS * t.scale[i], d = [t.dx[i], t.dy[i], t.dz[i]], over = (t.y[i] - riseAt(slope, t.x[i], t.z[i])) / steep, off = d[0] * up[0] + d[1] * up[1] + d[2] * up[2];
+    if (over + long * off >= 0) continue;
+    // (Along the hill the way it went; straight into it, down the hill.)
+    let along = d.map((v, c) => v - off * up[c]), flat = Math.hypot(...along);
+    if (flat < 1e-3) [along, flat] = [[-slope[0], -(slope[0] ** 2 + slope[1] ** 2), -slope[1]], Math.hypot(slope[0], slope[0] ** 2 + slope[1] ** 2, slope[1])];
+    const rises = clamp((OVER_HILL - over) / long, -1, 0.9), goes = Math.sqrt(1 - rises * rises), way = along.map((v, c) => (v / flat) * goes + up[c] * rises);
+    [twigs.dx[i], twigs.dy[i], twigs.dz[i]] = way;
+    // (Its upper side stays up, square to its way.)
+    const top = [t.upx[i], t.upy[i], t.upz[i]], leans = top[0] * way[0] + top[1] * way[1] + top[2] * way[2], square = top.map((v, c) => v - leans * way[c]), size = Math.hypot(...square);
+    if (size > 1e-3) [twigs.upx[i], twigs.upy[i], twigs.upz[i]] = square.map((v) => v / size);
+    turned++;
+  }
+  return turned ? { ...tree, cambium: { ...native, twigs } } : tree;
+}
+
 /** A tree grown from its ideal genes, its crown then drawn to its ideal (cambium/ideal.ts). */
 function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: Stand | undefined, options: CambiumGrowthOptions, dna: CambiumDna, k: number): GrownTree {
   const recipe = idealRecipe(dna);
@@ -1518,8 +1547,9 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
   for (let i = sk.count - 1; i >= 0; i--) if (sk.parent[i] >= 0 && (keep[i] ||= sk.order[i] ? 0 : 1)) keep[sk.parent[i]] = 1;
   for (let i = 0; i < sk.count; i++) if (sk.parent[i] < 0) keep[i] = 1;
   const clean = keepWood(drawn, keep);
+  // (On the wood it is finished with, `finishCambiumTree`: laid by another rule, up to one spray in forty stayed on a wire.)
   // (Which of a pine's sprays hang on wires is judged before it gets limbs of its own for the lowest: those are thin at first, and would pass for wires.)
-  return recipe.pads || recipe.borne ? withoutWires(clean, k, (t) => ramify(t, { ...dna, ...genes }, seed), recipe.borne ? BROAD_ROUNDS : undefined) : clean;
+  return recipe.pads || recipe.borne ? withoutWires(clean, k, (t) => ramify(t, { ...dna, ...genes }, seed, true), recipe.borne ? BROAD_ROUNDS : undefined) : clean;
 }
 
 /** Whether a host draws the tree's foot and counts on its stems. */
@@ -1553,7 +1583,7 @@ export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiu
   // (A natural tree of a species that has an ideal keeps the limbs that arch over as it grew them.)
   const lay = (t: GrownTree): GrownTree => ramify(t, dna, seed, drawn || !idealRecipe(dna)), first = lay(tree);
   const laid = first.cambium && (dna.wideCrown || fullyWeeps(dna)) ? withoutLoneLimbs(tree, first, lay, fullyWeeps(dna) > 0) : first;
-  return taperStem(drawn ? laid : fullSprays(laid, dna), dna);
+  return taperStem(overHill(drawn ? laid : fullSprays(laid, dna)), dna);
 }
 
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */

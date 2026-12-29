@@ -61,6 +61,32 @@ test("among others a tree leans out over the hill, further than one alone: from 
   assert.ok(among > 1 && among > 2 * alone, `${(among / 2).toFixed(2)} m down the hill in a wood, ${(alone / 2).toFixed(2)} m alone`);
 });
 
+test("an aspen among others moves further down the hill than one alone, and a birch moves down it both ways", () => {
+  // (A birch's limbs each answer the light for themselves, round an upright leader: among others its crown moves less than it did when it forked, and no less than this.)
+  const wood = { enclosure: 0.8, gap: 0.4 }, down = { slopeX: -STEEP, slopeZ: 0 }, moves = (name: string, seed: number, stand: Partial<Stand>) => middle(grow(name, seed, { ...stand, ...down })) - middle(grow(name, seed, stand));
+  let alone = 0, among = 0;
+  for (const seed of [7, 8]) {
+    alone += moves("Aspen", seed, {});
+    among += moves("Aspen", seed, wood);
+    for (const stand of [{}, wood]) assert.ok(moves("Silver birch", seed, stand) > 0.3, `a birch, seed ${seed}: ${moves("Silver birch", seed, stand).toFixed(2)} m`);
+  }
+  assert.ok(among > alone && alone > 0, `an aspen ${(among / 2).toFixed(2)} m in a wood, ${(alone / 2).toFixed(2)} m alone`);
+});
+
+test("low on a hill a bush's sprays and an old birch's hanging shoots end over the ground", () => {
+  // (A birch's shoots stopped at a level height, and a bush's lowest sprays were laid along level ground.)
+  for (const [name, height, slopeX] of [["Silver birch", 18, 0.6], ["Sea buckthorn", 4, 0.3], ["Blackthorn", 4, 0.6]] as const) for (const ideal of name === "Silver birch" ? [0, 1] : [0]) {
+    const tree = growCambiumTree(speciesOf(name), { height, crownBase: 0.1 * height, crownRadius: (name === "Silver birch" ? 0.3 : 0.4) * height, trunkRadius: 0.01 * height }, 7, { ...OPEN_STAND, slopeX }, { ideal });
+    const s = tree.skeleton, t = tree.cambium!.twigs;
+    for (let i = 0; i < s.count; i++) assert.ok(s.order[i] === 0 || s.y[i] >= slopeX * s.x[i], `${name}: wood ${(slopeX * s.x[i] - s.y[i]).toFixed(2)} m under the hill`);
+    for (let i = 0; i < t.count; i++) {
+      const e = 0.9 * t.scale[i], over = t.y[i] + e * t.dy[i] - slopeX * (t.x[i] + e * t.dx[i]);
+      assert.ok(over > -1e-3, `${name}: a spray ends ${(-over).toFixed(2)} m under the hill`);
+      assert.ok(Math.abs(Math.hypot(t.dx[i], t.dy[i], t.dz[i]) - 1) < 1e-3 && Math.abs(t.dx[i] * t.upx[i] + t.dy[i] * t.upy[i] + t.dz[i] * t.upz[i]) < 0.02, `${name}: its way and its upper side are square`);
+    }
+  }
+});
+
 /** Where its trunk's middle line is at a height, along x. */
 const stemAt = ({ skeleton: s }: GrownTree, y: number) => {
   let a = -1;

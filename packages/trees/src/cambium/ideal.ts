@@ -533,10 +533,15 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
     const old = i < first ? stay[i] : -1;
     light(twigs, i, masses, old < 0 ? points[i - first].mass : inMass[old], old < 0 ? 1 : out[old], k);
   }
-  if (!open && !r.spire) return shutWindows(sk, twigs, from, masses, wide, median, r.rise, k, rng);
+  // (Windows were found over the top of a small tree and under the ground, in masses larger than itself, and wood grown out to close them.)
+  if (!open && !r.spire && height < SPRAYS_HIGH * median) return { twigs, from };
+  if (!open && !r.spire) return shutWindows(sk, twigs, from, masses, wide, median, r.rise, k, rng, height < 2 * SPRAYS_HIGH * median ? [0.5 * base, height + 0.3 * median] : undefined);
   // (Pads and clumps keep theirs: which of them hang on wires is seen on the wood they get, `withoutWires`.)
   return { twigs: r.pads || r.borne ? twigs : dropHung(sk, twigs, masses, r.spire ? sk.count - from.length : 0, k), from };
 }
+
+/** A tree less high than so many of its sprays has masses that stand far out of it (`domeMasses` makes none too small to close), and is not looked through for windows; one up to twice as high gets no spray out of its own height for them. */
+const SPRAYS_HIGH = 6;
 
 /**
  * Rings of masses over the dome, uneven in place and size, evenly spaced along its outline: a tall crown has more rings
@@ -1265,8 +1270,9 @@ const HANGS = 0.8;
  * Where one still sees right through a closed crown, a spray more on the face of the mass there. Each mass was closed by
  * itself, by how many sprays stand near a place on its face, and those are short and thin. Where their gaps fall behind
  * each other the sky shows. So it is looked through with its sprays in their places; what closed one side may do for the next.
+ * `within`: the heights none is laid out of, for a tree smaller than its masses.
  */
-function shutWindows(sk: Skeleton, t: TwigInstances, from: number[], masses: readonly Mass[], wide: number, median: number, rise: number, k: number, rng: Random): { twigs: TwigInstances; from: number[] } {
+function shutWindows(sk: Skeleton, t: TwigInstances, from: number[], masses: readonly Mass[], wide: number, median: number, rise: number, k: number, rng: Random, within: readonly [number, number] = [-Infinity, Infinity]): { twigs: TwigInstances; from: number[] } {
   const old = sk.count - from.length, cell = (WINDOW * median) / 3, half = Math.ceil((LEAFY * median) / cell), far = Math.max(...masses.map((m) => Math.hypot(m.x, m.z) + m.r));
   // (A picture of the crown for each side: `high` cells to a column, a border round it.)
   const foot = Math.min(...masses.map((m) => m.y - m.h)) - UPWARD * far, edge = half + 2, high = Math.ceil((Math.max(...masses.map((m) => m.y + m.h)) + UPWARD * far - foot) / cell) + 2 * edge, columns = Math.ceil((2 * far) / cell) + 2 * edge;
@@ -1316,7 +1322,7 @@ function shutWindows(sk: Skeleton, t: TwigInstances, from: number[], masses: rea
           const { mass, u, up, ends } = gaps.get(o)!, m = masses[mass];
           for (const w of ends) {
             const x = m.x + u * ca - w * sa, y = m.y + up - w * tilt, z = m.z + u * sa + w * ca;
-            if (masses.some((n, j) => j !== mass && outOf(n, x, y, z) < 0.82) || hangs([x, y, z])) continue;
+            if (y < within[0] || y > within[1] || masses.some((n, j) => j !== mass && outOf(n, x, y, z) < 0.82) || hangs([x, y, z])) continue;
             const point = { mass, at: [x, y, z] as Vec, way: facing(m, x, y, z), node: -1 };
             points.push(point);
             closes(point);
@@ -1504,7 +1510,9 @@ function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: n
   const { twigs } = w.settle(t, stay, nodes);
   nodes.forEach((_, i) => { const j = nodes[i]; lay(twigs, stay.length + i, sk, ways[i], [sk.x[j] - cx, 0.1, sk.z[j] - cz], median * rng.range(0.8, 1.05), rng); });
 
+  // (On a steep hill a low one may have no billow that clears it: then its light is the one it grew in.)
   const tresses = columns(twigs, billows, under);
+  if (!tresses.length) return { twigs, from: w.from };
   for (let i = 0; i < twigs.count; i++) {
     const e = 0.4 * twigs.scale[i], [l, v] = nearestMass(tresses, twigs.x[i] + e * twigs.dx[i], twigs.y[i] + e * twigs.dy[i], twigs.z[i] + e * twigs.dz[i]);
     light(twigs, i, tresses, l, clamp(v, 0, 1), k);

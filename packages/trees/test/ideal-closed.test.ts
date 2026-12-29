@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { withoutWires } from "../src/cambium/ideal.ts";
 import { growCambiumTree } from "../src/cambium.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 import type { GrownTree } from "../src/tree.ts";
@@ -92,4 +93,12 @@ for (const [name, most] of [["Black alder", 0.22], ["White willow", 0.2]] as con
 test("an ideal Southern magnolia's closed windows make no hooks of its low limbs", () => {
   const long = mean([23, 42, 77].map((seed) => hooks(grow("Southern magnolia", seed))));
   assert.ok(long < 0.5, `${long.toFixed(1)} m of thick wood hang`);
+});
+
+test("no spray of a finished perfected pine hangs on a wire", () => {
+  // (Which do was judged on wood laid by another rule than the tree is finished with, and up to one in forty stayed.)
+  for (const [name, seed] of [["Scots pine", 3], ["Scots pine", 11], ["Monterey pine", 3]] as const) {
+    const tree = grow(name, seed), all = tree.cambium!.twigs.count, left = withoutWires(tree, 1, (t) => t, 1).cambium!.twigs.count;
+    assert.ok(all - left <= 0.002 * all, `${name}, seed ${seed}: ${all - left} of ${all}`);
+  }
 });
