@@ -19,6 +19,29 @@ export const SHEETS = {
     // (A bilberry's bell is waxy, greenish and flushed with rose: this is a white petal's skin, dyed.)
     ["bilberryBell", "anemone_star_flower", 0, [384, 256, 64, 64], { cut: [0.3, 0.3, 0.7, 0.75], fill: true, tint: [0.5, 0.36, 0.24] }],
   ],
+  // Ling. Its flowers are paler in the picture than on a heath in August; the spikes stand on, dried, through the winter.
+  forestHeather: [
+    ["heatherSpikeA", "heather_sprig", "all", [0, 0, 64, 256], { box: [192, 152, 280, 512], alone: [229, 300], without: [[262, 440, 290, 520], [180, 440, 200, 520]], tint: [0.72, 0.6, 0.94] }],
+    ["heatherSpikeB", "heather_sprig", "all", [64, 0, 64, 256], { box: [478, 70, 566, 384], tint: [0.72, 0.6, 0.94] }],
+    ["heatherDry", "herb_forest_heath", "all", [128, 0, 64, 256], { box: [806, 562, 904, 946], tint: [0.56, 0.62, 0.64] }],
+    ["heatherTip", "herb_forest_heath", "all", [192, 0, 64, 128], { box: [132, 545, 212, 700], alone: [171, 620], tint: [0.9, 0.94, 1] }],
+    ["stemHeather", "heather_sprig", "all", [192, 128, 64, 128], { box: [512, 896, 524, 942], strip: true, tint: [1.5, 1.4, 1.3] }],
+    ["heatherCrown", "heather_sprig", "all", [256, 0, 128, 256], { box: [394, 70, 634, 480], tint: [0.72, 0.6, 0.94] }],
+    ["heatherCrownDry", "heather_sprig", "all", [384, 0, 128, 256], { box: [394, 70, 634, 480], tint: [0.56, 0.45, 0.25] }],
+    ["heatherShootA", "heather_sprig", "all", [0, 256, 128, 256], { box: [146, 630, 340, 952], without: [[140, 600, 172, 690]], tint: [1.05, 1, 1.1] }],
+    ["heatherShootB", "heather_sprig", "all", [128, 256, 128, 256], { box: [446, 632, 616, 952], tint: [1.05, 1, 1.1] }],
+    ["heatherShootC", "heather_sprig", "all", [256, 256, 128, 256], { box: [718, 630, 876, 950], without: [[850, 640, 890, 690]], tint: [1.05, 1, 1.1] }],
+    ["heatherShootD", "herb_forest_heath", "all", [384, 256, 128, 256], { box: [58, 542, 292, 986], tint: [0.8, 0.86, 1] }],
+  ],
+  // Bell heather, and its bells gone russet.
+  forestErica: [
+    ["ericaSpray", "herb_forest_heath", "all", [0, 0, 256, 512], { box: [86, 40, 250, 336], tint: [0.84, 0.86, 0.92] }],
+    ["ericaDry", "herb_forest_heath", "all", [256, 0, 128, 256], { box: [86, 40, 250, 336], tint: [0.66, 1.5, 0.34] }],
+    ["ericaShoot", "herb_forest_heath", "all", [384, 0, 64, 256], { box: [804, 44, 918, 484], tint: [0.9, 0.92, 1] }],
+    ["stemErica", "herb_forest_heath", "all", [448, 0, 64, 128], { box: [164, 440, 174, 478], strip: true, tint: [0.8, 0.8, 0.8] }],
+    ["ericaBell", "herb_forest_heath", "all", [256, 256, 128, 128], { box: [436, 168, 590, 410], fill: true, tint: [0.84, 0.86, 0.92] }],
+    ["ericaSprig", "herb_forest_heath", "all", [384, 256, 128, 128], { box: [112, 322, 222, 456], tint: [0.9, 0.92, 1] }],
+  ],
   forestBluebell: [
     ["bluebellSpray", "herb_forest_bluebell", "all", [0, 0, 256, 512], { box: [92, 76, 504, 944], tint: [0.62, 0.64, 0.96] }],
     ["bluebellA", "herb_forest_bluebell", "all", [256, 0, 128, 256], { box: [550, 80, 734, 356], tint: [0.62, 0.64, 0.96] }],

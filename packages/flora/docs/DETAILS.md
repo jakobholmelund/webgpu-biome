@@ -31,7 +31,7 @@ There are seven kinds of season:
 | `season` | What it does |
 | --- | --- |
 | `evergreen` | Stays as it is. |
-| `heather` | Green, then in flower in late summer. |
+| `heather` | Green, then in flower in late summer; the flowers stand on, dry and brown, until the next spring. |
 | `deciduous` | Loses its leaves in winter. |
 | `vernal` | In flower in spring, then dies back; gone in winter. |
 | `autumnFungi` | Comes up in autumn, with a small flush in early summer. |

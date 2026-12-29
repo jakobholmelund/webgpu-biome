@@ -141,7 +141,8 @@ test("quality: \"hero\" and quality: \"high\" share \"full\" 256x256 DataArrayTe
 
 test("incremental subsetting only fetches newly added cells and packs exact layer count", async () => {
   disposals.clear();
-  const combo = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.heather];
+  // (Without its habit a heather is the simple cushion of this atlas.)
+  const combo = [FLORA_SPECIES.ladyFern, { ...FLORA_SPECIES.heather, habit: undefined }];
   const comboCells = floraCellsForSpecies(combo);
   const newCells = comboCells.filter((c) => !fernCells.includes(c));
   const f = createFlora({

@@ -4,7 +4,7 @@
 // stones stay where they are. For the mountains' own wood it gives the valley back untouched.
 
 import type * as THREE from "three/webgpu";
-import { float, max, mix, sin, smoothstep, texture, uniform, vec3 } from "three/tsl";
+import { abs, float, max, mix, sin, smoothstep, step, texture, uniform, vec3 } from "three/tsl";
 import { FLORA_SPECIES, type FloraScatterRule, type FloraSiteSample, type FloraSpecies } from "webgpu-flora";
 import { GRASSES, MORE_PLANTS, NO_GRASS, type Species, cloneSpecies } from "webgpu-grass";
 import type { ScannedPlacement } from "webgpu-rocks/scanned";
@@ -51,6 +51,8 @@ interface Dress {
   rows(h: Here): readonly Row[];
   /** Trodden or shaded, the meadow's own, a second one in patches, what stands at the water, and heather, where the set has any. */
   grasses(season?: YearsDay): Species[];
+  /** What grows in among a stand's own grass: the row of `grasses` where chance is low, and where it is high. (One kind to a stand is a field sown by a machine.) */
+  among: readonly (readonly [stand: number, low: number, high: number])[];
   /** How much of the grass the crowns' shade takes (1: all of it), how wide the wet edge's own grass reaches (m, beside the beach), and from which share of its pattern on. */
   shade: number; damp: readonly [number, number];
   /** Where dwarf shrubs stand in place of grass, as the pattern has it (0..1): left out, nowhere. */
@@ -111,7 +113,7 @@ const ling = (season?: YearsDay, set: Partial<Species> = {}): readonly [Species,
   const date = season?.date ?? 168, out = smooth(198, 224, date) * (1 - smooth(250, 272, date)), over = smooth(250, 280, date), by = season?.grass ?? [1, 1, 1];
   const mixed = (a: Rgb, b: Rgb, t: number) => a.map((v, i) => v + (b[i] - v) * t) as unknown as Rgb;
   // (No blue in it to speak of: in the shade the sky gives it more than enough, and it went the colour of ink.)
-  const leaf: Rgb = mixed(mixed([0.086, 0.1, 0.042], [0.158, 0.116, 0.085], out), [0.18, 0.136, 0.078], over), head = mixed(mixed([0.11, 0.12, 0.054], [0.42, 0.224, 0.28], out), [0.27, 0.192, 0.118], over), to = (v: number) => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, "0");
+  const leaf: Rgb = mixed(mixed([0.086, 0.1, 0.042], [0.098, 0.098, 0.062], out), [0.13, 0.112, 0.07], over), head = mixed(mixed([0.11, 0.12, 0.054], [0.25, 0.165, 0.25], out), [0.2, 0.155, 0.105], over), to = (v: number) => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, "0");
   const tint = head.map((v, i) => v / leaf[i]) as [number, number, number], own = leaf.map((v, i) => v / by[i]);
   return [GRASSES.wavyHairGrass, {
     name: "Heather", height: 0.18, heightSpread: 0.6, density: 3.6, tufted: true, width: 0.0016, widthSpread: 0.0005, splay: 1.05, droop: 0.16, twist: 0.8, seedHead: 0.36, seedShare: 1, seedShape: "spike", stem: 0, stiffness: 0.92, clump: 1, clumpScale: 1.1, tussock: 0.24, disorder: 0.9,
@@ -119,7 +121,11 @@ const ling = (season?: YearsDay, set: Partial<Species> = {}): readonly [Species,
   }];
 };
 /** Plants that are there for their leaves, all the year or until the frost: the flowers of a summer are gone by October. */
-const lasts: ReadonlySet<string> = new Set(["bracken", "ladyFern", "royalFern", "hazelSapling", "bilberry", "crowberry", "cottonGrassTussock", "reedmace", "horsetail", "giantHorsetail", "yellowFlag", "dogsMercury"]);
+const lasts: ReadonlySet<string> = new Set(["bracken", "ladyFern", "royalFern", "hazelSapling", "bilberry", "crowberry", "cottonGrassTussock", "reedmace", "horsetail", "giantHorsetail", "yellowFlag", "dogsMercury", "heather", "bellHeather", "bramble", "boletus", "flyAgaric", "chanterelle", "inkcap"]);
+/** And these stand on as dry stalks with their seed: fewer of them than flowered. */
+const STALKS: ReadonlySet<string> = new Set(["yarrow", "fireweed", "meadowsweet", "spearThistle", "cowParsley"]);
+/** Toadstools come up with the autumn, and hardly before September. */
+const CAPS: ReadonlySet<string> = new Set(["boletus", "flyAgaric", "chanterelle", "inkcap"]);
 /** What the words for heather ask for: not plants of their own, but more of that. */
 const LING: ReadonlySet<string> = new Set(["heather", "bellHeather"]);
 
@@ -141,15 +147,24 @@ const DRESS: Readonly<Record<SetName, Dress>> = {
       ["woodSorrel", 0.4, 1.6, [0.9, 1.3], (s) => h.cover(s) * h.patch(s, 38) * 0.8 * h.near(s, 45)],
       ["dogsMercury", 0.45, 4, [0.75, 1.2], (s) => h.cover(s) * h.patch(s, 37, 1.3) ** 2 * 0.9 * h.near(s, 70)],
       ["hazelSapling", 2.4, 6, [0.6, 1.4], (s) => h.rim(s) * h.patch(s, 10) * 0.9, { suppressesTurf: true }],
+      ["bramble", 1.3, 4, [0.6, 1], (s) => h.rim(s) * h.patch(s, 56, 1.2) ** 3 * 0.8, { suppressesTurf: true }],
+      ["spearThistle", 1.2, 3, [0.6, 0.95], (s) => h.open(s) * h.patch(s, 57) ** 3 * 0.45 * h.near(s, 70)],
+      ["chanterelle", 0.6, 1.6, [0.7, 1.3], (s) => (h.rim(s) * 0.6 + h.cover(s) * 0.4) * h.patch(s, 54, 0.8) ** 3 * h.near(s, 32)],
+      ["inkcap", 0.5, 1.4, [0.7, 1.3], (s) => (h.verge(s) * 0.4 + h.open(s) * 0.4) * h.patch(s, 55, 0.7) ** 5 * h.near(s, 32)],
       ["meadowsweet", 0.7, 2.6, [0.7, 1.1], (s) => h.bank(s, 1.5, 8) * h.patch(s, 24) ** 2 * h.open(s)],
       ["marshMarigold", 0.7, 2, [0.8, 1.3], (s) => h.bank(s, -0.8, 2.4) * h.patch(s, 17) * 0.5],
     ],
     grasses: () => sown(
       [GRASSES.rough, { color: "#66703d", height: 0.1, dry: 0.2, blooms: [bloom("daisy", 14, 0.2), bloom("clover", 12, 0.2), bloom("selfheal", 8, 0.14)] }],
-      [GRASSES.hayMeadow, { color: "#747f4b", height: 0.34, heightSpread: 0.75, dry: 0.12, seedShare: 0.12, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.84, 0.92, 0.82], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [bloom("buttercup", 26, 0.4, -0.3), bloom("redClover", 13, 0.2), bloom("knapweed", 6, 0.12)] }],
+      [GRASSES.hayMeadow, { color: "#70804c", height: 0.32, heightSpread: 0.75, width: 0.0034, widthSpread: 0.0022, density: 0.68, dry: 0.14, seedShare: 0.1, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.84, 0.92, 0.82], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [bloom("buttercup", 26, 0.4, -0.3), bloom("redClover", 13, 0.2), bloom("knapweed", 6, 0.12)] }],
       [GRASSES.crestedDogsTail, { color: "#86924f", density: 0.95, height: 0.27, blooms: [bloom("oxeye", 12, 0.2), bloom("buttercup", 14, 0.24)] }],
-      [GRASSES.tuftedHairGrass, { color: "#6b8248", height: 0.5, dry: 0.25 }]),
-    shade: 1, damp: [6, 0.6], gold: [0.94, 1.06, 1], floor: [0.82, 0.96, 1.04], straw: [1.2, 0.86, 1.1], dull: 1, loose: { leaves: 0.95, twigs: 0.45, cones: 0, over: 1 },
+      [GRASSES.tuftedHairGrass, { color: "#6b8248", height: 0.5, dry: 0.25 }],
+      [GRASSES.commonBent, { color: "#6f7d45", height: 0.12, density: 1.2, dry: 0.16, seedShare: 0.06 }],
+      [GRASSES.sweetVernal, { color: "#5f7442", height: 0.11, width: 0.0028, density: 1.1, dry: 0.1, seedShare: 0.04 }],
+      [GRASSES.yorkshireFog, { color: "#83905e", height: 0.27, width: 0.004, widthSpread: 0.0016, density: 0.62, dry: 0.14, seedShare: 0.14, seedTint: [1.5, 1.2, 1.08] }],
+      [GRASSES.commonBent, { color: "#697a46", height: 0.37, density: 0.9, dry: 0.16, seedShare: 0.22, seedTint: [1.4, 1.2, 1] }]),
+    among: [[0, 4, 5], [1, 6, 7], [2, 7, 1]],
+    shade: 1, damp: [6, 0.6], gold: [0.94, 1.06, 1], floor: [0.82, 0.96, 1.04], straw: [1.2, 0.93, 1.25], dull: 1, loose: { leaves: 0.95, twigs: 0.45, cones: 0, over: 1 },
   },
 
   larch: {
@@ -160,7 +175,11 @@ const DRESS: Readonly<Record<SetName, Dress>> = {
       ["thrift", 0.45, 1.2, [0.7, 1], (s) => h.halo(s) * 0.3 * h.near(s, 50)],
       ["oxeyeDaisy", 0.5, 3, [0.6, 0.95], (s) => h.open(s) * h.patch(s, 13) ** 3 * 0.6 * h.near(s, 80)],
       ["yarrow", 0.6, 2.4, [0.6, 1], (s) => h.open(s) * (0.06 + 0.26 * h.verge(s)) * h.near(s, 70)],
-      ["bilberry", 0.6, 2.4, [0.7, 1.2], (s) => ((h.halo(s) * 0.3 + h.rim(s) * 0.4 + h.cover(s) * 0.4) * h.patch(s, 44) ** 2 + 0.3 * h.foot(s)) * h.near(s, 90), { suppressesTurf: true }],
+      ["bilberry", 0.6, 2.4, [0.6, 1.1], (s) => ((h.halo(s) * 0.3 + h.rim(s) * 0.4 + h.cover(s) * 0.4 + h.open(s) * 0.22 * (1 - h.shrubs(s))) * h.patch(s, 44) ** 2 + 0.3 * h.foot(s)) * h.near(s, 90), { suppressesTurf: true }],
+      ["heather", 0.46, 0, [0.4, 0.75], (s) => (h.shrubs(s) * 0.8 + 0.3 * h.halo(s) + 0.4 * h.open(s) * h.patch(s, 53, 0.7) ** 4) * h.near(s, 60)],
+      ["crowberry", 0.5, 2.6, [0.55, 1.15], (s) => (h.halo(s) * 0.4 + h.open(s) * 0.9 * smooth(0.66, 0.92, h.patch(s, 46, 0.8))) * h.near(s, 55), { suppressesTurf: true }],
+      ["cottonGrassTussock", 0.8, 3, [0.6, 1], (s) => h.bank(s, 0.4, 7) * h.patch(s, 22, 1.4) ** 2 * 0.7],
+      ["boletus", 0.7, 2.2, [0.6, 1.1], (s) => (h.rim(s) * 0.5 + h.cover(s) * 0.3) * h.patch(s, 54, 0.8) ** 3 * h.near(s, 32)],
       ["fireweed", 0.6, 4, [0.6, 1], (s) => h.rim(s) * h.patch(s, 6) ** 4 * 0.4],
       ["ladyFern", 1.1, 2.4, [0.6, 1], (s) => h.cover(s) * h.patch(s, 11) ** 2 * 0.5],
       ["marshMarigold", 0.7, 2, [0.8, 1.3], (s) => h.bank(s, -0.8, 2.4) * h.patch(s, 17) * 0.4],
@@ -170,30 +189,44 @@ const DRESS: Readonly<Record<SetName, Dress>> = {
       [GRASSES.sheepsFescue, { color: "#828f50", height: 0.19, density: 1.15, dry: 0.2, seedShare: 0.12, patchKind: "blotches", patch: 0.36, patchSize: 4, patchSite: 0, patchTint: [0.86, 0.94, 0.84], patchTall: 1.2, mosaic: 0.24, mosaicSize: 2.2, blooms: [bloom("buttercup", 10, 0.2), bloom("harebell", 10, 0.18), bloom("birdsfoot", 14, 0.2)] }],
       [GRASSES.wavyHairGrass, { color: "#96955a", height: 0.25, seedShare: 0.35, dry: 0.25, blooms: [bloom("harebell", 8, 0.16), bloom("catsear", 6, 0.12)] }],
       [MORE_PLANTS.rush, { height: 0.42, color: "#66793f" }],
-      ling(season, { height: 0.16 })),
+      ling(season, { height: 0.16 }),
+      [GRASSES.commonBent, { color: "#76804a", height: 0.1, density: 1.2, dry: 0.2, seedShare: 0.06 }],
+      [GRASSES.sweetVernal, { color: "#667345", height: 0.1, width: 0.0026, density: 1.1, dry: 0.16, seedShare: 0.05 }],
+      [GRASSES.commonBent, { color: "#76834d", height: 0.24, density: 1, dry: 0.2, seedShare: 0.2, seedTint: [1.4, 1.2, 1] }],
+      [GRASSES.crestedDogsTail, { color: "#8a8d5c", height: 0.2, density: 1, dry: 0.28, seedShare: 0.16 }]),
+    among: [[0, 5, 6], [1, 7, 8], [2, 7, 1]],
     shade: 0.3, damp: [6, 0.64], shrubs: (open, pattern, cover) => smooth(0.72, 0.86, pattern) * clamp01(open + 0.1 * cover),
-    gold: [2, 1.5, 0.8], straw: [1.36, 1, 0.88], dull: 0.5, loose: { leaves: 0, twigs: 0.5, cones: 0.5, over: 0 }, dyes: { bilberry: { foliageColor: "#5a4a2c" }, fireweed: { accentColor: "#a56f9a" } },
+    gold: [2, 1.5, 0.8], straw: [1.12, 0.92, 1.55], dull: 0.5, loose: { leaves: 0, twigs: 0.5, cones: 0.5, over: 0 }, dyes: { bilberry: { foliageColor: "#4c5c34" }, fireweed: { accentColor: "#a56f9a" } },
   },
 
   heath: {
     grounds: { file: "grove/heath.grounds", of: [PEBBLES, BED, { recipe: HEATH_SOIL, seed: 6 }, { recipe: SAND_PATH, seed: 3 }, { recipe: R.pineFloor, seed: 5 }] },
     water: { shallow: [0.12, 0.12, 0.07], deep: [0.022, 0.034, 0.032] },
     rows: (h) => [
+      // (Bushes near by, and between them and beyond them the close mat of `ling`: either alone was a field of cabbages, or of pink grass.)
+      ["heather", 0.44, 0, [0.42, 0.95], (s) => (h.shrubs(s) * (0.45 + 0.75 * h.patch(s, 51, 0.6)) + 0.25 * h.halo(s)) * h.near(s, 62)],
+      ["bellHeather", 0.55, 1.6, [0.45, 0.85], (s) => (h.shrubs(s) * h.patch(s, 52, 0.7) ** 2 + 0.3 * h.halo(s)) * h.near(s, 50)],
       ["bilberry", 0.5, 3, [0.42, 0.72], (s) => ((h.cover(s) * 0.6 + h.rim(s) * 0.15) * h.patch(s, 44) ** 2 + 0.35 * h.foot(s)) * h.near(s, 95), { suppressesTurf: true }],
       ["crowberry", 0.7, 2, [0.7, 1.15], (s) => (h.halo(s) * 0.3 + h.cover(s) * 0.3) * h.patch(s, 46) ** 2 * h.near(s, 60), { suppressesTurf: true }],
       ["bracken", 0.85, 6, [0.6, 1.05], (s) => h.rim(s) * h.patch(s, 9, 1.4) ** 3 * 1.2, { suppressesTurf: true }],
       // (Of these a heath has a few at the wood's edge, and no more: they are flowers of better ground.)
       ["fireweed", 0.8, 3, [0.6, 0.95], (s) => h.rim(s) * h.patch(s, 6) ** 5 * 0.4],
       ["cottonGrassTussock", 0.75, 3, [0.8, 1.3], (s) => h.bank(s, 0.2, 7) * h.patch(s, 22, 1.4) ** 2 * 0.9],
+      ["boletus", 0.8, 2, [0.6, 1.1], (s) => h.rim(s) * h.patch(s, 54, 0.8) ** 3 * 0.5 * h.near(s, 32)],
+      ["flyAgaric", 0.8, 1.6, [0.6, 1.1], (s) => h.rim(s) * h.patch(s, 55, 0.8) ** 4 * 0.6 * h.near(s, 32)],
     ],
     grasses: (season) => sown(
       [GRASSES.sheepsFescue, { color: "#8a8d55", height: 0.1, dry: 0.3, blooms: [bloom("birdsfoot", 8, 0.14), bloom("harebell", 5, 0.1)] }],
       [GRASSES.wavyHairGrass, { color: "#8f9055", height: 0.24, density: 0.9, seedShare: 0.4, dry: 0.28, patchKind: "blotches", patch: 0.3, patchSize: 4, patchSite: 0, patchTint: [0.86, 0.92, 0.84], patchTall: 1.2, blooms: [bloom("harebell", 8, 0.16)] }],
       [GRASSES.purpleMoorGrass, { color: "#727b52", height: 0.3, density: 0.75, seedShare: 0.3, seedTint: [1.25, 1.02, 1.2], dry: 0.16 }],
       [MORE_PLANTS.rush, { height: 0.5, color: "#5f6b41" }],
-      ling(season)),
+      ling(season),
+      [GRASSES.commonBent, { color: "#7f854e", height: 0.13, density: 1.1, dry: 0.24, seedShare: 0.08 }],
+      [GRASSES.commonBent, { color: "#7c8550", height: 0.26, density: 0.95, dry: 0.24, seedShare: 0.24, seedTint: [1.4, 1.2, 1] }],
+      [GRASSES.yorkshireFog, { color: "#8d9468", height: 0.24, width: 0.0036, widthSpread: 0.0014, density: 0.6, dry: 0.2, seedShare: 0.2, seedTint: [1.4, 1.15, 1.1] }]),
+    among: [[0, 5, 0], [1, 6, 7], [2, 6, 1]],
     shade: 0.6, damp: [7, 0.5], shrubs: (open, pattern, cover) => smooth(0.36, 0.52, pattern) * clamp01(open - 0.1 * cover),
-    gold: [1.2, 1.02, 0.8], floor: [0.68, 0.84, 1], straw: [1.3, 1.02, 0.7], dyes: { bilberry: { foliageColor: "#2f4024" }, bracken: { foliageColor: "#445c30" }, fireweed: { accentColor: "#a56f9a" }, foxglove: { accentColor: "#a8628c" } }, loose: { leaves: 0.12, twigs: 0.5, cones: 0.45, over: 0.35 },
+    gold: [1.2, 1.02, 0.8], floor: [0.68, 0.84, 1], straw: [1.1, 0.94, 1.4], dyes: { bilberry: { foliageColor: "#2f4024" }, bracken: { foliageColor: "#445c30" }, fireweed: { accentColor: "#a56f9a" }, foxglove: { accentColor: "#a8628c" } }, loose: { leaves: 0.12, twigs: 0.5, cones: 0.45, over: 0.35 },
   },
 
   wet: {
@@ -215,10 +248,15 @@ const DRESS: Readonly<Record<SetName, Dress>> = {
     ],
     grasses: () => sown(
       [GRASSES.rough, { color: "#66793a", height: 0.12, dry: 0.08, blooms: [bloom("clover", 10, 0.16), bloom("speedwell", 10, 0.16), bloom("buttercup", 8, 0.16)] }],
-      [GRASSES.hayMeadow, { color: "#6d8644", height: 0.5, heightSpread: 0.75, density: 0.7, dry: 0.08, seedShare: 0.14, patchKind: "blotches", patch: 0.36, patchSize: 6, patchSite: -0.3, patchTint: [0.82, 0.92, 0.84], patchTall: 1.3, mosaic: 0.24, mosaicSize: 3, blooms: [bloom("buttercup", 30, 0.46, -0.2), bloom("redClover", 8, 0.14)] }],
+      [GRASSES.hayMeadow, { color: "#6d8644", height: 0.46, heightSpread: 0.75, width: 0.0038, widthSpread: 0.0024, density: 0.7, dry: 0.08, seedShare: 0.14, patchKind: "blotches", patch: 0.36, patchSize: 6, patchSite: -0.3, patchTint: [0.82, 0.92, 0.84], patchTall: 1.3, mosaic: 0.24, mosaicSize: 3, blooms: [bloom("buttercup", 30, 0.46, -0.2), bloom("redClover", 8, 0.14)] }],
       [GRASSES.yorkshireFog, { color: "#7d9058", height: 0.42, density: 0.85, seedShare: 0.35, seedTint: [1.32, 1.04, 1.12], dry: 0.06, blooms: [bloom("buttercup", 14, 0.26)] }],
-      [GRASSES.pendulousSedge, { color: "#5a7a3c", height: 0.7, dry: 0.14 }]),
-    shade: 0.8, damp: [15, 0.42], floor: [1.1, 1.24, 1.2], gold: [1.4, 1.08, 0.62], straw: [1.2, 0.92, 1], loose: { leaves: 0.4, twigs: 0.5, cones: 0.1, over: 0.8 }, stony: 0.3, dyes: { royalFern: { foliageColor: "#44662f" }, meadowsweet: { accentColor: "#ddd3b4" } },
+      [GRASSES.pendulousSedge, { color: "#5a7a3c", height: 0.7, dry: 0.14 }],
+      [GRASSES.commonBent, { color: "#6b7d42", height: 0.14, density: 1.2, dry: 0.1, seedShare: 0.06 }],
+      [GRASSES.sweetVernal, { color: "#5a7340", height: 0.13, width: 0.0028, density: 1.1, dry: 0.08, seedShare: 0.05 }],
+      [GRASSES.tuftedHairGrass, { color: "#647d44", height: 0.5, width: 0.0034, density: 0.8, dry: 0.12, seedShare: 0.2 }],
+      [GRASSES.commonBent, { color: "#6b8048", height: 0.44, density: 0.9, dry: 0.1, seedShare: 0.26, seedTint: [1.4, 1.15, 1.02] }]),
+    among: [[0, 4, 5], [1, 6, 7], [2, 7, 1]],
+    shade: 0.8, damp: [15, 0.42], floor: [1.1, 1.24, 1.2], gold: [1.4, 1.08, 0.62], straw: [1.08, 0.92, 1.4], loose: { leaves: 0.4, twigs: 0.5, cones: 0.1, over: 0.8 }, stony: 0.3, dyes: { royalFern: { foliageColor: "#44662f" }, meadowsweet: { accentColor: "#ddd3b4" } },
   },
 };
 
@@ -256,7 +294,7 @@ export function clad(p: Plan, g: Valley, land: PlaceOf): PlaceOf {
   /** Heather asked for by hand, in a patch of its own. */
   const sownLing = (x: number, z: number) => (g.sown ?? []).reduce((v, q) => (q.kinds.some((k) => LING.has(k)) ? Math.max(v, q.much * smooth(1.05, 0.7, Math.hypot(x - q.x, z - q.z) / q.r + 0.35 * (patchAt(x, z, 31, 0.5) - 0.5))) : v), 0);
   const lead = Object.values(set.leads)[p.drift.leads] ?? {}, heathLeads = (lead.heather ?? 0) + (lead.bellHeather ?? 0) > 0.5, base = d.rows(NOWHERE).map(([id]) => id);
-  const ids = [...new Set([...base, ...Object.values(set.leads).flatMap((l) => Object.keys(l)), ...plantsOf(set, "any")])].filter((id) => !LING.has(id)), species = ids.map((id) => { if (!F[id]) throw new Error(`no plant "${id}"`); return d.dyes?.[id] ? { ...F[id], ...d.dyes[id] } : F[id]; }), ends = 1 - smooth(255, 274, p.sun.date);
+  const ids = [...new Set([...base, ...Object.values(set.leads).flatMap((l) => Object.keys(l)), ...plantsOf(set, "any")])].filter((id) => !LING.has(id) || base.includes(id)), species = ids.map((id) => { if (!F[id]) throw new Error(`no plant "${id}"`); return d.dyes?.[id] ? { ...F[id], ...d.dyes[id] } : F[id]; }), ends = 1 - smooth(255, 274, p.sun.date), caps = smooth(236, 262, p.sun.date);
   const { grass, plants, trees, stones, lies, tone, marksAt } = land, kinds: TreeSpecies[] = set.species.map((n) => {
     const s = { ...ALL_SPECIES.find((q) => q.name === n)!, ...(set.leaves[n] && { leafColor: set.leaves[n] }), ...(set.barks[n] && { barkColor: set.barks[n] }) }, [r, g, b] = linear(s.leafColor);
     return isDeciduousTree(s) ? { ...s, leafColors: [hexOf([r, g, b * BLUER])] } : s;
@@ -293,7 +331,7 @@ export function clad(p: Plan, g: Valley, land: PlaceOf): PlaceOf {
         return [...rows, ...ids.filter((id) => !here.has(id)).map(bare)].map(([id, spacing, colonyRadius, scaleRange, much, more]): FloraScatterRule => {
           // (What stands in the water asks nothing of the soil.)
           const wet = ["yellowFlag", "reedmace", "waterLily"].includes(id), most = lead[id] ?? 0, led = d.shrubs ? 0.5 : 0.75, stands = (s: FloraSiteSample) => (wet ? (site.onRock(s.x, s.z) || pathAt(s.x, s.z) > -0.3 ? 0 : 1) : soil(s));
-          const own = (s: FloraSiteSample) => { const there = stands(s); if (!there) return 0; const by = drift(s.x, s.z); return (lasts.has(id) ? 1 : 0.05 + 0.95 * ends) * clamp01(much(s) * (1 - (most ? 0 : led) * by) + most * by * (wet && inland(s.x, s.z) > 12 ? 0.5 : 1) * clamp01(1 - 2.2 * site.coverAt(s.x, s.z))); };
+          const own = (s: FloraSiteSample) => { const there = stands(s); if (!there) return 0; const by = drift(s.x, s.z); return (CAPS.has(id) ? caps : lasts.has(id) ? 1 : STALKS.has(id) ? 0.45 + 0.55 * ends : 0.05 + 0.95 * ends) * clamp01(much(s) * (1 - (most ? 0 : led) * by) + most * by * (wet && inland(s.x, s.z) > 12 ? 0.5 : 1) * clamp01(1 - 2.2 * site.coverAt(s.x, s.z))); };
           // (Nothing as tall as a walker's waist right before his feet: it would be the whole picture.)
           const clear = (s: FloraSiteSample) => (F[id].height > 0.7 ? smooth(2.5, 6.5, Math.hypot(s.x - p.stand.x, s.z - p.stand.z)) : 1);
           const mine = byHand.filter((q) => q.kinds.includes(id)), alone = mine.filter((q) => q.much > 0 && q.kinds.length === 1);
@@ -320,15 +358,16 @@ export function clad(p: Plan, g: Valley, land: PlaceOf): PlaceOf {
         const rag = wide.g.sub(0.5).mul(0.9).add(small.r.sub(0.5).mul(0.7)).add(hand.b.sub(0.5).mul(0.35));
         const light = float(1).sub(smoothstep(0.4, 0.95, field.b.add(rag.mul(0.7))).mul(d.shade)), off = float(1).sub(smoothstep(-0.7, 0.1, field.g.add(rag.mul(0.7)))), shore = float(1).sub(smoothstep(0.35, 0.95, marks.x.add(rag.mul(0.75))).mul(set.name === "wet" ? 0.55 : 1));
         const stands = light.mul(off).mul(shore).mul(float(1).sub(field.a.mul(0.85)));
-        return vec3(stands, mix(float(0.45), float(1), smoothstep(0.25, 0.95, light.mul(off).mul(shore))), 0) as unknown as Vec3;
+        return vec3(stands, mix(float(0.45), float(1), smoothstep(0.25, 0.95, light.mul(off).mul(shore))), small.a.mul(0.45).add(hand.g.mul(0.55))) as unknown as Vec3;
       },
+      among: (kind, which) => d.among.reduce<Float>((row, [stand, low, high]) => mix(row, mix(mix(float(low), float(stand), step(0.44, which)), float(high), step(0.56, which)), step(abs(kind.sub(stand)), 0.5)) as unknown as Float, kind),
     },
     // (Its own trees keep their twigs for longer than the approved wood's do before they turn into pictures: `FINER`. A tree somebody kept in the studio is no row of `set.shapes`: it brings its own colours.)
     trees: trees && { ...trees, finer: FINER, turns: true, castOf: (t) => castOf(set.species[set.shapes[t.shape]?.species], t.x + east, t.z + south), tintOf: (t, date) => { if (!set.shapes[t.shape]) return [1, 1, 1]; const { species, far } = set.shapes[t.shape], own = tintOf(t.x, t.z, kinds[species], date), toned = far && FAR_TONE[kinds[species].name]; return toned ? (own.map((v, i) => v * toned[i]) as unknown as Rgb) : own; }, pack: `${set.file}.ctrees`, shapes: set.shapes, options: { species: kinds, scans: set.scans as NonNullable<PlaceOf["trees"]>["options"]["scans"] } },
     water: land.water && { ...land.water, ...d.water },
     litter: { kinds: ["leaves", "twigs", "cones"], lies: (o) => {
       // (Many blow out onto the path, the stones' lee and the short grass round the wood: fewer the farther from it.)
-      const wood = woodAt(o), dry = smoothstep(0.03, 0.1, o.field.r), under = smoothstep(0.0, 0.4, o.field.b.add(o.wide.g.sub(0.42).mul(0.5))).mul(dry), blown = under.mul(uGold.mul(0.62).add(0.08)), { leaves, twigs, cones, over } = d.loose;
+      const wood = woodAt(o), dry = smoothstep(0.03, 0.1, o.field.r), under = smoothstep(0.0, 0.4, o.field.b.add(o.wide.g.sub(0.42).mul(0.5))).mul(dry), blown = under.mul(uGold.mul(0.62).add(0.08)).add(uGold.mul(0.3).mul(dry).mul(smoothstep(0.38, 0.64, o.wide.g))), { leaves, twigs, cones, over } = d.loose;
       return { leaves: wood.mul(dry).mul(leaves).add(blown.mul(leaves)), twigs: wood.mul(dry).mul(twigs), cones: wood.mul(dry).mul(cones), over: smoothstep(0.02, 0.3, o.field.b).mul(dry).mul(over) };
     } },
     year: ({ date, fresh }) => { uGold.value = fresh; uTurned.value = smooth(248, 282, date); },

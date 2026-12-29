@@ -62,6 +62,23 @@ export const FOREST_CELLS = {
   "cloudberryLeaf": {"sheet":"forestLeaves","x":256,"y":0,"w":256,"h":256,"aspect":1.109,"mean":[0.0729,0.1377,0.0216]},
   "ramsonsStalk": {"sheet":"forestLeaves","x":128,"y":0,"w":64,"h":64,"aspect":0.143,"mean":[0.4069,0.5451,0.1595]},
   "anemoneStamens": {"sheet":"forestFlowers","x":128,"y":0,"w":128,"h":128,"aspect":0.978,"mean":[0.5336,0.4238,0.113]},
+  "heatherSpikeA": {"sheet":"forestHeather","x":0,"y":256,"w":64,"h":256,"aspect":0.244,"mean":[0.2284,0.1761,0.2984]},
+  "heatherSpikeB": {"sheet":"forestHeather","x":64,"y":256,"w":64,"h":256,"aspect":0.28,"mean":[0.2366,0.1806,0.3101]},
+  "heatherCrown": {"sheet":"forestHeather","x":256,"y":256,"w":128,"h":256,"aspect":0.585,"mean":[0.2308,0.1613,0.2898]},
+  "heatherCrownDry": {"sheet":"forestHeather","x":384,"y":256,"w":128,"h":256,"aspect":0.585,"mean":[0.1795,0.121,0.0771]},
+  "heatherShootA": {"sheet":"forestHeather","x":0,"y":0,"w":128,"h":256,"aspect":0.602,"mean":[0.0555,0.0865,0.044]},
+  "heatherShootB": {"sheet":"forestHeather","x":128,"y":0,"w":128,"h":256,"aspect":0.531,"mean":[0.054,0.085,0.0408]},
+  "heatherShootC": {"sheet":"forestHeather","x":256,"y":0,"w":128,"h":256,"aspect":0.494,"mean":[0.0561,0.0901,0.044]},
+  "heatherTip": {"sheet":"forestHeather","x":192,"y":384,"w":64,"h":128,"aspect":0.516,"mean":[0.0973,0.2081,0.0565]},
+  "stemHeather": {"sheet":"forestHeather","x":192,"y":256,"w":64,"h":128,"aspect":0.261,"mean":[0.0815,0.0537,0.0347]},
+  "heatherDry": {"sheet":"forestHeather","x":128,"y":256,"w":64,"h":256,"aspect":0.255,"mean":[0.18,0.1467,0.0954]},
+  "heatherShootD": {"sheet":"forestHeather","x":384,"y":0,"w":128,"h":256,"aspect":0.527,"mean":[0.0765,0.1672,0.0543]},
+  "ericaSpray": {"sheet":"forestErica","x":0,"y":0,"w":256,"h":512,"aspect":0.554,"mean":[0.2006,0.0689,0.1639]},
+  "ericaDry": {"sheet":"forestErica","x":256,"y":256,"w":128,"h":256,"aspect":0.554,"mean":[0.1578,0.1203,0.0605]},
+  "ericaShoot": {"sheet":"forestErica","x":384,"y":256,"w":64,"h":256,"aspect":0.259,"mean":[0.0828,0.1575,0.0647]},
+  "stemErica": {"sheet":"forestErica","x":448,"y":384,"w":64,"h":128,"aspect":0.263,"mean":[0.1451,0.0924,0.0502]},
+  "ericaBell": {"sheet":"forestErica","x":256,"y":128,"w":128,"h":128,"aspect":0.636,"mean":[0.2621,0.065,0.2059]},
+  "ericaSprig": {"sheet":"forestErica","x":384,"y":128,"w":128,"h":128,"aspect":0.821,"mean":[0.0771,0.1301,0.0706]},
 } as const satisfies Record<string, HerbCell>;
 
 export const FOREST_SHEETS: Readonly<Record<string, HerbSheetFiles>> = {
@@ -72,4 +89,6 @@ export const FOREST_SHEETS: Readonly<Record<string, HerbSheetFiles>> = {
   forestBluebell: () => [new URL("../assets/herb_forestBluebell.albedo.avif", import.meta.url).href, new URL("../assets/herb_forestBluebell.normal.avif", import.meta.url).href],
   forestCistus: () => [new URL("../assets/herb_forestCistus.albedo.avif", import.meta.url).href, new URL("../assets/herb_forestCistus.normal.avif", import.meta.url).href],
   forestBog: () => [new URL("../assets/herb_forestBog.albedo.avif", import.meta.url).href, new URL("../assets/herb_forestBog.normal.avif", import.meta.url).href],
+  forestHeather: () => [new URL("../assets/herb_forestHeather.albedo.avif", import.meta.url).href, new URL("../assets/herb_forestHeather.normal.avif", import.meta.url).href],
+  forestErica: () => [new URL("../assets/herb_forestErica.albedo.avif", import.meta.url).href, new URL("../assets/herb_forestErica.normal.avif", import.meta.url).href],
 };

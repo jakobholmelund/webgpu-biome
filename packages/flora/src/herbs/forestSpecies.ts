@@ -14,10 +14,12 @@ export const FOREST_HABITS = {
   cottonGrassTussock: "A tussock with white brushes (cotton grass)",
   cistusScrub: "A grey-leaved bush with crumpled flowers (cistus)",
   cloudberry: "Round leaves and one amber berry (cloudberry)",
+  heather: "Woody shoots under spikes of small flowers (heather)",
+  bellHeather: "Needled shoots hung with bells (bell heather)",
 } as const satisfies Record<string, string>;
 
 /** Those whose stems stand all year; in winter only their leaves go, if they are not evergreen. */
-export const FOREST_WOODY: readonly (keyof typeof FOREST_HABITS)[] = ["bilberry", "crowberry", "cistusScrub"];
+export const FOREST_WOODY: readonly (keyof typeof FOREST_HABITS)[] = ["bilberry", "crowberry", "cistusScrub", "heather", "bellHeather"];
 /** Those whose leaves turn red in autumn, and not yellow; their stems keep their colour. */
 export const FOREST_RED: ReadonlySet<string> = new Set<keyof typeof FOREST_HABITS>(["bilberry", "cloudberry"]);
 
@@ -40,9 +42,13 @@ const YEARS: Partial<Record<keyof typeof FOREST_HABITS, { of: SeasonMode; stands
   cottonGrassTussock: { of: "evergreen", bloom: [126, 144, 186, 216] },
   cistusScrub: { of: "evergreen", bloom: [76, 100, 160, 186] },
   cloudberry: { of: "deciduous", stands: [118, 150, 280, 312], bloom: [144, 162, 176, 194], fruit: [194, 212, 244, 272], turns: [236, 274] },
+  // (What stands for their fruit are the flowers themselves, dried: brown spikes from September until the new shoots of the next spring.)
+  heather: { of: "heather", bloom: [196, 224, 252, 284], fruit: [238, 282, 440, 482] },
+  bellHeather: { of: "heather", bloom: [164, 196, 248, 282], fruit: [226, 276, 425, 470] },
 };
 const ease = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const spell = (s: Spell | undefined, d: number, none: number) => (s ? ease(s[0], s[1], d) * (1 - ease(s[2], s[3], d)) : none);
+/** (A spell may run on over the new year: its last days are then more than 365.) */
+const spell = (s: Spell | undefined, d: number, none: number) => (s ? Math.max(...[d, d + 365].map((x) => ease(s[0], s[1], x) * (1 - ease(s[2], s[3], x)))) : none);
 /** What `evalHerbYear` says, for a habit of this group with a year of its own. */
 export function forestYear(habit: string, season: SeasonMode, day: number): { scale: number; leaf: number; bloom: number; fruit: number; autumn: number } | undefined {
   const y = YEARS[habit as keyof typeof YEARS];

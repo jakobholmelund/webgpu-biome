@@ -34,7 +34,7 @@ test("every habit has a shipped species, and a species with a habit is a sound p
 test("each habit's shapes are whole, differ from plant to plant, and keep to their triangles near, farther and far off", () => {
   // (A bramble, a rose or a patch of bilberry is a thicket as wide as four herbs; a rose has flowers, buds and hips on it besides, of which a season shows a part.)
   // (A lupin has two hundred pea flowers with wings and a standard each, a fireweed ninety open flowers and a leaf at every step; both next to nothing farther off.)
-  const wide: Record<string, readonly number[]> = { bramble: [7600, 1600, 180], bilberry: [7600, 1600, 180], rose: [11500, 1600, 180], lupin: [6500, 900, 90], fireweed: [6500, 900, 90] };
+  const wide: Record<string, readonly number[]> = { bramble: [7600, 1600, 180], bilberry: [7600, 1600, 180], heather: [6500, 1600, 180], bellHeather: [6500, 1600, 180], rose: [11500, 1600, 180], lupin: [6500, 900, 90], fireweed: [6500, 900, 90] };
   for (const habit of FLORA_HABITS) {
     const seen = new Set<string>();
     for (const seed of [0, 1, 2, 3]) {
@@ -121,11 +121,13 @@ test("a scatter rule's standsAt sets how high a plant stands: a water-lily on th
 
 test("a species of a host's own with a forest plant's traits and no habit still grows as that plant", () => {
   for (const id of Object.keys(FOREST_HABITS) as (keyof typeof FOREST_HABITS)[]) {
+    if (id === "heather" || id === "bellHeather") continue; // (Below: without their habit they are the simple cushions they were.)
     const { habit, ...own } = FLORA_SPECIES[id];
     assert.equal(habitOf({ ...own, id: "mine" }), habit, id);
   }
   // Those that keep a simple shape are left alone.
-  for (const id of ["heather", "bellHeather", "forestSedge", "bracken", "ladyFern", "royalFern", "flyAgaric", "climbingIvy"] as const) assert.equal(habitOf(FLORA_SPECIES[id]), undefined, id);
+  for (const id of ["heather", "bellHeather"] as const) { const { habit: _, ...simple } = FLORA_SPECIES[id]; assert.equal(habitOf(simple), undefined, id); }
+  for (const id of ["forestSedge", "bracken", "ladyFern", "royalFern", "flyAgaric", "climbingIvy"] as const) assert.equal(habitOf(FLORA_SPECIES[id]), undefined, id);
   const { habit: _, ...foxglove } = FLORA_SPECIES.foxglove;
   assert.equal(habitOf(foxglove), undefined, "a foxglove without its habit is the simple spire");
 });

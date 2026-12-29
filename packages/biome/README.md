@@ -173,7 +173,7 @@ const all: Uint8Array = parsley.together(); // all of its levels in one file, by
 This runs in a browser.
 
 - **Trees**: `exportTreeGlb` of `webgpu-trees`, four levels, for 55 of its 59 kinds: all but the four palms. The studio has 53 of them on its shelf. [Its notes](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/EXPORT.md) say what is in a file and how to make a wind from it; plants keep to the same rules.
-- **Plants**: `plantGlb`, three levels, for 70 of the 83 kinds (`PLAIN_FLORA_SPECIES` in `webgpu-flora`). The other 13, such as heather, the mushrooms, moss and ivy, are drawn in another way, and `plantGlb` says so.
+- **Plants**: `plantGlb`, three levels, for 72 of the 83 kinds (`PLAIN_FLORA_SPECIES` in `webgpu-flora`). The other 11, such as the mushrooms, moss and ivy, are drawn in another way, and `plantGlb` says so.
 - **Rocks and dead wood**: `rockGlb`, four levels. The grain, moss and lichen that the library adds as it draws are baked into the rock's pictures, and the file says where the rock came from.
 - **Grounds**: `groundGlb`, or its pictures alone: see above.
 

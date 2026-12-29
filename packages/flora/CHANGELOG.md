@@ -7,6 +7,7 @@ Changes in `webgpu-flora`, newest first. The release on npm before 0.5.0 was 0.4
 ### Changed
 
 - Nine plants of woods, heaths and bogs are built anew, from pictures of their own leaves and flowers: `bilberry`, `crowberry`, `bluebell`, `woodAnemone`, `ramsons`, `woodSorrel`, `cottonGrassTussock`, `cistusScrub` and `cloudberry`. Bilberry and crowberry now close into a carpet where they stand thick. Names, traits and the spacing in `scatterFlora` are as they were, so nothing else in a scene moves.
+- `heather` and `bellHeather` are built anew as well: woody stems with short leafy shoots and, in August, spikes of small mauve flowers on the one, whorls of hanging purple bells on the other. When they are over, the dry brown flowers stand until spring, so a heath is russet in October. They are lit like the other herbs now; before, they were dark and bluish whatever their colours said. They need about 270 KB of pictures of their own. Both have only the `real` look. A heather with `habit: undefined` is still the simple cushion, with its `sculpted`, `painterly` and `stylized` looks.
 - Each keeps a year of its own: bluebells, anemones and ramsons come up in March and are gone by August, bilberry reddens in September, drops its leaves and stands as green twigs through the winter, cotton grass is white in June.
 - They have only the `real` look, as the other herbs do: under `sculpted`, `painterly` and `stylized` they used to be redrawn and now are not.
 - They are drawn with the other herbs now, with their three shapes (about 2,100 to 7,500 triangles close by, 60 to 118 far off), and take their sheets with them: about 520 KB for all nine.
@@ -40,7 +41,7 @@ Changes in `webgpu-flora`, newest first. The release on npm before 0.5.0 was 0.4
 ### Added
 
 - `FloraScatterRule.even`: how evenly a kind stands at a spot, 0 to 1. Left out, it keeps to its colonies as before; at 1 it stands as in a sown field.
-- These nine leave as files too (`plainPlant`), which makes 70 of the 83.
+- These eleven leave as files too (`plainPlant`), which makes 72 of the 83.
 - `FOREST_HABITS`, the names of their habits, and the habit `giantHorsetail`.
 
 ## 0.5.1

@@ -185,7 +185,9 @@ export function createLife(o: LifeOptions) {
       shadeTint.value.set(...hour.shade);
       sparksOn.value = hour.sparks;
       motesOn.value = Math.min(1, hour.beams * 1.4 + 0.25);
-      for (const c of group.children) c.visible = c.name === "grove-fireflies" ? hour.sparks > 0.01 : c.name === "grove-motes" ? hour.degrees > -1 : hour.degrees > (c.name === "grove-swallows" ? -2 : 5);
+      // (Butterflies fly from April to the first cold nights of October; the swallows are here from late April to late September.)
+      const { date } = hour.season, flies = date > 95 && date < 275, back = date > 112 && date < 268;
+      for (const c of group.children) c.visible = c.name === "grove-fireflies" ? hour.sparks > 0.01 : c.name === "grove-motes" ? hour.degrees > -1 : (c.name === "grove-swallows" ? back && hour.degrees > -2 : flies && hour.degrees > 5);
     },
     dispose() { for (const d of done) d(); },
   };

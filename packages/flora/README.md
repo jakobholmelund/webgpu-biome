@@ -88,16 +88,15 @@ What each placement field does:
 
 ## The 83 kinds
 
-18 of them are in six groups:
+16 of them are in five groups:
 
-- cushions: heather and bell heather
 - rosettes, such as lady fern, bracken and wood sedge
 - ground fungi, such as fly agaric and chanterelle
 - deadwood
 - bracket fungi
 - epiphytes, such as ivy and beard lichen
 
-and 65 are herbs, water plants, shrubs, cacti and ground covers, each with a growth `habit` of its own. Those of a northern wood and meadow:
+and 67 are herbs, water plants, shrubs, cacti and ground covers, each with a growth `habit` of its own. Those of a northern wood and meadow:
 
 | Species | Habit | What is drawn | Size (m) |
 | --- | --- | --- | --- |

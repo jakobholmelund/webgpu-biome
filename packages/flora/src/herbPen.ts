@@ -89,7 +89,7 @@ const BENDS = [0.27, 0.36] as const;
 const upAndDown = (s: number, low: number, high: number) => { const r = s % 2; return low + (high - low) * (r > 1 ? 2 - r : r); };
 /** What tells a flat picture of a whole twig (in the same place as `Pen.gloss`): seen along its face it is a comb of green lines, and is left out there. How dead it is (or how grey: no green light comes through felt) is added to it. */
 export const SPRAY = 4;
-const SPRAYS: ReadonlySet<HerbCellName> = new Set<HerbCellName>(["bilberryTwig", "crowberryTwig", "crowberryTip", "cistusShootA", "cistusShootB", "leafRose", "roseSpray", "hazelSpray", "brambleSpray"]);
+const SPRAYS: ReadonlySet<HerbCellName> = new Set<HerbCellName>(["bilberryTwig", "crowberryTwig", "crowberryTip", "cistusShootA", "cistusShootB", "heatherShootA", "heatherShootB", "heatherShootC", "heatherShootD", "heatherTip", "heatherSpikeA", "heatherSpikeB", "heatherDry", "heatherCrown", "heatherCrownDry", "ericaSpray", "ericaDry", "ericaShoot", "ericaSprig", "leafRose", "roseSpray", "hazelSpray", "brambleSpray"]);
 /** How far a part that starts on the ground goes on below it (m): the ground cuts it off, wherever its own end is, and on a slope too. */
 const ROOTED = 0.014;
 /** A course that starts on the ground, from below it. */

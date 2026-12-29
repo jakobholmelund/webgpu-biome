@@ -165,6 +165,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.78,
     maxRange: 95,
+    habit: "heather",
   },
   bellHeather: {
     id: "bellHeather",
@@ -183,6 +184,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.8,
     maxRange: 85,
+    habit: "bellHeather",
   },
   bilberry: {
     id: "bilberry",

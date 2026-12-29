@@ -449,4 +449,112 @@ const cloudberry: Grower = (pen, dice, tier) => {
   }
 };
 
-export const FOREST_GROWERS: Record<keyof typeof FOREST_HABITS, Grower> = { bilberry, crowberry, bluebell, woodAnemone, ramsons, woodSorrel, cottonGrassTussock, cistusScrub, cloudberry };
+/**
+ * Two pictures of one spike or shoot, crossed along its own way (one, farther off): `long` metres of it from `at`, `wide` across.
+ * `v0`: how far up the picture it begins.
+ */
+const crossed = (pen: Pen, at: V3, way: V3, spin: number, long: number, wide: number, cell: HerbCellName, sheets = 2, v0 = 0) => {
+  const side = squared(unit(way), UP);
+  for (let k = 0; k < sheets; k++) pen.leaf(at, way, turned(side, unit(way), spin + (k * Math.PI) / sheets), { long, wide, cell, seg: 1, cols: 1, v0 });
+};
+
+/**
+ * Heather or ling (Calluna vulgaris). A low bush of 20 to 50 cm on a woody foot: wiry brown stems lie outward and turn up, branch again and
+ * again, and bear short side shoots closed over by scale leaves of 2 mm. In August every shoot ends in a spike of 5 to 15 cm of small open
+ * flowers, mauve-pink, a green tip above them. They keep their shape when they are over: a heath is russet with them until spring.
+ */
+const heather: Grower = (pen, dice, tier) => {
+  pen.supple = false;
+  const STEMS = 56, turn = dice() * TAU, lop = dice() * TAU, shoots = ["heatherShootD", "heatherShootA", "heatherShootB", "heatherShootC"] as const, wide = [0.5, 0.6, 0.53, 0.49];
+  for (let s = 0; s < STEMS; s++) {
+    const rnd = fork(dice), f = Math.sqrt((s + 0.5) / STEMS), yaw = turn + s * TURN + (rnd() - 0.5) * 0.8, out = f * (0.86 + 0.18 * Math.sin(yaw * 2 + lop) + 0.16 * rnd()), high = 0.27 * (1 - 0.5 * f * f) * (0.7 + 0.42 * rnd());
+    const foot: V3 = [Math.cos(yaw) * 0.24 * out, 0, Math.sin(yaw) * 0.24 * out], top: V3 = [Math.cos(yaw) * 0.45 * out, high, Math.sin(yaw) * 0.45 * out], low: V3 = [foot[0] * 1.5, high * 0.22, foot[2] * 1.5], mid: V3 = [Math.cos(yaw + 0.12) * 0.41 * out, high * 0.58, Math.sin(yaw + 0.12) * 0.41 * out];
+    const path = [foot, low, mid, top], upward = unit(add(UP, toward(yaw, 0), 0.5 * out)), spin = rnd() * TAU, bloom = rnd(), crown = 0.13 + 0.03 * rnd(), first = rnd();
+    // (One picture of flowers, and in its place the same ones dried: the first to fade is the first to stand there brown.)
+    const spike = (at: V3, way: V3, long: number, tone: number, a: number, k: number) => {
+      part(pen, FLOWER, tone, 0.003);
+      crossed(pen, at, way, a, long, long * (k % 2 ? 0.25 : 0.22), k % 2 ? "heatherSpikeA" : "heatherSpikeB");
+      part(pen, FRUIT, 1 - tone, 0.003);
+      crossed(pen, at, way, a, long, long * 0.25, "heatherDry");
+    };
+    if (tier === 2) {
+      if (s % 5) continue;
+      part(pen, LEAF, first, 0.002);
+      crossed(pen, add(foot, UP, 0.01), unit(add(top, foot, -1)), spin, high * 1.05, 0.2, "heatherShootD");
+      const at = add(top, UP, -0.07);
+      part(pen, FLOWER, bloom, 0.003);
+      crossed(pen, at, upward, spin, 0.17, 0.2, "heatherCrown");
+      part(pen, FRUIT, 1 - bloom, 0.003);
+      crossed(pen, at, upward, spin, 0.17, 0.2, "heatherCrownDry");
+      continue;
+    }
+    if (tier === 0) { part(pen, STEM, 0.5, 0); pen.band(path, (t) => 0.0032 - 0.0022 * t, "stemHeather"); }
+    // The leafy side shoots, from low down, where they are old and dark, to the stem's end.
+    const SIDES = tier ? 3 : 6;
+    for (let k = 0; k < SIDES; k++) {
+      const own = fork(rnd), t = tier ? 0.3 + 0.26 * k : 0.2 + 0.15 * k, from = chord(path, t), way = unit(add(add(from.way, UP, 0.35), toward(spin + k * TURN, 0.2), 0.75 - 0.4 * t)), size = own(), age = own(), lie = own() * TAU, turnedBy = own(), long = (tier ? 0.15 : 0.1 + 0.045 * size) * (1.15 - 0.3 * f), c = (s + k) % 4;
+      part(pen, LEAF, 0.04 + 0.62 * t * (0.6 + 0.6 * age), 0.002);
+      pen.leaf(from.at, way, unit(add(UP, toward(lie, 0), 0.8)), { long, wide: long * wide[c] * (tier ? 1.35 : 1.15), cell: shoots[c], seg: tier || k > 3 ? 1 : 2, cols: tier ? 1 : 2, fold: 0.6, twist: (turnedBy - 0.5) * 0.8 });
+    }
+    if (tier) {
+      const at = add(top, UP, -0.05);
+      part(pen, FLOWER, bloom, 0.003);
+      crossed(pen, at, upward, spin, crown, crown * 0.72, "heatherCrown");
+      part(pen, FRUIT, 1 - bloom, 0.003);
+      crossed(pen, at, upward, spin, crown, crown * 0.72, "heatherCrownDry");
+      continue;
+    }
+    // The spikes: the stem's own, the longest, and those of its last side shoots round it, each rising from a green one.
+    for (let k = 0; k < 7; k++) {
+      const own = fork(rnd), from = chord(path, k ? 0.62 + 0.06 * k : 0.97), way = k ? unit(add(upward, toward(spin + k * 1.7, 0.1), 0.34 + 0.24 * own())) : upward, long = (k ? 0.045 : 0.062) + 0.032 * own();
+      part(pen, LEAF, 0.5 + 0.4 * own(), 0.002);
+      if (k) crossed(pen, from.at, way, own() * TAU, 0.045, 0.023, "heatherTip", 1);
+      spike(add(from.at, way, k ? 0.027 : 0), way, long, own(), own() * TAU, k + s);
+    }
+  }
+};
+
+/**
+ * Bell heather (Erica cinerea). Finer and more upright than ling, 15 to 40 cm: thin brown stems with needles of 5 mm in threes and a tuft
+ * of small ones between, and from July on, round the upper part of every stem, ring over ring of hanging bells of 5 to 6 mm, reddish purple.
+ */
+const bellHeather: Grower = (pen, dice, tier) => {
+  pen.supple = false;
+  const STEMS = 72, turn = dice() * TAU, lop = dice() * TAU;
+  for (let s = 0; s < STEMS; s++) {
+    const rnd = fork(dice), f = Math.sqrt((s + 0.5) / STEMS), yaw = turn + s * TURN + (rnd() - 0.5) * 0.9, r = 0.4 * f * (0.86 + 0.18 * Math.sin(yaw * 2 + lop) + 0.14 * rnd()), high = 0.21 * (1 - 0.42 * f * f) * (0.66 + 0.5 * rnd()), spin = rnd() * TAU, tone = rnd();
+    const foot: V3 = [Math.cos(yaw) * r * 0.62, 0, Math.sin(yaw) * r * 0.62], top: V3 = [Math.cos(yaw) * r, high, Math.sin(yaw) * r], mid: V3 = [Math.cos(yaw) * r * 0.9, high * 0.45, Math.sin(yaw) * r * 0.9], path = [foot, mid, top], upward = unit(add(UP, toward(yaw, 0), 0.35 * f)), long = 0.075 + 0.03 * rnd();
+    const flowers = (size: number, sheets: number) => {
+      part(pen, FLOWER, tone, 0.003);
+      crossed(pen, add(top, upward, -0.25 * size), upward, spin, size, size * 0.56, "ericaSpray", sheets);
+      part(pen, FRUIT, 1 - tone, 0.003);
+      crossed(pen, add(top, upward, -0.25 * size), upward, spin, size, size * 0.56, "ericaDry", sheets);
+    };
+    if (tier === 2) {
+      if (s % 7) continue;
+      part(pen, LEAF, tone, 0.002);
+      crossed(pen, foot, unit(add(top, foot, -1)), spin, high * 1.1, 0.16, "ericaSprig");
+      flowers(0.15, 2);
+      continue;
+    }
+    if (tier === 0) { part(pen, STEM, 0.5, 0); pen.band(path, (t) => 0.0016 - 0.0008 * t, "stemErica"); }
+    for (let k = 0; k < (tier ? 2 : 5); k++) {
+      const own = fork(rnd), t = tier ? 0.05 + 0.4 * k : 0.06 + 0.17 * k, from = chord(path, t), way = unit(add(add(from.way, UP, 0.5), toward(spin + k * TURN, 0.2), k ? 0.75 - 0.5 * t : 0.1)), big = own(), age = own(), lie = own() * TAU, size = (tier ? 0.13 : 0.085 + 0.04 * big) * (1.1 - 0.25 * f);
+      part(pen, LEAF, 0.05 + 0.85 * t * age, 0.002);
+      if (tier || k % 2) crossed(pen, from.at, way, lie, size * 0.8, size * 0.66, "ericaSprig", tier ? 1 : 2);
+      else crossed(pen, from.at, way, lie, size, size * 0.27, "ericaShoot");
+    }
+    flowers(tier ? long * 1.25 : long, tier ? 1 : 2);
+    if (tier) continue;
+    // A few bells that hang free of the pictures, and round.
+    for (let k = 0; k < 3; k++) {
+      const own = fork(rnd), a = spin + k * TURN * 1.3, side = toward(a, -0.25 - 0.4 * own()), at = add(add(top, upward, long * (0.05 + 0.5 * own())), toward(a, 0), 0.006);
+      part(pen, FLOWER, tone, 0.003);
+      pen.gloss = 0.15;
+      body(pen, at, side, 0.0072, [[0, 0.0011], [0.36, 0.0024], [1, 0.0014]], "ericaBell", 4, (t, c) => [0.5 + 0.4 * c, 0.94 - 0.86 * t]);
+      pen.gloss = 0;
+    }
+  }
+};
+
+export const FOREST_GROWERS: Record<keyof typeof FOREST_HABITS, Grower> = { bilberry, crowberry, bluebell, woodAnemone, ramsons, woodSorrel, cottonGrassTussock, cistusScrub, cloudberry, heather, bellHeather };
