@@ -2,6 +2,12 @@
 
 Changes in `webgpu-grass`, newest first. The release on npm before 0.2.8 was 0.2.7.
 
+## Unreleased
+
+- `look.through`: the colour of the light that comes through a leaf, times the leaf's own. As before by default (`[1.25, 1.4, 0.05]`, which leaves almost no blue and turns a green meadow against the sun yellow); a wild meadow looks truer near `[1.08, 1.24, 0.32]`.
+- `look.flowersLie` (0 to 1, 0 by default: as before): a far flower lies in its own plane, tilted as it grew, with the gaps between its petals in its colour and its middle in its own, where it used to face the eye as a disc.
+- `look.straw`: the colour of the dead leaves in a sward (`Species.dry`), `#b9ac80` by default as before. That is bleached, and in the blue shade of a low sun it looks like frost; `#97835a` is an old leaf in a green meadow.
+
 ## 0.2.8
 
 Nothing you call has been taken away. Grass made with the same options keeps its geometry, colours and seed strips.
