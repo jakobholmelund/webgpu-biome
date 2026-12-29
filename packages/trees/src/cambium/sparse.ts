@@ -2,7 +2,8 @@
 // sparse one stands between the plain one and the last: half the plain one's leaves, each half as large again in area as
 // it needs to cover for its neighbour, and no wood (a needled conifer's: as large as `COVER` says). The few are
 // three leaves in ten of the last one's, as far apart as they come and with the area of them all, for a tree so far off
-// that a leaf of the last one is a dot.
+// that a leaf of the last one is a dot. And, where the plain one has no wood of its own (a needled conifer's: its sprays'
+// pictures have it), the bare one that stands for it once its needles have fallen: the near one's wood.
 //
 // Plain arithmetic, no three: the tests read it as it is.
 
@@ -60,6 +61,42 @@ export function sparseShoots(plain: ShootBank): PlainerShoots {
 /** The few twigs of a bank's last ones. */
 export function fewShoots(last: ShootBank): PlainerShoots {
   return chosen(last, (all) => spread(last.verts, all, Math.max(2, Math.round(all.length * FEW)), 1), () => [0, 1, 2, 5]);
+}
+
+/**
+ * The bare twigs of the species whose plain ones have no wood: the near ones' wood, a plain one's slot each, so that they
+ * are drawn among those. Null where all have their own. (`from`: -1 for a species that has.)
+ */
+export function bareShoots(near: ShootBank, plain: ShootBank): { verts: Float32Array; from: Int32Array } | null {
+  const { formOf, shapes } = plain, from = new Int32Array(formOf.length).fill(-1), found: Float32Array[] = [];
+  const isWood = (P: Float32Array, k: number) => P[k * ROW + 8] < 0.5 && span(P, k) >= 1e-12;
+  let at = 0;
+  for (let si = 0; si < formOf.length; si++) {
+    const start = plain.from(si), first = near.from(si), slot = plain.slots[formOf[si]], nearSlot = near.slots[formOf[si]];
+    if (start === null || first === null || !plain.needled?.(si)) continue;
+    let own = false;
+    for (let k = start; k + 2 < start + shapes * slot && !own; k += 3) own = isWood(plain.verts, k);
+    if (own) continue;
+    const out = new Float32Array(shapes * slot * ROW);
+    for (let v = 0; v < shapes; v++) {
+      const to = v * slot;
+      let n = 0;
+      for (let k = first + v * nearSlot; k + 2 < first + (v + 1) * nearSlot && n + 3 <= slot; k += 3) {
+        if (!isWood(near.verts, k)) continue;
+        out.set(near.verts.subarray(k * ROW, (k + 3) * ROW), (to + n) * ROW);
+        n += 3;
+      }
+      if (n) for (let k = to + n; k < to + slot; k++) out.copyWithin(k * ROW, (to + n - 1) * ROW, (to + n) * ROW);
+    }
+    from[si] = at;
+    at += shapes * slot;
+    found.push(out);
+  }
+  if (!found.length) return null;
+  const verts = new Float32Array(at * ROW);
+  let cursor = 0;
+  for (const f of found) { verts.set(f, cursor); cursor += f.length; }
+  return { verts, from };
 }
 
 /** `count` of a twig's leaves, as far apart as they come, grown to have `cover` of the area of them all. */

@@ -87,7 +87,7 @@ import { type TwigForm, buildTwigPrototypesLod, clampDna, speciesToCambiumDna } 
 import { combSpan } from "./cambium/twigs.ts";
 import { cornersOfPieces, thickWood } from "./cambium/farWood.ts";
 import { STROKE_LENGTHS, strokeHeights, trunkStray, trunkStrokeLight } from "./strokeLight.ts";
-import { fewShoots, sparseShoots } from "./cambium/sparse.ts";
+import { bareShoots, fewShoots, sparseShoots } from "./cambium/sparse.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
 import { speciesSggxParams } from "./sggx.ts";
 import { PALM_ATLAS, PALM_PICTURES } from "./palmAtlas.ts";
@@ -7456,9 +7456,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   /** A species that has lost its leaves, or most of them, keeps its plain twigs: their wood is what is seen. */
   const keepsWood = (spIdx: UInt) => uDrawLeaves.lessThan(0.5).or(speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(9))).z.lessThan(0.5));
   /** How much of a plain twig has turned sparse at a distance (m). */
-  const turnedSparse = (dist: Float, seedVar: Float, spIdx: UInt): Float => {
+  const turnedSparse = (dist: Float, seedVar: Float, spIdx: UInt, plain = keepsWood(spIdx)): Float => {
     const turns = mix(float(SPARSE_FROM[0]), float(SPARSE_FROM[1]), fract(seedVar.mul(17.3)));
-    return select(keepsWood(spIdx), float(0), smoothstep(turns.sub(2), turns.add(2), dist)).toConst();
+    return select(plain, float(0), smoothstep(turns.sub(2), turns.add(2), dist)).toConst();
   };
   /**
    * How far a twig of a tree that is turning far (`detail.farPx`, `share` of it so far) has turned into the few, each at a
@@ -7510,15 +7510,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const twigsAttr = new THREE.StorageBufferAttribute(cambiumReal.twigs, 4);
     const varTwigsAttr = new THREE.StorageBufferAttribute(cambiumReal.varTwigs, 4);
     // (One bank of twigs for the card, the sparse ones and the few after the rest.)
-    const bankOf = (lod: 1 | 2) => ({
+    const bankOf = (lod: 0 | 1 | 2) => ({
       verts: twigProtoBank.protoVerts, formOf: twigProtoBank.speciesBucket, slots: twigProtoBank.bucketMaxVerts.map((m) => m[lod]), shapes: 3, needled: needledSpecies(twigProtoBank.speciesDna, looks, scanned),
       from: (si: number) => species[si].architecture === "palm" || !twigProtoBank.bucketHasSpecies[twigProtoBank.speciesBucket[si]] ? null : twigProtoBank.protoOffsets[si * 3 + lod],
     });
     const plainer = plainerTwigs ? { sparse: sparseShoots(bankOf(1)), few: fewShoots(bankOf(2)) } : null;
-    const banks = [twigProtoBank.protoVerts, ...(plainer ? [plainer.sparse.verts, plainer.few.verts] : [])];
+    // (And the needled conifers' bare ones, `fallen`.)
+    const bareTwigs = scanned ? bareShoots(bankOf(0), bankOf(1)) : null;
+    const banks = [twigProtoBank.protoVerts, ...(plainer ? [plainer.sparse.verts, plainer.few.verts] : []), ...(bareTwigs ? [bareTwigs.verts] : [])];
     const bankAt = banks.map((_, i) => banks.slice(0, i).reduce((sum, b) => sum + b.length / 12, 0));
-    const twigVerts = plainer ? new Float32Array(banks.reduce((sum, b) => sum + b.length, 0)) : twigProtoBank.protoVerts;
-    if (plainer) banks.forEach((b, i) => twigVerts.set(b, bankAt[i] * 12));
+    const twigVerts = banks.length > 1 ? new Float32Array(banks.reduce((sum, b) => sum + b.length, 0)) : twigProtoBank.protoVerts;
+    if (banks.length > 1) banks.forEach((b, i) => twigVerts.set(b, bankAt[i] * 12));
+    /** The first corner of a species' bare twigs, -1 where its plain ones have wood of their own. */
+    const firstBare = (si: number): number => bareTwigs && bareTwigs.from[si] >= 0 ? bankAt[banks.length - 1] + bareTwigs.from[si] : -1;
     const addedOf = (lod: 3 | 4) => (lod === 3 ? plainer?.sparse : plainer?.few);
     const cornersOf = (bucket: number, lod: TwigLod): number => lod >= 3 ? addedOf(lod as 3 | 4)?.slots[bucket] ?? 0 : twigProtoBank.bucketMaxVerts[bucket][lod as 0 | 1 | 2];
     const firstCorner = (si: number, lod: TwigLod): number => lod >= 3 ? (bankAt[lod - 2] ?? 0) + (addedOf(lod as 3 | 4)?.from[si] ?? 0) : twigProtoBank.protoOffsets[si * 3 + lod];
@@ -7609,6 +7613,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const needledLast = max(float(1), float(NEEDLED_STEPS.last[0]).add(float(NEEDLED_STEPS.last[1]).div(uTwigReach)));
     /** Each species' first corner of its sparse twigs, and of its few. */
     const uPlainerFrom = uniformArray(species.map((_, si) => new THREE.Vector2(firstCorner(si, 3), firstCorner(si, 4))), "vec2");
+    const uBareFrom = bareTwigs ? uniformArray(species.map((_, si) => firstBare(si)), "float") : null;
+    const bareFrom = (spIdx: UInt) => uBareFrom!.element(spIdx) as unknown as Float;
+    /**
+     * A clothed twig's wood is in its sprays' pictures, so it goes with them: one whose needles have fallen (`keepSeason` in
+     * its material) is its bare one from then on, each at its own time, and the rest stay as they are. (What `keepsWood` says
+     * of a whole tree, by the twig.) With it, how many of a tree's have (0..1), none for a species without bare ones.
+     */
+    const fallen = (spIdx: UInt, seedVar: Float): THREE.Node<"bool"> =>
+      bareFrom(spIdx).greaterThan(-0.5).and(uDrawLeaves.lessThan(0.5).or(seedVar.mul(0.88).add(0.04).lessThan(float(1).sub(speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(9))).z))));
+    const fallenShare = (spIdx: UInt): Float =>
+      select(bareFrom(spIdx).lessThan(-0.5), float(0), select(uDrawLeaves.lessThan(0.5), float(1), clamp(float(0.96).sub(speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(9))).z).div(0.88), 0, 1)));
 
     const uSliceLut = uniformArray(
       sliceLutByBucketLod.map((e) => new THREE.Vector4(e.sliceIdx, e.baseOffset, e.cap, e.maxVerts)),
@@ -7646,10 +7661,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const spIdx = uint(vw.w);
         // (A tree without leaves keeps its sprays for their wood: drawn to the middle distance, where it is under a tenth of a pixel.)
         const leaflessHere = leaflessNow(spIdx);
+        // (One that has begun to lose its needles, and its bare twigs with them, goes by its own distance too: `twigExpand`
+        // stretches it for those that have theirs.)
+        const gone = uBareFrom ? fallenShare(spIdx).toConst() : null;
+        const plainOnly = () => gone ? select(bareFrom(spIdx).greaterThan(-0.5), leaflessHere, keepsWood(spIdx)) : keepsWood(spIdx);
         const f0 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)));
         const f1 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
         // (`detail.twigReach`. Without leaves there are no plain twigs to give way to: the fine wood would just stop.)
-        const dist = setup.instanced ? f0.w : twigDistance(f0.w, uShadowPass.greaterThan(0.5).or(leaflessHere)).toConst();
+        const dist = setup.instanced ? f0.w : twigDistance(f0.w, uShadowPass.greaterThan(0.5).or(gone ? leaflessHere.or(gone.greaterThan(0)) : leaflessHere)).toConst();
         const stay = float(1).sub(f1.w);
         const extent = treesR.element(id.mul(TREE_ROWS).add(1));
         const reach = extent.x.mul(0.65).add(extent.z.mul(1.4));
@@ -7661,7 +7680,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           f1.z.mul(stay).greaterThan(0.005),
         );
         // (How far the tree has gone over to its far tier, whose twigs are the few. One without its leaves keeps the rest for their wood.)
-        const tiny = plainer ? select(uShadowPass.greaterThan(0.5).or(keepsWood(spIdx)), float(0), float(1).sub(f1.y)).toConst() : float(0);
+        const tiny = plainer ? select(uShadowPass.greaterThan(0.5).or(plainOnly()), float(0), float(1).sub(f1.y)).toConst() : float(0);
         If(active.and(tc.greaterThan(uint(0))), () => {
           const stride = twigStrideFor(dist);
           const effTwigs = tc.add(stride.sub(uint(1))).div(stride);
@@ -7670,17 +7689,20 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             // What this tree will ask of each slice: the share of its twigs `twigExpand` hands each prototype at `dist`.
             // (A needled one's by the size of the twig: a third each as if so many times farther off.)
             const asked = (share: (dist: Float, last: Float) => Float): Float => {
-              const own = share(dist, dist);
+              const own = share(leafy, leafy);
               if (!uNeedled) return own;
-              const by = NEEDLED_ASKS.map((k) => share(dist.mul(k), dist.mul(k === 1 ? 1 : min(needledLast, float(k))))).reduce((a, b) => a.add(b)).div(NEEDLED_ASKS.length);
+              const by = NEEDLED_ASKS.map((k) => share(leafy.mul(k), leafy.mul(k === 1 ? 1 : min(needledLast, float(k))))).reduce((a, b) => a.add(b)).div(NEEDLED_ASKS.length);
               return select((uNeedled.element(spIdx) as unknown as Float).greaterThan(0.5), by, own);
             };
+            // (Those with their needles by the distance they change form by, the bare ones by the tree's own.)
+            const leafy = gone ? select(gone.greaterThan(0).and(uShadowPass.lessThan(0.5)), twigDistance(dist, leaflessHere), dist).toConst() : dist;
+            const strides = gone ? float(stride).div(float(twigStrideFor(leafy))).toConst() : null;
             const near0 = asked((d) => clamp(float(13.5).sub(d).div(6), 0, 1));
             const near1 = (more: (d: Float) => Float) => asked((d, last) => clamp(d.sub(3.5).div(6), 0, 1).mul(clamp(float(88.5).sub(last).div(26), 0, 1)).mul(more(d)));
             const near2 = asked((_, last) => clamp(last.sub(53.5).div(26), 0, 1));
             const inShadow = uShadowPass.greaterThan(0.5);
             const closeShadow = select(dist.lessThan(18.0), float(1), float(0));
-            const thinned = plainer ? select(keepsWood(spIdx), float(0), float(1)).toConst() : float(0);
+            const thinned = plainer ? select(plainOnly(), float(0), float(1)).toConst() : float(0);
             const asLast = float(1).sub(clamp(tiny.mul(4).sub(1).div(3), 0, 1)).toConst();
             const asks = [
               select(inShadow, float(0), near0.mul(asLast)),
@@ -7691,6 +7713,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 clamp(tiny.mul(4 / 3), 0, 1),
               ] : []),
             ];
+            if (gone) {
+              const bareAsks = [
+                select(inShadow, float(0), clamp(float(13.5).sub(dist).div(6), 0, 1)),
+                select(inShadow, closeShadow, clamp(dist.sub(3.5).div(6), 0, 1).mul(clamp(float(88.5).sub(dist).div(26), 0, 1))),
+              ];
+              asks.forEach((share, lod) => { asks[lod] = mix(share.mul(strides!), bareAsks[lod] ?? float(0), gone); });
+            }
             asks.forEach((share, lod) => {
               atomicAdd(expandStateStore.element(uint(vw.z).mul(uint(TWIG_LODS)).add(uint(2 + lod))), uint(float(effTwigs).mul(share).ceil()));
             });
@@ -7770,8 +7799,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const ch = twigChunksR.element(chunkIdx);
           const vIdx = uint(ch.y);
           const vw = cambiumVarTwigsR.element(vIdx);
-          const dist = ch.z;
-          const stride = twigStrideFor(dist);
+          const own = ch.z;
+          const stride = twigStrideFor(own);
           const localTwig = uint(ch.w).add(inChunk).mul(stride);
           If(localTwig.lessThan(uint(vw.y)), () => {
             const globalTwig = uint(vw.x).add(localTwig);
@@ -7781,6 +7810,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const bucket = uint(vw.z);
             const pv = umin(uint(floor(clamp(seedVar, 0, 0.9999).mul(3.0))), uint(2));
             const plainerFrom = uPlainerFrom.element(spIdx) as unknown as Vec2;
+            const bare = uBareFrom ? fallen(spIdx, seedVar).toConst() : null;
+            const plainOnly = () => bare ? select(bareFrom(spIdx).greaterThan(-0.5), bare, keepsWood(spIdx)) : keepsWood(spIdx);
+            const plainFrom = () => bare ? select(bare, bareFrom(spIdx), S14.y) : S14.y;
+            const dist = bare ? select(bare.or(uShadowPass.greaterThan(0.5)).or(fallenShare(spIdx).lessThanEqual(0)), own, twigDistance(own, leaflessNow(spIdx))).toConst() : own;
 
             // A twig outside the picture being drawn is left out (`detail.twigTrim`): under a crown that is most of them. Its foot
             // stands where the drawing puts it, but for the wind, which is given room.
@@ -7830,13 +7863,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 If(fract(seedVar.mul(3)).lessThan(hero), () => {
                   emitLod(0, weight, S14.x);
                 }).Else(() => {
-                  emitLod(1, weight, S14.y);
+                  emitLod(1, weight, plainFrom());
                 });
               });
             } else If(uShadowPass.greaterThan(0.5), () => {
               If(dist.lessThan(18.0), () => {
-                if (plainer) If(keepsWood(spIdx), () => emitLod(1, float(1.18), S14.y)).Else(() => emitLod(3, float(1.18), plainerFrom.x));
-                else emitLod(1, float(1.18), S14.y);
+                if (plainer) If(plainOnly(), () => emitLod(1, float(1.18), plainFrom())).Else(() => emitLod(3, float(1.18), plainerFrom.x));
+                else emitLod(1, float(1.18), plainFrom());
               }).Else(() => {
                 emitLod(2, float(1.52), S14.z);
               });
@@ -7850,25 +7883,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               const wPair = float(1.0).sub(smoothstep(float(86.0).add(jitter), float(118.0).add(jitter), dist));
               const subKeep = select(isOdd, wOdd, select(isPairOdd, wPair, float(1.0)));
               const wholeScale = twigGrowth(dist).mul(subKeep).toConst();
-              const few = plainer ? turnedFew(fract(ch.w).div(0.96), seedVar).toConst() : float(0);
+              const told = plainer ? turnedFew(fract(ch.w).div(0.96), seedVar) : float(0);
+              const few = plainer ? (bare ? select(bare, float(0), told) : told).toConst() : float(0);
               const ofNeedles = uNeedled ? (uNeedled.element(spIdx) as unknown as Float).greaterThan(0.5).toConst() : null;
               const fewScale = ofNeedles ? wholeScale.mul(select(ofNeedles, select(fract(seedVar.mul(71.9)).lessThan(NEEDLED_FEW), float(Math.sqrt(1 / NEEDLED_FEW)), float(0)), float(1))).toConst() : wholeScale;
               if (plainer) If(few.greaterThan(0.005).and(fewScale.greaterThan(0.01)), () => emitLod(4, fewScale.mul(sqrt(few)), plainerFrom.y));
               const finalScale = plainer ? wholeScale.mul(sqrt(float(1).sub(few))).toConst() : wholeScale;
               If(finalScale.greaterThan(0.01), () => {
                 // (A needled conifer's small twig as if it stood farther off: `NEEDLED_STEPS`.)
-                const sooner = ofNeedles ? select(ofNeedles.and(keepsWood(spIdx).not()),
+                const sooner = ofNeedles ? select(ofNeedles.and(plainOnly().not()),
                   clamp(float(NEEDLED_STEPS.size).div(max(cambiumTwigsR.element(globalTwig.mul(uint(5))).w, float(0.01))), 1, NEEDLED_STEPS.most), float(1)).toConst() : null;
                 const formsAt = sooner ? dist.mul(sooner).toConst() : dist;
                 const [w0, w1, last] = twigForms(formsAt, seedVar, sooner ? dist.mul(min(sooner, needledLast)) : dist);
-                const w2 = select(leaflessNow(spIdx), float(0.0), last);
+                const w2 = select(bare ? leaflessNow(spIdx).or(bare) : leaflessNow(spIdx), float(0.0), last);
                 If(w0.greaterThan(0.005), () => {
                   emitLod(0, finalScale.mul(sqrt(w0)), S14.x);
                 });
-                const thinned = plainer ? turnedSparse(formsAt, seedVar, spIdx) : float(0);
+                const thinned = plainer ? turnedSparse(formsAt, seedVar, spIdx, plainOnly()) : float(0);
                 const wPlain = w1.mul(float(1).sub(thinned)), wSparse = w1.mul(thinned);
                 If(wPlain.greaterThan(0.005), () => {
-                  emitLod(1, finalScale.mul(sqrt(wPlain)), S14.y);
+                  emitLod(1, finalScale.mul(sqrt(wPlain)), plainFrom());
                 });
                 if (plainer) If(wSparse.greaterThan(0.005), () => {
                   emitLod(3, finalScale.mul(sqrt(wSparse)), plainerFrom.x);
@@ -7896,7 +7930,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
     const uTwigSliceBase = uniform(0, "uint").onObjectUpdate(({ object }) => (object?.userData.twigSliceBase as number | undefined) ?? 0);
 
-    const makeTwigMaterial = (tierMode: 0 | 1, solid = false) => {
+    /** `allLeaves`: for forms without any wood, whose corners need not work out what wood would be. */
+    const makeTwigMaterial = (tierMode: 0 | 1, solid = false, allLeaves = false) => {
       const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: sceneFog });
       const inst = twigInstR.element(uTwigSliceBase.add(instanceIndex)).toConst();
       const T = treeById(tierMode, uint(inst.x));
@@ -7911,6 +7946,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const pv0 = protoVertsR.element(pvIdx).toConst();
       const pv1 = protoVertsR.element(pvIdx.add(uint(1))).toConst();
       const pv2 = protoVertsR.element(pvIdx.add(uint(2))).toConst();
+      const leafMask = allLeaves ? float(1) : pv2.x;
 
       const fwd = normalize(tw1.xyz);
       const side = normalize(cross(tw2.xyz, fwd).add(vec3(1e-5, 0, 0)));
@@ -7920,7 +7956,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const retention = S9v.z;
       const keepSeason = smoothstep(float(1).sub(retention).sub(0.05), float(1).sub(retention).add(0.05), tw2.w.mul(0.88).add(0.04));
       // (Leaves go with the season, and with the host's switch; the wood they sat on stays.)
-      const keepVert = select(pv2.x.greaterThan(0.5), step(float(0.5), keepSeason).mul(uDrawLeaves), float(1));
+      const keepVert = select(leafMask.greaterThan(0.5), step(float(0.5), keepSeason).mul(uDrawLeaves), float(1));
 
       const tScale = tw0.w.mul(inst.z).mul(keepVert);
       // (A far twig stands in for its thinned neighbours at up to twice its size: grown about its middle, not from
@@ -7928,7 +7964,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const grownBy = max(inst.z, float(1)).sub(1).mul(tw0.w).mul(0.5).mul(keepVert);
       // A spray's wood carries its radius where a leaf carries its translucency (twigs.ts): a tube's, or, negative,
       // a ribbon's, whose corners stand either side of its centre line and whose normal is its axis.
-      const isWood = float(1).sub(step(float(0.5), pv2.x));
+      const isWood = allLeaves ? float(0) : float(1).sub(step(float(0.5), leafMask));
       const rTube = max(pv2.y, float(0)).mul(isWood);
       const rRib = max(pv2.y.negate(), float(0)).mul(isWood);
       // (The slot is a leaf's translucency, and on wood its radius: negative on a ribbon.)
@@ -7981,7 +8017,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const thinUnder = mix(float(TWIG_WOOD_THIN), float(TWIG_STRAND_THIN), step(float(1), stemTold));
       const woodKept = mix(float(1), step(stemTurn, clamp(pxWood.div(thinUnder), 0, 1)), step(float(1e-6), stemTold).mul(uTwigAA));
 
-      const flutterAmp = clamp(uWind.z.div(9.0), 0.05, 1.3).mul(pv2.w).mul(pv2.x);
+      const flutterAmp = clamp(uWind.z.div(9.0), 0.05, 1.3).mul(pv2.w).mul(leafMask);
       const flutterWave = sin(uTime.mul(6.4).add(dot(baseWorld.xz, vec2(4.3, 5.9))).add(tw2.w.mul(23.0)).add(pv2.z.mul(11.0)));
       const displaced = baseWorld.add(rotNOwn.mul(flutterWave.mul(flutterAmp).mul(0.022)).mul(setup.instanced ? inst.z : float(1))).add(woodOut);
 
@@ -8025,7 +8061,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const twigWoodColV = T.srow(10).xyz.mul(barkTone(T)).mul(float(0.9).add(tw2.w.mul(0.2)));
       // The sky on a shoot's twigs is the branch's it grows from: what the crown's leaves and the trees round it leave
       // (`hullAt`, `standOn`), what its own box of light does (`branchSky`), and the mean of its bark's shade.
-      const twigWoodSkyV = (
+      const twigWoodSkyV = allLeaves ? float(1) : (
         Fn(() => {
           const got = float(1).toVar();
           If(isWood.greaterThan(0.5), () => {
@@ -8036,7 +8072,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           return got;
         })() as Float
       ).toConst();
-      const auxColV = select(pv2.x.greaterThan(0.5), S13v.xyz, twigWoodColV);
+      const auxColV = select(leafMask.greaterThan(0.5), S13v.xyz, twigWoodColV);
       const leafLayerV = S12v.w;
       // (A card out of flower is drawn without its blossom: each by its own number, as many of them as `bloom` says.)
       const bareV = flowered ? T.srow(8).z.mul(float(1).sub(smoothstep(pv2.z.sub(0.02), pv2.z.add(0.02), S9v.x))) : float(0);
@@ -8048,23 +8084,23 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // as, is handed on once, by its first corner, and packed (`once`). Corner by corner go the place in the picture and,
       // close up, the light, the turn and the place. Wood, which has no picture, tells in its place how much of a dot it
       // covers and whether it is still there.
-      const tag = tierMode === 0 ? "Near" : "Far", leafy = pv2.x.greaterThan(0.5);
+      const tag = tierMode === 0 ? "Near" : "Far", leafy = leafMask.greaterThan(0.5);
       const vAt = varying(vec2(select(leafy, pv0.w, woodCover), select(leafy, pv1.w, woodKept)), `vCbTwig${tag}At`);
       const airAdd = world.air ? intoAir(vec3(0), displaced) : vec3(0);
       const airMul = world.air ? intoAir(vec3(1), displaced).sub(airAdd) : vec3(1);
       const vOf = once(`vCbTwig${tag}Of`,
-        packTens(sqrt(auxColV.max(0).div(4)), uint(pv2.x.add(0.5))),
+        packTens(sqrt(auxColV.max(0).div(4)), uint(leafMask.add(0.5))),
         packHalves(leafGainV.x, leafGainV.y),
         packHalves(leafGainV.z, float(0)).bitAnd(uint(0xffff)).bitOr(uint(leafLayerV.add(0.5)).shiftLeft(uint(16))).bitOr(uint(clamp(twigShares.y, 0, 1).mul(255).add(0.5)).shiftLeft(uint(24))),
         packTens(airMul, uint(0)));
-      const isLeaf = float(shiftRight(vOf.x, uint(30))).toConst();
+      const isLeaf = allLeaves ? float(1) : float(shiftRight(vOf.x, uint(30))).toConst();
       const auxCol = unpackTens(vOf.x).pow2().mul(4).toConst();
       const leafGain = vec3(unpackHalves(vOf.y), unpackHalves(vOf.z.bitAnd(uint(0xffff))).x).toConst();
       const leafLayer = int(shiftRight(vOf.z, uint(16)).bitAnd(uint(255)));
       const share = float(shiftRight(vOf.z, uint(24))).div(255);
       // (A leaf's share of a dot is all of it: it is cut out below, not blended. A twig that drops out part of the way along
       // ends there, cleanly: its fading end would be dithered to dots.)
-      if (!solid) {
+      if (!solid && !allLeaves) {
         mat.alphaToCoverage = true;
         mat.opacityNode = select(isLeaf.greaterThan(0.5), float(1), vAt.x.mul(step(float(0.5), vAt.y)));
       }
@@ -8077,7 +8113,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const rotSide = normalize(dirToWorld(T, fit.radial(rotTwig(side))));
         const rotFwd = normalize(dirToWorld(T, fit.radial(rotTwig(fwd))));
         // (Its third is a leaf's scattered light, and on wood its sky.)
-        const vLight = varying(vec4(skyAoV, baseSunVisV, mix(twigWoodSkyV, scatterTermV, pv2.x), clumpShade), "vCbTwigNearLight");
+        const vLight = varying(vec4(skyAoV, baseSunVisV, mix(twigWoodSkyV, scatterTermV, leafMask), clumpShade), "vCbTwigNearLight");
         const vNrm = varying(rotN, "vCbTwigNearNrm");
         const vWorld = varying(displaced, "vCbTwigNearWorld");
         const vTurn = once("vCbTwigNearTurn", packDirection(rotSide), packDirection(rotFwd), packDirection(rotLobeN), packHalves(leafTrans, bareV));
@@ -8148,11 +8184,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const geomNV = facingNormal(normalize(mix(rotNM, cross(ribAcross, rotNM), isRib)), toEyeV).mul(length(localNM)).toConst();
         const macroNV = normalize(mix(geomNV, rotLobeN, float(0.68)));
         const snowHereV = clamp(smoothstep(float(0.22), float(0.78), geomNV.y).mul(uWeather.y).mul(0.82), 0, 0.88);
-        const skyFactorV = shootSky(skyAoV, clumpShade, pv2.x);
+        const skyFactorV = shootSky(skyAoV, clumpShade, leafMask);
         const skyDepthV = mix(float(0.74), float(1.0), smoothstep(float(0.06), float(0.70), skyAoV));
         // (Wood: its branch's sky, with none of the blue of the shade between leaves, which `skyTintV` brings.)
-        const skyFactorScaledV = mix(twigWoodSkyV, skyFactorV.mul(skyDepthV), pv2.x);
-        const skyTintV = mix(float(1), skyAoV, pv2.x);
+        const skyFactorScaledV = mix(twigWoodSkyV, skyFactorV.mul(skyDepthV), leafMask);
+        const skyTintV = mix(float(1), skyAoV, leafMask);
         const skyThroughV = transmittedSky(skyAoV, geomNV.y, leafTrans, snowHereV, uStyle2.y).mul(mix(float(0.68), float(1.0), skyAoV));
         const lobeNdlV = clamp(dot(rotLobeN, uSun).mul(0.5).add(0.5), 0, 1);
         const ndlV = clamp(dot(macroNV, uSun).mul(0.68).add(dot(geomNV, uSun).mul(0.32)).mul(0.92).add(0.08), 0, 1);
@@ -8213,6 +8249,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // Cutting them out keeps the graphics card from hiding what is behind them until each dot is drawn.)
     const twigMatFew = plainer ? makeTwigMaterial(1, true) : twigMatFar;
     if (plainer) materials.push(twigMatFew);
+    // (A needled forest is mostly sparse twigs and last ones, all leaves. Drawn by a program of their own they cost a tenth
+    // of a millisecond less in 4 at a low detail, for the same picture.)
+    const allLeaves = (bucket: number, lod: TwigLod): boolean => {
+      if (!uNeedled || !plainer || (lod !== 2 && lod !== 3) || !species.some((_, si) => needled[si] && twigProtoBank.speciesBucket[si] === bucket)) return false;
+      return species.every((sp, si) => {
+        if (sp.architecture === "palm" || twigProtoBank.speciesBucket[si] !== bucket) return true;
+        for (let k = firstCorner(si, lod), to = k + cornersOf(bucket, lod) * 3; k < to; k++) if (twigVerts[k * 12 + 8] < 0.5) return false;
+        return true;
+      });
+    };
+    const leafy = activeSlices.map((s) => allLeaves(s.bucket, s.lod));
+    const twigMatLeaves = leafy.includes(true) ? makeTwigMaterial(1, false, true) : twigMatFar;
+    if (twigMatLeaves !== twigMatFar) materials.push(twigMatLeaves);
 
     /**
      * The corners of a twig's triangles by number: one that several of them have alike, in every shape drawn with this list,
@@ -8221,7 +8270,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const sharedCorners = (bucket: number, lod: TwigLod, corners: number): Uint16Array => {
       const { speciesBucket } = twigProtoBank, P = twigVerts, raw = new Uint32Array(P.buffer, P.byteOffset, P.length), shapes: number[] = [];
       species.forEach((sp, si) => {
-        if (sp.architecture !== "palm" && speciesBucket[si] === bucket) for (let v = 0; v < 3; v++) shapes.push(firstCorner(si, lod) + v * corners);
+        if (sp.architecture !== "palm" && speciesBucket[si] === bucket) for (let v = 0; v < 3; v++) {
+          shapes.push(firstCorner(si, lod) + v * corners);
+          if (lod === 1 && firstBare(si) >= 0) shapes.push(firstBare(si) + v * corners);
+        }
       });
       const alike = (j: number, k: number) => shapes.every((at) => {
         for (let i = 0; i < 12; i++) if (raw[(at + j) * 12 + i] !== raw[(at + k) * 12 + i]) return false;
@@ -8239,14 +8291,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     };
 
     const twigMeshes: { mesh: THREE.Mesh; lod: TwigLod; bucket: number; sliceBase: number; cap: number; maxVerts: number }[] = [];
-    activeSlices.forEach((s, m) => {
+    // (Drawn from the nearest form to the farthest, the sparse one before the last: what a nearer leaf hides already is not
+    // worked out.)
+    const turn = (lod: TwigLod) => [0, 1, 3, 2, 4].indexOf(lod);
+    const nearestFirst = activeSlices.map((s, m) => ({ s, m })).sort((a, b) => turn(a.s.lod) - turn(b.s.lod));
+    nearestFirst.forEach(({ s, m }) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(s.maxVerts * 3), 3));
       g.setIndex(new THREE.BufferAttribute(sharedCorners(s.bucket, s.lod, s.maxVerts), 1));
       g.setIndirect(twigArgs, m * 20);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
       g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
-      const mesh = new THREE.Mesh(g, s.lod === 0 ? twigMatNear : s.lod === 4 ? twigMatFew : twigMatFar);
+      const mesh = new THREE.Mesh(g, s.lod === 0 ? twigMatNear : s.lod === 4 ? twigMatFew : leafy[m] ? twigMatLeaves : twigMatFar);
       mesh.userData.twigSliceBase = s.baseOffset;
       mesh.frustumCulled = false;
       mesh.name = `trees-${setup.instanced ? "shared" : "cambium"}-twig-b${s.bucket}-l${s.lod}`;
