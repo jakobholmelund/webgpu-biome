@@ -2,6 +2,12 @@
 
 Changes in `webgpu-stage`, newest first. The release on npm before 0.2.0 was 0.1.0.
 
+## Unreleased
+
+### Changed
+
+- `SceneAdopter` leaves a node material's blending as it is. Before, it took one with blending of its own for a multiplied shadow and made it transparent.
+
 ## 0.2.0
 
 ### Changed
