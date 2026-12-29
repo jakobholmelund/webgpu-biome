@@ -728,11 +728,11 @@ const scaled = (p: V3, k: number): V3 => [k * p[0], k * p[1], k * p[2]];
 /** One spray of a clothed twig: where its foot stands, which way its leading shoot grows, how it is turned about that, and how large it is. */
 interface Frond { at: V3; axis: V3; roll: number; size: number }
 /** How many sprays a clothed twig has: twice that near to, where each has a slimmer one across it. */
-const FRONDS = 39;
+const FRONDS = 32;
 /** How much longer its wood is laid out than a twig's whose leaves stand at its buds alone, to reach as far with its last sprays set back on it. */
 const CLOTHED_REACH = 1.25;
 /** Its sprays beside those of such a twig: those along its wood, those between, and near to those across. */
-const ALONG = 0.93, BETWEEN = 0.76, ACROSS = 0.88;
+const ALONG = 0.95, BETWEEN = 0.84, ACROSS = 0.88;
 
 /**
  * A needled conifer's twig as it stands for the five to ten years its needles last: all its wood runs up the middle of one
@@ -785,9 +785,9 @@ function branchedShoot(
   // (Not from far off: no wood is drawn there, and four large sprays hide where it would be.)
   const clothed = Boolean(sheet && comb && options.needleSpray && lod < 2);
   const stems = clothed ? shoot.stems.map((s) => ({ ...s, a: scaled(s.a, CLOTHED_REACH), b: scaled(s.b, CLOTHED_REACH) })) : shoot.stems;
-  // (A clothed twig's is in its sprays' pictures, but near to.)
+  // (A clothed twig's is in its sprays' pictures, but near to; and there it runs up the middle of them, so flat will do.)
   if (!clothed || lod === 0) for (const {a, b, r0, r1} of stems) {
-    if (lod === 0) addStemSegment(acc, a, b, r*r0, r*r1, 3, 0.2, 0.05+0.45*a[2], 0.05+0.45*b[2]);
+    if (lod === 0 && !clothed) addStemSegment(acc, a, b, r*r0, r*r1, 3, 0.2, 0.05+0.45*a[2], 0.05+0.45*b[2]);
     else stemRibbon(acc, a, b, r*r0, r*r1);
   }
 

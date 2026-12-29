@@ -50,7 +50,7 @@ function twigsOf(name: string) {
   const at = ALL_SPECIES.findIndex((s) => s.name === name), sp = ALL_SPECIES[at], dna = speciesToCambiumDna(sp), look = SCAN_LOOKS[name], set = leafSet(look.leaves)!;
   const options = { seed: 713 + 31 * at, leafSet: set, leafDroop: dna.leafDroop, tipRadiusM: dna.tipRadiusMm / 1000, leafScaleCm: look.leafCm, needleSpray: look.needleSpray };
   const near = buildTwigPrototypesLod(dna.twigForm, 0, 3, options);
-  // (A twig's wood as its near shape has it: three sides to a piece, six triangles.)
+  // (A twig's wood as its near shape has it.)
   const wood = near.map((twig, v) => {
     const plan = planShoot("conifer-comb", options.seed + 394 * v, dna.leafDroop ?? 0.2, 0).stems, tip = Math.max(...plan.map((s) => s.b[2]));
     let far = 0;
@@ -87,9 +87,9 @@ test("a needled conifer's twig has needles all along its wood, at every distance
   }
 });
 
-test("and is drawn with no more than a third more triangles near to, a sixth more further off", () => {
+test("and is drawn with no more triangles near to, a sixth more further off", () => {
   for (const { name } of NEEDLED) for (const [lod, tier] of twigsOf(name).tiers.entries()) for (const twig of tier) {
-    assert.ok(twig.triangleCount <= [1.35, 1.15, 1][lod] * AT_BUDS[lod], `${name}, tier ${lod}: ${twig.triangleCount} triangles`);
+    assert.ok(twig.triangleCount <= [1, 1.15, 1][lod] * AT_BUDS[lod], `${name}, tier ${lod}: ${twig.triangleCount} triangles`);
     assert.ok(twig.position.every(Number.isFinite) && twig.uv.every((x) => x >= 0 && x <= 1) && twig.index.every((i) => i < twig.vertexCount), name);
   }
 });
@@ -191,7 +191,7 @@ function shadow(P: Float32Array, from: number, corners: number): number {
   return sum;
 }
 
-test("a clothed twig's sparse form, half its sprays, hides about what all of them do, not a fifth more", () => {
+test("a clothed twig's sparse form, half of its sprays, hides about what all of them do, not a fifth more", () => {
   for (const { name } of NEEDLED) {
     if (SCAN_LOOKS[name].needleSpray!.rosetteCm) continue;
     const tier = twigsOf(name).tiers[1], slot = Math.max(...tier.map((t) => t.index.length)), verts = new Float32Array(3 * slot * 12);
@@ -201,8 +201,10 @@ test("a clothed twig's sparse form, half its sprays, hides about what all of the
         verts.set([...t.position.subarray(c * 3, c * 3 + 3), t.uv[c * 2], ...t.normal.subarray(c * 3, c * 3 + 3), t.uv[c * 2 + 1], ...t.aLeafMeta.subarray(c * 4, c * 4 + 4)], (v * slot + k) * 12);
       }
     });
-    const bank: ShootBank = { verts, from: () => 0, formOf: [0], slots: [slot], shapes: 3, clothed: () => true }, sparse = sparseShoots(bank);
+    const bank: ShootBank = { verts, from: () => 0, formOf: [0], slots: [slot], shapes: 3, needled: () => "clothed" }, sparse = sparseShoots(bank);
     const by = [0, 1, 2].reduce((sum, v) => sum + shadow(sparse.verts, v * sparse.slots[0], sparse.slots[0]), 0) / [0, 1, 2].reduce((sum, v) => sum + shadow(verts, v * slot, slot), 0);
+    // (A wood is drawn with twice a hundred thousand of them: half the plain one's sprays, and no wood.)
+    assert.ok(sparse.slots[0] <= 32 * 3, `${name}: ${sparse.slots[0] / 3} triangles`);
     const told = `${name}: ${by.toFixed(2)} of it`;
     if (process.env.TELL) console.log(told);
     assert.ok(by > 0.85 && by < 1.05, told);

@@ -1,7 +1,8 @@
 // Two twigs plainer than the plain one, made from a bank's own, so that a pack baked before them has them too. The
 // sparse one stands between the plain one and the last: half the plain one's leaves, each half as large again in area as
-// it needs to cover for its neighbour, and no wood. The few are three leaves in ten of the last one's, as far apart as
-// they come and with the area of them all, for a tree so far off that a leaf of the last one is a dot.
+// it needs to cover for its neighbour, and no wood (a needled conifer's: as large as `COVER` says). The few are
+// three leaves in ten of the last one's, as far apart as they come and with the area of them all, for a tree so far off
+// that a leaf of the last one is a dot.
 //
 // Plain arithmetic, no three: the tests read it as it is.
 
@@ -9,8 +10,13 @@
 const ROW = 12;
 /** What a sparse twig's leaf grows by, along and across, to cover for the one beside it that is left out. */
 const GROW = Math.SQRT2;
-/** And a clothed twig's (twigs.ts, `clothedFronds`): its sprays lie over one another, and grown as much, the half that is kept hid more sky than they all. */
-const GROW_CLOTHED = 1.25;
+/**
+ * How many sprays a needled conifer's sparse twig keeps of its plain one's 32 (twigs.ts, `clothedFronds`): half of
+ * them and no more, for a wood is drawn with twice a hundred thousand of these twigs.
+ */
+const SPRAYS = 16;
+/** And how much of the area of them all they have: a clothed twig's lie over one another, and with all of it the few that are kept hid more sky than they all. (A larch's stand apart.) */
+const COVER = 0.74, COVER_LARCH = 0.84;
 /** How many of the last twig's leaves the few are. */
 const FEW = 0.3;
 
@@ -34,15 +40,18 @@ export interface ShootBank {
   slots: readonly number[];
   /** How many shapes a species has. */
   shapes: number;
-  /** Whether a species' twigs are clothed all along their wood. */
-  clothed?: (si: number) => boolean;
+  /** A needled conifer's twigs, whose sprays run all along their wood: 'clothed', or a larch's, bare between its rosettes. */
+  needled?: (si: number) => "clothed" | "larch" | false;
 }
 
 /** The sparse twigs of a bank's plain ones. */
 export function sparseShoots(plain: ShootBank): PlainerShoots {
   // (Two by two: leaves stand by turns left and right of a shoot, and every other one would be all of one side. Grown about
   // its foot: where it flutters least, a corner or the middle of an edge.)
-  return chosen(plain, (leaves, si) => ({ leaves: leaves.filter((_, i) => i % 4 === 0 || i % 4 === 3), grow: plain.clothed?.(si) ? GROW_CLOTHED : GROW }), (P, k) => {
+  return chosen(plain, (leaves, si) => {
+    const needled = plain.needled?.(si);
+    return needled ? spread(plain.verts, leaves, SPRAYS, needled === "larch" ? COVER_LARCH : COVER) : { leaves: leaves.filter((_, i) => i % 4 === 0 || i % 4 === 3), grow: GROW };
+  }, (P, k) => {
     const corners = [0, 1, 2, 5], still = Math.min(...corners.map((j) => P[(k + j) * ROW + 11]));
     return corners.filter((j) => P[(k + j) * ROW + 11] <= still + 1e-6);
   });
@@ -50,26 +59,28 @@ export function sparseShoots(plain: ShootBank): PlainerShoots {
 
 /** The few twigs of a bank's last ones. */
 export function fewShoots(last: ShootBank): PlainerShoots {
-  const P = last.verts;
-  return chosen(last, (all) => {
-    const middle = all.map((k) => [0, 1, 2].map((i) => (P[k * ROW + i] + P[(k + 2) * ROW + i]) / 2));
-    const turn = all.map((k) => square(P, k));
-    // (The first the one farthest from the shoot's foot, then each time the one farthest from those there are. Two that
-    // cross each other in one place count as apart too: seen along the one, the other is what is left of the shoot.)
-    const apart = (i: number, j: number) => Math.hypot(...[0, 1, 2].map((x) => middle[i][x] - middle[j][x])) + 0.4 * (1 - Math.abs([0, 1, 2].reduce((sum, x) => sum + turn[i].n[x] * turn[j].n[x], 0)));
-    const want = Math.min(all.length, Math.max(2, Math.round(all.length * FEW))), taken: number[] = [];
-    while (taken.length < want) {
-      let best = -1, most = -1;
-      all.forEach((_, i) => {
-        if (taken.includes(i)) return;
-        const far = taken.length ? Math.min(...taken.map((j) => apart(i, j))) : Math.hypot(...middle[i]);
-        if (far > most) { most = far; best = i; }
-      });
-      taken.push(best);
-    }
-    const area = (list: number[]) => list.reduce((sum, i) => sum + turn[i].area, 0);
-    return { leaves: taken.sort((a, b) => a - b).map((i) => all[i]), grow: Math.sqrt(area(all.map((_, i) => i)) / Math.max(area(taken), 1e-9)) };
-  }, () => [0, 1, 2, 5]);
+  return chosen(last, (all) => spread(last.verts, all, Math.max(2, Math.round(all.length * FEW)), 1), () => [0, 1, 2, 5]);
+}
+
+/** `count` of a twig's leaves, as far apart as they come, grown to have `cover` of the area of them all. */
+function spread(P: Float32Array, all: number[], count: number, cover: number): { leaves: number[]; grow: number } {
+  const middle = all.map((k) => [0, 1, 2].map((i) => (P[k * ROW + i] + P[(k + 2) * ROW + i]) / 2));
+  const turn = all.map((k) => square(P, k));
+  // (The first the one farthest from the shoot's foot, then each time the one farthest from those there are. Two that
+  // cross each other in one place count as apart too: seen along the one, the other is what is left of the shoot.)
+  const apart = (i: number, j: number) => Math.hypot(...[0, 1, 2].map((x) => middle[i][x] - middle[j][x])) + 0.4 * (1 - Math.abs([0, 1, 2].reduce((sum, x) => sum + turn[i].n[x] * turn[j].n[x], 0)));
+  const want = Math.min(all.length, count), taken: number[] = [];
+  while (taken.length < want) {
+    let best = -1, most = -1;
+    all.forEach((_, i) => {
+      if (taken.includes(i)) return;
+      const far = taken.length ? Math.min(...taken.map((j) => apart(i, j))) : Math.hypot(...middle[i]);
+      if (far > most) { most = far; best = i; }
+    });
+    taken.push(best);
+  }
+  const area = (list: number[]) => list.reduce((sum, i) => sum + turn[i].area, 0);
+  return { leaves: taken.sort((a, b) => a - b).map((i) => all[i]), grow: Math.sqrt((cover * area(all.map((_, i) => i))) / Math.max(area(taken), 1e-9)) };
 }
 
 /** Twigs of some of a bank's leaves, each grown about the middle of the corners `about` names. */

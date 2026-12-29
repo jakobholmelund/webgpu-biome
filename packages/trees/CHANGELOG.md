@@ -14,7 +14,7 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 - A tree much smaller than its species grows to a tree of its age: years follow from its height.
 - A hawthorn asked for with leaves from the ground is a bush on several stems. It was a small tree on a bare trunk.
 - Perfected conifers differ from one another: each species keeps its own way of bearing its limbs.
-- Shoots of spruces, firs, Douglas fir, hemlock and larch are drawn needle by needle (realistic look, `foliage: "native"`). From a few metres off they read as smooth broad leaves before. Norway spruce's are a conifer's dark green. Trees of these species cooked before still load, and build their shoots anew as they do.
+- Shoots of spruces, firs, Douglas fir, hemlock and larch are drawn needle by needle (realistic look, `foliage: "native"`). From a few metres off they read as smooth broad leaves before. Norway spruce's are a conifer's dark green. Trees of these species cooked before still load, and build their shoots anew as they do. A forest of them costs about what it did: a shoot has fewer triangles close to than before, and small shoots turn plainer sooner.
 - Past the near distance a Cambium tree's trunk and limbs keep the colour and the light they have close to (realistic look), with and without `midBark`. A white birch turned grey one step away, a spruce a third as light.
 
 ### Added

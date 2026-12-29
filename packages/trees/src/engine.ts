@@ -21,7 +21,7 @@
 import { leastCrownRadius } from "./age.ts";
 import * as THREE from "three/webgpu";
 import { branchSky, facingNormal, shootSky, transmittedSky } from "./cambium/shootLight.ts";
-import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraProjectionMatrix, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard } from "three/tsl";
+import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraProjectionMatrix, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard, uintBitsToFloat, floatBitsToUint, packUnorm2x16, unpackUnorm2x16 } from "three/tsl";
 import {
   type BakedPineShootsOptions,
   type BakedPineShootsStats,
@@ -1215,10 +1215,26 @@ const twigSheet = (look: ScanLook): LeafSet | undefined => {
 };
 
 /** Which species' thin wood is still green with needles: a needled evergreen's, drawn needle by needle. (A larch's is bare between its rosettes.) */
-const clothedSpecies = (dna: readonly { twigForm: TwigForm }[], looks: readonly ScanLook[], scanned: boolean) => (si: number): boolean => {
+const clothedSpecies = (dna: readonly { twigForm: TwigForm }[], looks: readonly ScanLook[], scanned: boolean) => (si: number): boolean => needledSpecies(dna, looks, scanned)(si) === "clothed";
+/** Which species' twigs carry sprays drawn needle by needle: those of `clothedSpecies`, and a larch's. */
+const needledSpecies = (dna: readonly { twigForm: TwigForm }[], looks: readonly ScanLook[], scanned: boolean) => (si: number): "clothed" | "larch" | false => {
   const spray = scanned && dna[si].twigForm === "conifer-comb" ? looks[si].needleSpray : undefined;
-  return !!spray && !spray.rosetteCm;
+  return spray ? (spray.rosetteCm ? "larch" : "clothed") : false;
 };
+
+/**
+ * A needled conifer's twigs change form by how large their sprays are in the picture, not by their distance alone: half of
+ * them are a third of a leading shoot's size, and a spray of theirs is a dot or two where one of the others is still a
+ * feather. One smaller than `size` turns plain and sparse as if it stood as many times farther off as it is smaller, and
+ * no more than `most` times. It turns last where the others do: in its last form it is four sprays as broad as they are long,
+ * and against the sky, in the top of a spruce, those were leaves. Only where `detail.twigReach` is cut (0.6 and less) does it
+ * turn last sooner too, `last` in all and by the reach, 1.6 times at 0.25. (A broadleaf's leaves are as large on a small twig as on a large one's.)
+ */
+const NEEDLED_STEPS = { size: 0.62, most: 2.2, last: [0.65, 0.24] };
+/** And of those of a needled tree that is turning far, this share is drawn, each grown to cover for the rest: its thin wood is clothed (cambium/clothe.ts), which only near to is seen. */
+const NEEDLED_FEW = 0.8;
+/** How much farther off than they stand (`NEEDLED_STEPS`) a third each of a needled tree's twigs turn plain and sparse, as told before they are looked at one by one. */
+const NEEDLED_ASKS = [1, 1.55, 2.15];
 
 /** Build non-indexed LOD 0/1/2 twig prototype banks across active species grouped into `TWIG_FORM_BUCKET_COUNT` draw buckets. */
 function buildTwigPrototypeBank(
@@ -4994,14 +5010,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   /**
    * How much of a dot of plain wood is the upper of its two barks, `along` the band they meet in (0 to 1), at a `place` in its
-   * tree: in the tongues the near wood has them in (`shadeScannedWood`). A birch's black foot runs up one side of it higher
-   * than the other, and given the mean of both barks a tree came out half as light again as it was, or a fourth darker.
+   * tree, `step` from dot to dot: in the tongues the near wood has them in (`shadeScannedWood`). A birch's black foot runs up
+   * one side of it higher than the other, and given the mean of both barks a tree came out half as light again as it was, or a
+   * fourth darker.
    */
-  const barkTongue = (place: Vec3, along: Float): Float => {
+  const barkTongue = (place: Vec3, step: Vec2, along: Float): Float => {
     const round = atan(place.y, place.x), high = place.z;
     // (Narrower than a dot or two, its streaks are left to their mean: an edge between the two as wide as they reach, and no
     // wider, or white ran down into a birch's foot from above.)
-    const px = length(fwidth(place.xy)).div(max(length(place.xy), float(0.01))), seen = float(1).sub(smoothstep(float(0.05), float(0.18), px));
+    const px = length(step).div(max(length(place.xy), float(0.01))).toConst(), seen = float(1).sub(smoothstep(float(0.05), float(0.18), px));
     const streaks = sin(round.mul(17).add(sin(high.mul(2.4).add(round.mul(4))).mul(2.1))).mul(0.22).add(sin(round.mul(37).sub(high.mul(1.7))).mul(0.11)).mul(seen);
     const tongue = sin(high.mul(4.1).add(round.mul(5))).mul(0.18).add(sin(high.mul(11.3).sub(round.mul(9))).mul(0.13)).add(streaks).add(0.5);
     const edge = mix(float(0.33), px.mul(0.9).add(0.04), seen);
@@ -6370,36 +6387,58 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return { patch: broad.mul(0.55).add(fine.mul(0.45)).sub(0.5).mul(1.5).add(0.5), fine, tongues };
   };
 
+  /**
+   * The same from further off, where a dot is `px` across (m): of patches as small as a dot or two, their mean, and `lost`, how
+   * much softer the moss' edge is for those left out. (Each is eight numbers drawn by lot, for a pattern no dot could show.)
+   */
+  const mossFrom = (place: Vec3, seed: Float, px: Float): ReturnType<typeof mossPatches> & { lost: Float } => {
+    const spot = place.add(vec3(seed.mul(17), seed.mul(31), 40)).toConst();
+    const large = float(1).sub(smoothstep(float(0.06), float(0.14), px)).toConst(), small = float(1).sub(smoothstep(float(0.015), float(0.035), px)).toConst();
+    const broad = float(0.5).toVar(), climb = float(0.5).toVar(), fine = float(0.5).toVar();
+    If(large.greaterThan(0), () => {
+      broad.assign(mix(float(0.5), spotNoise(spot.mul(vec3(5, 5, 3.4))), large));
+      climb.assign(mix(float(0.5), spotNoise(spot.mul(vec3(6, 6, 1.6)).add(3.1)), large));
+      If(small.greaterThan(0), () => { fine.assign(mix(float(0.5), spotNoise(spot.mul(vec3(23, 23, 15))), small)); });
+    });
+    const tongues = smoothstep(float(0.1), float(0.8), place.z.add(climb.sub(0.5).mul(1.1)));
+    return { patch: broad.mul(0.55).add(fine.mul(0.45)).sub(0.5).mul(1.5).add(0.5), fine, tongues, lost: float(0.18).sub(large.mul(0.12)).sub(small.mul(0.06)) };
+  };
+
   /** Shared fragment shader for procedural/furrowed bark (`trees-wood-*` and non-scanned `trees-roots`). `grain`: the photographs' in place of its furrows. */
   // (`mossAt`: where the moss is, in the near wood's own patches, in place of the furrows' pattern: its share and its tone. `upperBark`: the upper of its two barks as `vCol` is the lower, and its share.)
-  const shadeBasicWood = (vCol: Vec3, vMoss: Vec4, vLichen: Vec4, vBark: Vec3, vPalm: Vec4, vShares: Vec2 | null, grain: ((upper?: Float) => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null, matched = false, upperBark: { colour: Vec3; share: () => Float } | null = null) =>
+  const shadeBasicWood = (vCol: Vec3, vMoss: Vec4, vLichen: Vec4, vBark: Vec3, vPalm: Vec4 | null, vShares: Vec2 | null, grain: ((upper?: Float) => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null, matched = false, upperBark: { colour: Vec3; share: () => Float } | null = null) =>
     Fn(() => {
       if (vShares) handOver(vShares);
       const upper = upperBark ? upperBark.share().toConst() : null;
       const barkHere = upperBark && upper ? mix(vCol, upperBark.colour, upper) : vCol;
       const round = atan(vBark.y, vBark.x);
       const ridge = sin(round.mul(9).add(sin(vBark.z.mul(1.7).add(round.mul(2))).mul(1.4)));
-      const lattice = sin(round.mul(11).add(vBark.z.mul(9))).mul(sin(round.mul(11).sub(vBark.z.mul(9))));
-      const stubs = sin(round.mul(16).add(vBark.z.mul(15))).mul(sin(round.mul(16).sub(vBark.z.mul(15))));
-      const rings = sin(vBark.z.mul(48).add(sin(round.mul(3)).mul(0.6)));
-      const latticeK = mix(lattice, stubs, vPalm.y);
-      const palmPattern = select(vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5)), float(0.86).add(smoothstep(float(-0.6), float(0.9), rings).mul(0.16)), float(0.7).add(smoothstep(float(-0.2), float(0.5), latticeK).mul(0.38)));
-      const ringsPx = fwidth(vBark.z.mul(select(vPalm.x.greaterThan(1.5), float(48 / 6.283), float(15 / 6.283))));
-      const ringed = vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5));
-      const fine = float(1).sub(smoothstep(float(0.25), float(0.8), ringsPx)).mul(select(ringed, smoothstep(float(0.06), float(0.2), ringsPx).mul(0.6), float(1)));
       const barkMix = clamp(uStyle3.z, float(0), float(1));
-      const furrows = select(vPalm.x.greaterThan(0.5), mix(float(1), palmPattern, max(uStyle3.z, float(0.55)).mul(fine)), mix(float(1), float(real ? 0.85 : 0.68).add(smoothstep(float(-0.4), float(0.7), ridge).mul(real ? 0.20 : 0.42)), barkMix));
+      const furrowed = mix(float(1), float(real ? 0.85 : 0.68).add(smoothstep(float(-0.4), float(0.7), ridge).mul(real ? 0.20 : 0.42)), barkMix);
+      const ofPalm = (vPalm: Vec4): Float => {
+        const lattice = sin(round.mul(11).add(vBark.z.mul(9))).mul(sin(round.mul(11).sub(vBark.z.mul(9))));
+        const stubs = sin(round.mul(16).add(vBark.z.mul(15))).mul(sin(round.mul(16).sub(vBark.z.mul(15))));
+        const rings = sin(vBark.z.mul(48).add(sin(round.mul(3)).mul(0.6)));
+        const latticeK = mix(lattice, stubs, vPalm.y);
+        const palmPattern = select(vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5)), float(0.86).add(smoothstep(float(-0.6), float(0.9), rings).mul(0.16)), float(0.7).add(smoothstep(float(-0.2), float(0.5), latticeK).mul(0.38)));
+        const ringsPx = fwidth(vBark.z.mul(select(vPalm.x.greaterThan(1.5), float(48 / 6.283), float(15 / 6.283))));
+        const ringed = vPalm.x.greaterThan(1.5).and(vPalm.y.lessThan(0.5));
+        const fine = float(1).sub(smoothstep(float(0.25), float(0.8), ringsPx)).mul(select(ringed, smoothstep(float(0.06), float(0.2), ringsPx).mul(0.6), float(1)));
+        return mix(float(1), palmPattern, max(uStyle3.z, float(0.55)).mul(fine));
+      };
+      const furrows = vPalm ? select(vPalm.x.greaterThan(0.5), ofPalm(vPalm), furrowed) : furrowed;
       // (Beside wood that is as light as the photograph's, their mean is 1: `barkMatched`.)
-      const drawn = matched ? select(vPalm.x.greaterThan(0.5), furrows, furrows.div(mix(float(1), float(FURROWS_MEAN), barkMix))) : furrows;
+      const level = () => furrows.div(mix(float(1), float(FURROWS_MEAN), barkMix));
+      const drawn = matched ? (vPalm ? select(vPalm.x.greaterThan(0.5), furrows, level()) : level()) : furrows;
       const patch = sin(round.mul(7).add(vBark.z.mul(4.3))).mul(sin(round.mul(4).sub(vBark.z.mul(6.1)))).mul(0.22).add(sin(vBark.z.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(vBark.z.mul(27.1)))).mul(0.16)).add(0.5);
       const inFurrow = float(1).sub(smoothstep(float(-0.4), float(0.7), ridge));
       const where = patch.mul(0.6).add(inFurrow.mul(0.4));
       const realMix = smoothstep(float(1).sub(vMoss.w), float(1.18).sub(vMoss.w), where);
       const bark = grain ? grain(upper ?? undefined).toConst() : null, spots = mossAt ? mossAt(bark ?? vec3(1)).toConst() : null;
       const ownCover = () => clamp(mix(smoothstep(float(0.4), float(0.5), vMoss.w), realMix, barkMix), float(0), float(1)), ownTone = () => mix(float(1), patch.mul(0.5).add(0.75), barkMix);
-      const palmsOwn = matched && !bark && grown.some((g) => g.palm), palm = vPalm.x.greaterThan(0.5);
-      const cover = spots ? (palmsOwn ? select(palm, ownCover(), spots.x) : spots.x) : ownCover();
-      const moss = vMoss.xyz.mul(spots ? (palmsOwn ? select(palm, ownTone(), spots.y) : spots.y) : ownTone());
+      const palm = matched && !bark && vPalm ? vPalm.x.greaterThan(0.5) : null;
+      const cover = spots ? (palm ? select(palm, ownCover(), spots.x) : spots.x) : ownCover();
+      const moss = vMoss.xyz.mul(spots ? (palm ? select(palm, ownTone(), spots.y) : spots.y) : ownTone());
       const woodAndMoss = mix(barkHere.mul(bark ?? drawn), moss, cover);
       const lichenPatch = sin(round.mul(11).add(vBark.z.mul(7.3))).mul(cos(round.mul(5).sub(vBark.z.mul(9.1)))).mul(0.28).add(sin(vBark.z.mul(29).add(round.mul(37))).mul(0.22)).add(0.5);
       const lichenHere = smoothstep(float(1.02).sub(vLichen.w.mul(0.7)), float(1.16).sub(vLichen.w.mul(0.7)), lichenPatch).mul(smoothstep(float(0.0), float(0.75), ridge)).mul(float(1).sub(cover));
@@ -6680,37 +6719,43 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // (The near wood's light, term for term, with its relief's part at its mean. The sun is added to the sky's light: laid over
     // it, it left out of the lit side what the sky gives, a tenth of its light and more. The sky is kept out of the bark's
     // cracks as far as that bark has them, a birch's hardly and a spruce's by a third, where one share did for all.)
-    const nearLight = (high: Float): { light: Vec3; sheen: Vec3 } => {
+    const nearLight = (): { of: (high: Float) => Vec3; sheen: Vec3 } => {
       const sun = sunOn(C, nWorld, float(0.2)).mul(woodSunFar).mul(boxSun);
       const seen = woodSky.mul(foot);
       const lit = clamp(C.cloud.mul(C.sunIn).mul(world.woodSun ? woodSunFar.sub(0.22).div(0.78) : float(1)), float(0), float(1));
       const bounce = mix(uShadeTint, uSunTint, float(0.42).mul(lit)).mul(mix(float(0.06), float(0.16), lit).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.10))).mul(foot);
       const old = smoothstep(float(0.006), float(0.055), rEff);
-      const sky = uShadeTint.mul(underCrown(seen)).mul(seen).mul(inBox ?? float(1)).mul(barkShade(high, old));
+      const sky = uShadeTint.mul(underCrown(seen)).mul(seen).mul(inBox ?? float(1)).toConst();
+      // (Worked out once for the two barks of a tree, which differ in how much of the sky they keep.)
+      const rest = bounce.add(uSunTint.mul(foot).mul(sun)).toConst(), dry = float(1).sub(uWeather.x.mul(0.3));
       const half = normalize(uSun.add(normalize(cameraPosition.sub(at))));
       // (Its sheen is the sun's own colour however dark the bark is: a tenth of what a black alder's trunk shows.)
       const sheen = pow(max(dot(nWorld, half), float(0)), float(14)).mul(0.045).mul(uBarkOn).mul(woodSunFar).mul(boxSun).mul(C.sunIn).mul(C.cloud).mul(foot);
-      return { light: sky.add(bounce).add(uSunTint.mul(foot).mul(sun)).mul(float(1).sub(uWeather.x.mul(0.3))), sheen: uSunTint.mul(sheen) };
+      return { of: (high) => sky.mul(barkShade(high, old)).add(rest).mul(dry), sheen: uSunTint.mul(sheen) };
     };
-    const own = matched ? nearLight(barkHigh) : null;
-    const light = own ? orPalm(() => T.srow(7).w, mixedLight, own.light) : mixedLight();
+    const own = matched ? nearLight() : null;
+    const light = own ? orPalm(() => T.srow(7).w, mixedLight, own.of(barkHigh)) : mixedLight();
     // (A ribbon's snow lies along its upper side alone, close to: worked out at its two edges, it lay half way down it. So
-    // it has the mean of five places across it: a limb as round as the near wood draws it, a twig as flat.)
-    const snowAcross = (): Float => {
-      const sideUp = dirToWorld(T, side).y, eyeUp = dirToWorld(T, eyeT).y;
-      const lies = [-0.8, -0.4, 0, 0.4, 0.8].map((x) => {
-        const front = mix(float(Math.sqrt(1 - x * x)), float(1), twig);
-        return smoothstep(float(0.35), float(0.82), sideUp.mul(x).add(eyeUp.mul(front)).div(sqrt(front.mul(front).add(x * x))));
-      });
-      return lies.reduce((sum, one) => sum.add(one)).div(lies.length);
-    };
+    // it has the mean of five places across it: a limb as round as the near wood draws it, a twig as flat. Where snow lies at all.)
+    const snowAcross = (lies: Float, wide: Float): Float =>
+      Fn(() => {
+        const got = lies.toVar(), share = wide.toVar(), flat = twig.toVar(), sideUp = dirToWorld(T, side).y.toVar(), eyeUp = dirToWorld(T, eyeT).y.toVar();
+        If(uWeather.y.greaterThan(0), () => {
+          const over = [-0.8, -0.4, 0, 0.4, 0.8].map((x) => {
+            const front = mix(float(Math.sqrt(1 - x * x)), float(1), flat);
+            return smoothstep(float(0.35), float(0.82), sideUp.mul(x).add(eyeUp.mul(front)).div(sqrt(front.mul(front).add(x * x))));
+          });
+          got.assign(mix(got, over.reduce((sum, one) => sum.add(one)).div(over.length), share));
+        });
+        return got;
+      })() as Float;
     const snowLies = smoothstep(float(0.35), float(0.82), nWorld.y);
-    const barkSnow = (matched && ribbons ? mix(snowLies, snowAcross(), orPalm(() => T.srow(7).w, () => float(0), ribbon)) : snowLies).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
+    const barkSnow = (matched && ribbons ? snowAcross(snowLies, orPalm(() => T.srow(7).w, () => float(0), ribbon)) : snowLies).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
     const litBark = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
     const sheen = own ? orPalm(() => T.srow(7).w, () => vec3(0), own.sheen) : null;
     const col = sheen ? litBark.add(sheen) : litBark;
     const colUpper = upperOf && sheen
-      ? mix(albedoOf(upperOf.colour), vec3(0.88, 0.91, 0.96), barkSnow).mul(orPalm(() => T.srow(7).w, mixedLight, nearLight(upperOf.height).light)).add(sheen)
+      ? mix(albedoOf(upperOf.colour), vec3(0.88, 0.91, 0.96), barkSnow).mul(orPalm(() => T.srow(7).w, mixedLight, own!.of(upperOf.height))).add(sheen)
       : null;
     // (Moss: where the wood faces up and holds the wet, on a limb's top; low on the trunk, and in the grooves
     // between its buttresses, where its surface swells less than round (aRadial shorter than 1); more on its
@@ -6868,34 +6913,67 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
       m.colorNode = shadeScannedWood(vE, vR, vU, vD, vGeo, vLight, vWoodAt, vInfo, vMossRaw, vPlace, vShares, vFork, vCbVol, vCbSunW);
     } else {
-      const vCol = varying(intoAir(col, at), "vWoodCol");
-      const vMoss = varying(vec4(intoAir(mossAlbedo.mul(light), at), mossAmount), "vWoodMoss");
+      const lichenAlbedo = vec3(0.28, 0.32, 0.25);
       const lichenAmt = clamp(uLichen.mul(T.srow(3).w).mul(smoothstep(float(0.35), float(1.35), aboveGround)).mul(float(1).sub(twig)).mul(float(1).sub(special)), 0, 0.85);
-      const vLichen = varying(vec4(intoAir(vec3(0.28, 0.32, 0.25).mul(light), at), lichenAmt), "vWoodLichen");
-      const vBark = varying(vec3(facing.x, facing.z, aWood.x), "vWoodBark");
-      const vPalm = varying(vec4(T.srow(7).w, special, boots, T.r1.w.mul(fit.trunkUp.add(1)).mul(0.5)), "vWoodPalm");
-      let grain: ((upper?: Float) => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null;
-      let upperBark: { colour: Vec3; share: () => Float } | null = null;
       const barkRadius = () => rEff.mul(keepThin).mul(mix(select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1)), clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), stumpRegion));
       const stillAt = moved.add(radial.mul(rVar.mul(keepThin)));
-      // (Where in its tree a dot is, by which the near wood lays its two barks and its moss; and in one number its tree's own, in steps of 1024, and how much of a trunk it is.)
-      const vWhere = matched ? varying(vec4(stillAt.x, stillAt.z, stillAt.y, floor(clamp(T.r2.w, float(0.01), float(0.99)).mul(1024)).add(trunkBark(barkRadius(), T.r1.w).mul(0.98))), "vWoodWhere") : null;
+      /**
+       * What the corners of a matched tree's wood tell its dots, in as few numbers as will do: a trunk's triangles some way off
+       * are a dot or two across, and each number kept for each of their corners is most of what they cost (as the twigs' are).
+       * Moss and lichen share one light, in the air that every other part of a tree has, a share and a sum; what is one tree's
+       * is told once a triangle. `where`: where in its tree a dot is, by which the near wood lays its two barks and its moss.
+       */
+      const woodTold = () => {
+        const add = world.air ? intoAir(vec3(0), at).toConst() : null, by = add ? intoAir(vec3(1), at).sub(add).toConst() : null;
+        const air = (c: Vec3): Vec3 => (add && by ? c.mul(by).add(add) : c);
+        const S4 = T.srow(4), band = max(S4.w.sub(S4.z), float(1e-3)), tall = max(T.r1.x, float(0.01));
+        const tree = once("vWoodTree",
+          packUnorm2x16(sharesFor(tier, T)) as unknown as UInt,
+          floatBitsToUint(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5))) as unknown as UInt,
+          // (How far up its tree the upper of its barks begins, and over what length; a tree of one bark has it nowhere.)
+          twoBarks ? select(S4.z.lessThan(1), packHalves(S4.z.mul(tall), band.mul(tall)), packHalves(float(1e4), float(1))) : packHalves(tall, float(1)),
+          packHalves(T.r1.w, trunkBark(barkRadius(), T.r1.w)));
+        const airAdd = add ? once("vWoodAir", packHalves(add.x, add.y), packHalves(add.z, float(0))) : null;
+        const inAir = (c: Vec3): Vec3 => (airAdd ? c.add(vec3(unpackHalves(airAdd.x), unpackHalves(airAdd.y).x)) : c);
+        const lit = varying(by ? light.mul(by) : light, "vWoodLit"), amounts = varying(vec2(mossAmount, lichenAmt), "vWoodGrown");
+        const where = varying(vec3(stillAt.x, stillAt.z, stillAt.y), "vWoodWhere"), of = (uintBitsToFloat(tree.y) as unknown as Float).toConst(), stem = unpackHalves(tree.w), up = unpackHalves(tree.z);
+        return {
+          air, where, moss: vec4(inAir(mossAlbedo.mul(lit)), amounts.x), lichen: vec4(inAir(lichenAlbedo.mul(lit)), amounts.y), shares: unpackUnorm2x16(tree.x) as unknown as Vec2,
+          seed: of.sub(floor(of.add(0.001))).mul(2), trunk: stem.y, along: where.z.sub(up.x).div(up.y), of: vec4(of, twoBarks ? float(0) : where.z.div(up.x), stem.y, stem.x),
+        };
+      };
+      const told = matched ? woodTold() : null;
+      const vCol = varying(told ? told.air(col) : intoAir(col, at), "vWoodCol");
+      const vMoss = told ? told.moss : varying(vec4(intoAir(mossAlbedo.mul(light), at), mossAmount), "vWoodMoss");
+      const vLichen = told ? told.lichen : varying(vec4(intoAir(lichenAlbedo.mul(light), at), lichenAmt), "vWoodLichen");
+      const vBark = varying(vec3(facing.x, facing.z, aWood.x), "vWoodBark");
+      const vPalm = matched && !grown.some((g) => g.palm) ? null : varying(vec4(T.srow(7).w, special, boots, T.r1.w.mul(fit.trunkUp.add(1)).mul(0.5)), "vWoodPalm");
+      let grain: ((upper?: Float) => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null;
+      let upperBark: { colour: Vec3; share: () => Float } | null = null;
       const mossBy = (place: Vec3, seed: () => Float, onTrunk: () => Float) => (bark: Vec3): Vec2 => {
-        const got = vec2(0, 1).toVar();
+        const got = vec2(0, 1).toVar(), px = matched ? length(fwidth(place)).toConst() : null;
         If(vMoss.w.greaterThan(0.01), () => {
-          const { patch, fine, tongues } = mossPatches(place, seed());
+          const { patch, fine, tongues, lost } = px ? mossFrom(place, seed(), px) : { ...mossPatches(place, seed()), lost: null };
           const amount = vMoss.w.mul(float(1).sub(tongues.mul(0.75).mul(onTrunk())));
           // (Its cracks are its dark places: they hold the wet.)
           const height = clamp(dot(bark, vec3(1 / 3)).mul(0.55), 0, 1);
-          got.assign(vec2(smoothstep(float(1).sub(amount), float(1.18).sub(amount), patch.mul(0.5).add(float(1).sub(height).mul(0.5))), fine.mul(0.7).add(0.65)));
+          const none = float(1).sub(amount), full = float(1.18).sub(amount);
+          got.assign(vec2(smoothstep(lost ? none.sub(lost) : none, lost ? full.add(lost) : full, patch.mul(0.5).add(float(1).sub(height).mul(0.5))), fine.mul(0.7).add(0.65)));
         });
         return got;
       };
-      if (vWhere) mossAt = mossBy(vWhere.xyz, () => floor(vWhere.w).div(1024), () => fract(vWhere.w).div(0.98));
-      if (colUpper && vWhere) {
-        const S4 = T.srow(4), along = stillAt.y.div(max(T.r1.x, float(0.01))).sub(S4.z).div(max(S4.w.sub(S4.z), float(1e-3)));
-        const vUpper = varying(vec4(intoAir(colUpper, at), along), "vWoodUpper");
-        upperBark = { colour: vUpper.xyz, share: () => barkTongue(vWhere.xyz, clamp(vUpper.w, 0, 1)) };
+      if (told) mossAt = mossBy(told.where, () => told.seed, () => told.trunk);
+      if (colUpper && told) {
+        const vUpper = varying(told.air(colUpper), "vWoodUpper");
+        // (A tree of one bark, among trees that have two, is not asked for its tongues.)
+        upperBark = {
+          colour: vUpper,
+          share: () => {
+            const step = fwidth(told.where.xy).toConst(), along = told.along.toConst(), share = float(0).toVar();
+            If(along.greaterThan(-100), () => { share.assign(barkTongue(told.where, step, clamp(along, 0, 1))); });
+            return share;
+          },
+        };
       }
       if (plainPhotoBark && t === 1) {
         const toW = (v: Vec3): Vec3 => normalize(dirToWorld(T, normalize(fit.radial(v))));
@@ -6905,13 +6983,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         // the photograph taken from the side it stands edge-on to, with no width on it, drawn out into rings.)
         const faces = ribbons ? normalize(mix(radialDirWorld, nWorld, ribbon)) : radialDirWorld;
         const vRound = varying(vec4(dot(faces, u), dot(faces, cross(d, u)), rBark, aWood.x.mul(fit.trunkUp)), "vWoodRound");
-        const vOf = varying(vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), surface.y.div(max(T.r1.x, float(0.01))), trunkBark(rBark, T.r1.w), T.r1.w), "vWoodOf");
+        const vOf = told ? told.of : varying(vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), surface.y.div(max(T.r1.x, float(0.01))), trunkBark(rBark, T.r1.w), T.r1.w), "vWoodOf");
         // (Not on a twig, which is one colour close to as well, nor where a leaf base or a dead stub has its own.)
         const vOwn = varying(float(1).sub(twig.mul(0.85)).mul(float(1).sub(special)).mul(float(1).sub(deadStub)), "vWoodOwn");
         grain = (upper) => mix(vec3(1), barkGrain(vRound, vOf, upper), vOwn);
         mossAt ??= mossBy(varying(vec3(stillAt.x, stillAt.z, stillAt.y), "vWoodPlainPlace"), () => vOf.x.sub(floor(vOf.x.add(0.001))).mul(2), () => vOf.z);
       }
-      m.colorNode = shadeBasicWood(vCol, vMoss, vLichen, vBark, vPalm, vShares, grain, mossAt, matched, upperBark);
+      m.colorNode = shadeBasicWood(vCol, vMoss, vLichen, vBark, vPalm, told ? told.shares : vShares, grain, mossAt, matched, upperBark);
     }
     m.name = `trees-wood-${t}`;
     return m;
@@ -7357,12 +7435,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return mix(comp2, float(TWIG_GROWTH_MOST), smoothstep(float(122.0), float(160.0), dist));
   };
 
-  /** How much of a twig is drawn in each of its three forms at a distance (m), each at the root of its share in size. */
-  const twigForms = (dist: Float, seedVar: Float): [Float, Float, Float] => {
+  /** How much of a twig is drawn in each of its three forms at a distance (m), each at the root of its share in size. (`last`: the distance its last one goes by.) */
+  const twigForms = (dist: Float, seedVar: Float, last = dist): [Float, Float, Float] => {
     const d0 = mix(float(5.5), float(11.5), seedVar);
     const t0 = smoothstep(d0.add(2.0), d0.sub(2.0), dist);
     const d1 = mix(float(58.0), float(84.0), seedVar);
-    const t1 = smoothstep(d1.add(4.5), d1.sub(4.5), dist);
+    const t1 = smoothstep(d1.add(4.5), d1.sub(4.5), last);
     return [t0, max(float(0.0), min(float(1.0).sub(t0), t1)), float(1.0).sub(t1)];
   };
 
@@ -7433,7 +7511,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const varTwigsAttr = new THREE.StorageBufferAttribute(cambiumReal.varTwigs, 4);
     // (One bank of twigs for the card, the sparse ones and the few after the rest.)
     const bankOf = (lod: 1 | 2) => ({
-      verts: twigProtoBank.protoVerts, formOf: twigProtoBank.speciesBucket, slots: twigProtoBank.bucketMaxVerts.map((m) => m[lod]), shapes: 3, clothed: clothedSpecies(twigProtoBank.speciesDna, looks, scanned),
+      verts: twigProtoBank.protoVerts, formOf: twigProtoBank.speciesBucket, slots: twigProtoBank.bucketMaxVerts.map((m) => m[lod]), shapes: 3, needled: needledSpecies(twigProtoBank.speciesDna, looks, scanned),
       from: (si: number) => species[si].architecture === "palm" || !twigProtoBank.bucketHasSpecies[twigProtoBank.speciesBucket[si]] ? null : twigProtoBank.protoOffsets[si * 3 + lod],
     });
     const plainer = plainerTwigs ? { sparse: sparseShoots(bankOf(1)), few: fewShoots(bankOf(2)) } : null;
@@ -7525,6 +7603,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
     });
     const uShootReach = uniformArray(shootReach, "float");
+    /** Whether a species' twigs change form by their size as well (`NEEDLED_STEPS`), if any does. */
+    const needled = species.map((_, si) => (needledSpecies(twigProtoBank.speciesDna, looks, scanned)(si) ? 1 : 0));
+    const uNeedled = needled.some(Boolean) && !setup.instanced ? uniformArray(needled, "float") : null;
+    const needledLast = max(float(1), float(NEEDLED_STEPS.last[0]).add(float(NEEDLED_STEPS.last[1]).div(uTwigReach)));
     /** Each species' first corner of its sparse twigs, and of its few. */
     const uPlainerFrom = uniformArray(species.map((_, si) => new THREE.Vector2(firstCorner(si, 3), firstCorner(si, 4))), "vec2");
 
@@ -7586,19 +7668,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const chunksNeeded = effTwigs.add(uint(TWIG_CHUNK_SIZE - 1)).div(uint(TWIG_CHUNK_SIZE));
           if (!setup.instanced) {
             // What this tree will ask of each slice: the share of its twigs `twigExpand` hands each prototype at `dist`.
-            const near0 = clamp(float(13.5).sub(dist).div(6), 0, 1);
-            const near1 = clamp(dist.sub(3.5).div(6), 0, 1).mul(clamp(float(88.5).sub(dist).div(26), 0, 1));
-            const near2 = clamp(dist.sub(53.5).div(26), 0, 1);
+            // (A needled one's by the size of the twig: a third each as if so many times farther off.)
+            const asked = (share: (dist: Float, last: Float) => Float): Float => {
+              const own = share(dist, dist);
+              if (!uNeedled) return own;
+              const by = NEEDLED_ASKS.map((k) => share(dist.mul(k), dist.mul(k === 1 ? 1 : min(needledLast, float(k))))).reduce((a, b) => a.add(b)).div(NEEDLED_ASKS.length);
+              return select((uNeedled.element(spIdx) as unknown as Float).greaterThan(0.5), by, own);
+            };
+            const near0 = asked((d) => clamp(float(13.5).sub(d).div(6), 0, 1));
+            const near1 = (more: (d: Float) => Float) => asked((d, last) => clamp(d.sub(3.5).div(6), 0, 1).mul(clamp(float(88.5).sub(last).div(26), 0, 1)).mul(more(d)));
+            const near2 = asked((_, last) => clamp(last.sub(53.5).div(26), 0, 1));
             const inShadow = uShadowPass.greaterThan(0.5);
             const closeShadow = select(dist.lessThan(18.0), float(1), float(0));
             const thinned = plainer ? select(keepsWood(spIdx), float(0), float(1)).toConst() : float(0);
             const asLast = float(1).sub(clamp(tiny.mul(4).sub(1).div(3), 0, 1)).toConst();
             const asks = [
               select(inShadow, float(0), near0.mul(asLast)),
-              select(inShadow, closeShadow.mul(float(1).sub(thinned)), near1.mul(mix(float(1), clamp(float(SPARSE_FROM[1] + 2).sub(dist).div(6), 0, 1), thinned)).mul(asLast)),
+              select(inShadow, closeShadow.mul(float(1).sub(thinned)), near1((d) => mix(float(1), clamp(float(SPARSE_FROM[1] + 2).sub(d).div(6), 0, 1), thinned)).mul(asLast)),
               select(inShadow, float(1).sub(closeShadow), select(leaflessHere, float(0), near2.mul(asLast))),
               ...(plainer ? [
-                select(inShadow, closeShadow, near1.mul(clamp(dist.sub(SPARSE_FROM[0] - 2).div(6), 0, 1)).mul(asLast)).mul(thinned),
+                select(inShadow, closeShadow, near1((d) => clamp(d.sub(SPARSE_FROM[0] - 2).div(6), 0, 1)).mul(asLast)).mul(thinned),
                 clamp(tiny.mul(4 / 3), 0, 1),
               ] : []),
             ];
@@ -7762,15 +7851,21 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               const subKeep = select(isOdd, wOdd, select(isPairOdd, wPair, float(1.0)));
               const wholeScale = twigGrowth(dist).mul(subKeep).toConst();
               const few = plainer ? turnedFew(fract(ch.w).div(0.96), seedVar).toConst() : float(0);
-              if (plainer) If(few.greaterThan(0.005).and(wholeScale.greaterThan(0.01)), () => emitLod(4, wholeScale.mul(sqrt(few)), plainerFrom.y));
+              const ofNeedles = uNeedled ? (uNeedled.element(spIdx) as unknown as Float).greaterThan(0.5).toConst() : null;
+              const fewScale = ofNeedles ? wholeScale.mul(select(ofNeedles, select(fract(seedVar.mul(71.9)).lessThan(NEEDLED_FEW), float(Math.sqrt(1 / NEEDLED_FEW)), float(0)), float(1))).toConst() : wholeScale;
+              if (plainer) If(few.greaterThan(0.005).and(fewScale.greaterThan(0.01)), () => emitLod(4, fewScale.mul(sqrt(few)), plainerFrom.y));
               const finalScale = plainer ? wholeScale.mul(sqrt(float(1).sub(few))).toConst() : wholeScale;
               If(finalScale.greaterThan(0.01), () => {
-                const [w0, w1, last] = twigForms(dist, seedVar);
+                // (A needled conifer's small twig as if it stood farther off: `NEEDLED_STEPS`.)
+                const sooner = ofNeedles ? select(ofNeedles.and(keepsWood(spIdx).not()),
+                  clamp(float(NEEDLED_STEPS.size).div(max(cambiumTwigsR.element(globalTwig.mul(uint(5))).w, float(0.01))), 1, NEEDLED_STEPS.most), float(1)).toConst() : null;
+                const formsAt = sooner ? dist.mul(sooner).toConst() : dist;
+                const [w0, w1, last] = twigForms(formsAt, seedVar, sooner ? dist.mul(min(sooner, needledLast)) : dist);
                 const w2 = select(leaflessNow(spIdx), float(0.0), last);
                 If(w0.greaterThan(0.005), () => {
                   emitLod(0, finalScale.mul(sqrt(w0)), S14.x);
                 });
-                const thinned = plainer ? turnedSparse(dist, seedVar, spIdx) : float(0);
+                const thinned = plainer ? turnedSparse(formsAt, seedVar, spIdx) : float(0);
                 const wPlain = w1.mul(float(1).sub(thinned)), wSparse = w1.mul(thinned);
                 If(wPlain.greaterThan(0.005), () => {
                   emitLod(1, finalScale.mul(sqrt(wPlain)), S14.y);
@@ -9101,7 +9196,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // (As far off its foot's middle as its trunk strays: a leaning sycamore's, half as far as it is high. In the row of its lobes' number, which no realistic crown has.)
     const off = length(grownAt.xz), stray = max(grownAt.y, float(0)).mul(Tf.vrow1.w), thick = Tf.vrow0.w;
     const near = smoothstep(thick.mul(2.5).add(stray.mul(1.5)), thick.mul(2).add(stray.mul(1.1)), off);
-    return smoothstep(Tf.vrow0.y.mul(1.2), Tf.vrow0.y.mul(0.95), grownAt.y).mul(near).mul(float(1).sub(step(float(0.5), Tf.srow(7).w)));
+    const low = smoothstep(Tf.vrow0.y.mul(1.2), Tf.vrow0.y.mul(0.95), grownAt.y).mul(near);
+    return grown.some((g) => g.palm) ? low.mul(float(1).sub(step(float(0.5), Tf.srow(7).w))) : low;
   };
   const trunkCardLight = (Tf: TreeRows, at: Vec3, n: Vec3, own: { volSky: Float; volSun: Float; crownDepth: Float; hasVol: Float }, shade: Float, cloud: Float, toEye: Vec3): { light: Vec3; sheen: Vec3 } => {
     const hull = hullAt(Tf, at), stand = standOn(Tf, at, n, hull.k);
@@ -9125,6 +9221,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     crownBound?: Vec4,
     /** Where in the grown crown the texel is, for the crown's own shade on it, as its twigs take it (Cambium). */
     grownAt?: Vec3,
+    /** Whether the dot shows any of the tree: most of a card does not, and a dot thrown away goes on being worked out. */
+    shown?: THREE.Node<"bool">,
   ): Vec3 => {
     const invA = float(1).div(max(sumCol.a, float(1e-4)));
     const albedoSqrt = sumCol.rgb.mul(invA);
@@ -9156,64 +9254,79 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const shadowAt = worldAt
       .add(uSun.mul(backOff.add(crownRad.mul(0.55)).add(float(0.95))))
       .add(nWorld.mul(crownRad.mul(0.18)));
-    const cloud = world.sun3d ? world.sun3d(shadowAt) : world.sun ? world.sun(vec2(worldAt.x, worldAt.z)) : float(1);
-    const stand = standOn(Tf, worldAt, nWorld, Tf.srow(3).x.mul(uStyle3.x));
-    const toEye = normalize(cameraPosition.sub(worldAt));
+    const cloudHere = world.sun3d ? world.sun3d(shadowAt) : world.sun ? world.sun(vec2(worldAt.x, worldAt.z)) : float(1);
+    // (What the host gives is asked at every dot: it may read a picture, which is not for a branch.)
+    const cloud = shown && (world.sun3d || world.sun) ? cloudHere.toVar() : cloudHere;
+    const lightOf = (): Vec3 => {
+      const stand = standOn(Tf, worldAt, nWorld, Tf.srow(3).x.mul(uStyle3.x));
+      const toEye = normalize(cameraPosition.sub(worldAt));
 
-    let litCol: Vec3;
-    if (lobed) {
-      const grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-      albedo = max(mix(vec3(grey), albedo, uStyle5.x), vec3(0));
-      const lum = (c: Vec3): Float => dot(c, vec3(0.2126, 0.7152, 0.0722));
-      const hueOf = (hue: Vec3, by: Float): Vec3 => mix(albedo, hue.mul(lum(albedo).div(max(lum(hue), float(1e-4)))), by);
-      const shade = hueOf(vec3(0.07, 0.4, 0.62), uStyle4.w.mul(0.8)).mul(uShadeTint).mul(sky.mul(stand.sky));
-      const lit = hueOf(vec3(0.6, 0.85, 0.12), uStyle4.z.mul(0.7)).mul(uSunTint).mul(uStyle5.w);
-      const raw = clamp(smoothstep(uStyle2.z.negate(), uStyle3.y, dot(nWorld, uSun)).mul(stand.sun).mul(cloud), 0, 1);
-      const bands = max(uStyle.y, float(1));
-      const kLit = mix(raw, floor(raw.mul(bands).add(0.5)).div(bands), uStyle.x);
-      const edge = pow(float(1).sub(max(dot(nWorld, toEye), float(0))), float(2));
-      const rimCol = albedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(cloud).add(albedo.mul(uShadeTint).mul(stand.sky).mul(0.35)).mul(uStyle5.y).mul(2.2);
-      const thru = albedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.8).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
-      litCol = mix(shade, lit, kLit).add(rimCol.mul(edge)).add(thru);
-    } else {
-      const raw = clamp(smoothstep(uStyle2.z.negate(), uStyle3.y, dot(nWorld, uSun)).mul(stand.sun).mul(cloud).mul(ownSun), 0, 1);
-      const bands = max(uStyle.y, float(1));
-      const kLit = mix(raw, floor(raw.mul(bands).add(0.5)).div(bands), uStyle.x);
-      const sggxRow = Tf.srow(11);
-      const sv = clamp(sggxRow.y, float(0.35), float(2.0));
-      const hVec = normalize(uSun.add(toEye).add(vec3(0, 1e-5, 0)));
-      const cosH = dot(hVec, nWorld);
-      const qSggx = max(float(1e-3), float(1).sub(cosH.mul(cosH)).add(cosH.mul(cosH).div(sv.mul(sv))));
-      const dSggx = float(1 / Math.PI).div(sv.mul(qSggx).mul(qSggx));
-      const ndl = dot(uSun, nWorld);
-      const ndv = dot(toEye, nWorld);
-      const sigL = sqrt(max(float(0.04), float(1).sub(ndl.mul(ndl)).add(ndl.mul(ndl).mul(sv.mul(sv)))));
-      const sigV = sqrt(max(float(0.04), float(1).sub(ndv.mul(ndv)).add(ndv.mul(ndv).mul(sv.mul(sv)))));
-      const sggxSpec = min(float(0.28), dSggx.div(max(float(0.25), sigL.add(sigV).mul(4))).mul(sggxRow.z).mul(1.2)).mul(kLit).mul(cloud);
-      const windAct = clamp(uWind.z.div(11.0), float(0), float(1))
-        .mul(float(0.55).add(float(0.45).mul(sin(uTime.mul(3.4).add(Tf.r0.x.mul(0.19)).add(Tf.r0.z.mul(0.17)).add(Tf.r2.w.mul(6.283))))));
-      const graze = pow(clamp(float(1).sub(abs(ndv)), float(0), float(1)), float(1.4));
-      const underFlash = clamp(sggxRow.w.mul(windAct).mul(float(0.35).add(graze.mul(0.65))), float(0), float(0.22));
-      const sunFlashGate = mix(float(0.20), float(1.0), kLit);
-      const flashedAlbedo = albedo.mul(mix(vec3(1.0), vec3(1.36, 1.44, 1.22), underFlash.mul(sunFlashGate)));
-      const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.30).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
-      const plainSky = vec3(mix(float(0.17), float(0.94), pow(clamp(sky, float(0), float(1)), float(0.96))));
-      const impSky = own
-        ? mix(plainSky, mix(vec3(0.76, 0.90, 1.12), vec3(1.0), smoothstep(float(0.16), float(0.72), sky)).mul(shootSky(sky, float(0.74), float(1))), own.hasVol)
-        : plainSky;
-      litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.40)))), uSunTint.mul(0.94), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
-      if (trunkCards && own && grownAt) {
-        const trunk = trunkOnCard(Tf, grownAt).toConst(), both = litCol.toVar();
-        If(trunk.greaterThan(0.004), () => {
-          // (The second picture of a card is cleared to 1 in its last channel, so past a trunk's edge its shade is mixed with that.)
-          const shade = clamp(sumAux.w.sub(float(1).sub(min(sumCol.a, float(1)))).mul(invA), 0, 1).mul(TRUNK_SHADE_FULL);
-          const wood = trunkCardLight(Tf, toWorld(Tf, fitF.point(grownAt)), nWorld, own, shade, cloud, toEye);
-          both.assign(mix(both, albedoSqrt.mul(albedoSqrt).mul(barkTone(Tf)).mul(wood.light).add(wood.sheen), trunk));
-        });
-        litCol = both;
+      let litCol: Vec3;
+      if (lobed) {
+        const grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+        albedo = max(mix(vec3(grey), albedo, uStyle5.x), vec3(0));
+        const lum = (c: Vec3): Float => dot(c, vec3(0.2126, 0.7152, 0.0722));
+        const hueOf = (hue: Vec3, by: Float): Vec3 => mix(albedo, hue.mul(lum(albedo).div(max(lum(hue), float(1e-4)))), by);
+        const shade = hueOf(vec3(0.07, 0.4, 0.62), uStyle4.w.mul(0.8)).mul(uShadeTint).mul(sky.mul(stand.sky));
+        const lit = hueOf(vec3(0.6, 0.85, 0.12), uStyle4.z.mul(0.7)).mul(uSunTint).mul(uStyle5.w);
+        const raw = clamp(smoothstep(uStyle2.z.negate(), uStyle3.y, dot(nWorld, uSun)).mul(stand.sun).mul(cloud), 0, 1);
+        const bands = max(uStyle.y, float(1));
+        const kLit = mix(raw, floor(raw.mul(bands).add(0.5)).div(bands), uStyle.x);
+        const edge = pow(float(1).sub(max(dot(nWorld, toEye), float(0))), float(2));
+        const rimCol = albedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(cloud).add(albedo.mul(uShadeTint).mul(stand.sky).mul(0.35)).mul(uStyle5.y).mul(2.2);
+        const thru = albedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.8).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
+        litCol = mix(shade, lit, kLit).add(rimCol.mul(edge)).add(thru);
+      } else {
+        const raw = clamp(smoothstep(uStyle2.z.negate(), uStyle3.y, dot(nWorld, uSun)).mul(stand.sun).mul(cloud).mul(ownSun), 0, 1);
+        const bands = max(uStyle.y, float(1));
+        const kLit = mix(raw, floor(raw.mul(bands).add(0.5)).div(bands), uStyle.x);
+        const sggxRow = Tf.srow(11);
+        const sv = clamp(sggxRow.y, float(0.35), float(2.0));
+        const hVec = normalize(uSun.add(toEye).add(vec3(0, 1e-5, 0)));
+        const cosH = dot(hVec, nWorld);
+        const qSggx = max(float(1e-3), float(1).sub(cosH.mul(cosH)).add(cosH.mul(cosH).div(sv.mul(sv))));
+        const dSggx = float(1 / Math.PI).div(sv.mul(qSggx).mul(qSggx));
+        const ndl = dot(uSun, nWorld);
+        const ndv = dot(toEye, nWorld);
+        const sigL = sqrt(max(float(0.04), float(1).sub(ndl.mul(ndl)).add(ndl.mul(ndl).mul(sv.mul(sv)))));
+        const sigV = sqrt(max(float(0.04), float(1).sub(ndv.mul(ndv)).add(ndv.mul(ndv).mul(sv.mul(sv)))));
+        const sggxSpec = min(float(0.28), dSggx.div(max(float(0.25), sigL.add(sigV).mul(4))).mul(sggxRow.z).mul(1.2)).mul(kLit).mul(cloud);
+        const windAct = clamp(uWind.z.div(11.0), float(0), float(1))
+          .mul(float(0.55).add(float(0.45).mul(sin(uTime.mul(3.4).add(Tf.r0.x.mul(0.19)).add(Tf.r0.z.mul(0.17)).add(Tf.r2.w.mul(6.283))))));
+        const graze = pow(clamp(float(1).sub(abs(ndv)), float(0), float(1)), float(1.4));
+        const underFlash = clamp(sggxRow.w.mul(windAct).mul(float(0.35).add(graze.mul(0.65))), float(0), float(0.22));
+        const sunFlashGate = mix(float(0.20), float(1.0), kLit);
+        const flashedAlbedo = albedo.mul(mix(vec3(1.0), vec3(1.36, 1.44, 1.22), underFlash.mul(sunFlashGate)));
+        const thru = flashedAlbedo.mul(Tf.srow(2).xyz).mul(uSunTint).mul(uStyle2.y.mul(0.30).mul(cloud)).mul(throughView(nWorld, toEye, float(0.5)));
+        const plainSky = vec3(mix(float(0.17), float(0.94), pow(clamp(sky, float(0), float(1)), float(0.96))));
+        const impSky = own
+          ? mix(plainSky, mix(vec3(0.76, 0.90, 1.12), vec3(1.0), smoothstep(float(0.16), float(0.72), sky)).mul(shootSky(sky, float(0.74), float(1))), own.hasVol)
+          : plainSky;
+        litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.40)))), uSunTint.mul(0.94), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
+        if (trunkCards && own && grownAt) {
+          const both = litCol.toVar();
+          // (Most of what shows is crown, and one row tells it so. The rows that only a trunk asks for are read below it, where
+          // they are asked for: as constants of the tree's they were read at every dot of its card.)
+          If(grownAt.y.lessThan(Tf.vrow0.y.mul(1.2)), () => {
+            const rowOf = (k: number) => speciesR.element(uint(Tf.vrow1.z).mul(SPECIES_ROWS).add(k)) as unknown as Vec4;
+            const T: TreeRows = { ...Tf, r5: treesR.element(Tf.id.mul(TREE_ROWS).add(5)) as unknown as typeof Tf.r5, srow: ((k: number) => (k === 7 || k === 9 ? rowOf(k) : Tf.srow(k))) as unknown as typeof Tf.srow };
+            const trunk = trunkOnCard(T, grownAt).toConst();
+            If(trunk.greaterThan(0.004), () => {
+              // (The second picture of a card is cleared to 1 in its last channel, so past a trunk's edge its shade is mixed with that.)
+              const shade = clamp(sumAux.w.sub(float(1).sub(min(sumCol.a, float(1)))).mul(invA), 0, 1).mul(TRUNK_SHADE_FULL);
+              const wood = trunkCardLight(T, toWorld(T, fitF.point(grownAt)), nWorld, own, shade, cloud, toEye);
+              both.assign(mix(both, albedoSqrt.mul(albedoSqrt).mul(barkTone(T)).mul(wood.light).add(wood.sheen), trunk));
+            });
+          });
+          litCol = both;
+        }
       }
-    }
-    return intoAir(litCol, worldAt);
+      return litCol;
+    };
+    if (!shown) return intoAir(lightOf(), worldAt);
+    const seen = vec3(0).toVar();
+    If(shown, () => { seen.assign(lightOf()); });
+    return intoAir(seen, worldAt);
   };
 
   // Single-draw-call octahedral impostor mesh (`trees-impostors`).
@@ -9251,7 +9364,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const vShares = varying(sharesFor(3, T), "vImpShares");
     const vWorldAt = varying(worldPos, "vImpWorld");
     const vImpCrown = varying(vec4(centreWorld.x, centreWorld.y, centreWorld.z, max(fit.across.mul(T.r3.z), fit.crownUp).mul(b.w)), "vImpCrown");
-
     impMat.colorNode = Fn(() => {
       handOver(vShares);
       Discard(max(abs(vLocal.x), abs(vLocal.y)).greaterThan(0.965));
@@ -9289,15 +9401,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const t1 = tap(i1, j1, w1);
       const t2 = tap(i2, j2, w2);
       const sumCol = t0.c.add(t1.c).add(t2.c);
-      const sumAux = t0.g.add(t1.g).add(t2.g);
+      // (Read at every dot, before any branch: how fine a picture is read hangs on the dots beside.)
+      const seenAux = t0.g.add(t1.g).add(t2.g), sumAux = trunkCards ? seenAux.toConst() : seenAux;
       const alpha = sumCol.a;
-      const cover = clamp(alpha.mul(1.22).sub(0.34).div(clamp(fwidth(alpha), float(1e-3), float(1))).add(0.5), 0, 1);
+      const covered = clamp(alpha.mul(1.22).sub(0.34).div(clamp(fwidth(alpha), float(1e-3), float(1))).add(0.5), 0, 1), cover = trunkCards ? covered.toConst() : covered;
       Discard(cover.lessThan(uAlphaCut));
 
       const bF = variantsR.element(varIdx.mul(3).add(2));
       const depthAt = sumAux.z.div(max(sumCol.a, float(1e-4))).mul(2).sub(1);
       const grownAt = bF.xyz.add(right.mul(vLocal.x).add(up.mul(vLocal.y)).add(fwd.mul(depthAt)).mul(bF.w));
-      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, vWorldAt, vImpCrown, grownAt), cover);
+      return vec4(shadeImpostor(Tf, fitF, sumCol, sumAux, vWorldAt, vImpCrown, grownAt, trunkCards ? cover.greaterThanEqual(uAlphaCut) : undefined), cover);
     })();
   }
   impMat.name = "trees-impostors";
