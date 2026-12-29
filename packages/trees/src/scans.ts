@@ -87,6 +87,38 @@ export type SprayKind =
 
 export const SPRAY_KINDS: readonly SprayKind[] = ["alternate", "opposite", "hanging", "weeping", "sprays", "tufts", "pinnate", "fan", "whole"];
 
+/** A needled conifer's shoots at their true size (cm, radians), as Cambium's twigs have them drawn (cambium/needleSprays.ts). */
+export interface NeedleSpray {
+  /** Its needles' length, and how far they lean out from the way their shoot grows: together a shoot's width. */
+  needleCm: number;
+  lean: number;
+  /** Its side shoots: how long the longest, and how far they turn from the shoot that bears them. (A larch's long shoot has none.) */
+  sideCm: number;
+  angle: number;
+  /** The size of its crown's twigs beside their prototype's (0.75, or less where they are many and small). */
+  twig?: number;
+  /** How many needles stand up from a shoot's back, beside those to one side of it. */
+  crowded?: number;
+  /** A larch's: its needles in rosettes, this far apart along the twig. (Further than most grow, so that two are told apart.) */
+  rosetteCm?: number;
+  /**
+   * How wide a spray is laid on a clothed twig, beside its photograph (1): some two of its shoots, so that where they are no
+   * more to be told apart, from 6 m on, it is a slim pointed brush. As wide as the photographs it was a broad leaf.
+   */
+  narrow?: number;
+  /**
+   * Its needles' colour in daylight (sRGB), where its photographs were taken in another light: they are turned towards it,
+   * each as light as it was photographed (cambium/needleSprays.ts, `inDaylight`). (Norway spruce's have a third of the blue
+   * of the other spruces' for their green, and an orange twig: its crown was the olive of a hawthorn's.)
+   */
+  hue?: string;
+  /**
+   * How evenly its sprays are lit, 0 to 1: at 1, more by the light of the crown round them and less by their own place in it.
+   * (In Norway spruce's, the deepest and darkest of these crowns, one that stood up alone shone like a leaf.)
+   */
+  even?: number;
+}
+
 /** The realistic look's pictures for a species. */
 export interface ScanLook {
   /** Its bark: the set (assets/scans.json) and how much bigger or smaller its pattern is than the scan's (1). */
@@ -180,6 +212,8 @@ export interface ScanLook {
    * (cambium/needleStars.ts), and not its shoot pictures gathered small on a card.
    */
   needleStars?: boolean;
+  /** Cambium's twigs carry its shoots drawn needle by needle at the species' own size, and not its shoot pictures, each a hand of a few big fingers. */
+  needleSpray?: NeedleSpray;
   /**
    * How many cushion cards to a clump near to, and how big (half width over the clump's radius), where not as closed
    * as its crown is (engine.ts `closedOf`: four of two radii on a closed crown, one of 1.1 on an open one).
@@ -312,7 +346,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its rough stocking, a few metres, giving way to the smooth mottled stem.)
   // (Its adult leaves 12–30 by 1.7–3 cm (EUCLID): narrower than the picture's.)
   Eucalyptus: { bark: "eucalyptus", barkFoot: "#5e4e3e", upper: { set: "eucalyptusUpper", from: 0.045, to: 0.17 }, leaves: "eucalyptus", leafCm: 24, spray: "hanging", leafWidth: 0.74, leafBend: 0.03, hang: 0.82, perSpray: 14 },
-  Spruce: { bark: "spruce", leaves: "norwaySpruceShoot", leafCm: 26, spray: "sprays" },
+  Spruce: { bark: "spruce", leaves: "norwaySpruceShoot", leafCm: 26, spray: "sprays", needleSpray: { needleCm: 1.6, lean: 0.8, sideCm: 11, angle: 0.85, crowded: 1, narrow: 0.6, hue: "#535c3f", even: 1 } },
   // (Its grey-brown plates giving way, from about a third of the way up, to copper-orange flakes: the plates
   // its own grey-brown, not the orange its species is known by from afar.)
   "Scots pine": { bark: "pine", barkFoot: "#66594d", upper: { set: "pineFlakes", from: 0.2, to: 0.44, color: "#c86b38" }, leaves: "scotsPineShoot", leafCm: 28, spray: "tufts", needleCm: 6.5, brush: 1.85, tuftPicture: true, tuftShoot: 1.7, tuftFrom: 0.34, tuftFan: 3 },
@@ -334,12 +368,12 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (In flower mainly from January to June, a few flowers most of the year: `GORSE_FLOWERING`, for the host's day.)
   Gorse: { bark: "gorse", barkScale: 0.65, leaves: "gorse", leafCm: 22, spray: "sprays", flowers: "#f2c230", flowering: GORSE_FLOWERING },
   // (Its own bark of loose round scales, its own branch tips of stiff sharp blue-green needles.)
-  "Sitka spruce": { bark: "sitkaSpruce", leaves: "sitkaShoot", leafCm: 28, spray: "sprays" },
+  "Sitka spruce": { bark: "sitkaSpruce", leaves: "sitkaShoot", leafCm: 28, spray: "sprays", needleSpray: { needleCm: 2, lean: 0.85, sideCm: 12, angle: 0.7, crowded: 1, narrow: 0.48 } },
   // (Its own bark of long scaly plates; its own shoots, a stout twig in a brush of long stiff needles in pairs, 10–15
   // cm: its tufts laid from them, `tuftPicture`, the picture some two needles long.)
   "Corsican pine": { bark: "corsicanPine", leaves: "corsicanShoot", leafCm: 32, spray: "tufts", needleCm: 12, tuftPicture: true, tuftShoot: 2.2 },
   // (Its own branch tips, soft flat needles all round the twig, a pointed bud.)
-  "Douglas fir": { bark: "douglas", barkScale: 1.4, leaves: "douglasShoot", leafCm: 25, spray: "sprays" },
+  "Douglas fir": { bark: "douglas", barkScale: 1.4, leaves: "douglasShoot", leafCm: 25, spray: "sprays", needleSpray: { needleCm: 1.9, lean: 0.75, sideCm: 17, angle: 0.55, crowded: 0.6, narrow: 0.62 } },
   "Western red cedar": { bark: "redCedar", leaves: "redCedarSpray", leafCm: 28, spray: "sprays", hang: 0.4 },
   // (Its own bark of long fibrous strips, lichened.)
   "Monterey cypress": { bark: "cypress", leaves: "cypress", leafCm: 26, spray: "sprays", cushion: "cypressPad", padThick: 0.45, cushionCards: 2, cushionSize: 2.25 },
@@ -364,15 +398,15 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its own shoots, soft feathery brushes of fine needles 8–12 cm in fives: its tufts laid from them, `tuftPicture`.)
   "Eastern white pine": { bark: "whitePine", barkGrow: 2.2, leaves: "whitePine", leafCm: 26, spray: "tufts", needlesPerFascicle: 5, needleCm: 10, tuftPicture: true },
   // (Its own pale flaky scales; its own branch tips, short stiff needles crowded on the twig's upper side.)
-  "White spruce": { bark: "whiteSpruce", leaves: "whiteSpruceShoot", leafCm: 22, spray: "sprays" },
+  "White spruce": { bark: "whiteSpruce", leaves: "whiteSpruceShoot", leafCm: 22, spray: "sprays", needleSpray: { needleCm: 1.4, lean: 0.85, sideCm: 14, angle: 0.55, crowded: 1, twig: 0.6, narrow: 0.68 } },
   // (Fourteen European and Pacific Northwest trees and shrubs added 2026-11-25.)
   Ash: { bark: "ash", barkGrow: 2, leaves: "ash", leafCm: 26, spray: "opposite" },
   // (Its own flaky bark and five-lobed sycamore maple leaves.)
   "Sycamore maple": { bark: "sycMaple", leaves: "sycMaple", leafCm: 13, spray: "opposite" },
   "White willow": { bark: "whiteWillow", barkGrow: 1.7, leaves: "whiteWillow", leafCm: 9, spray: "alternate" },
-  "European larch": { bark: "larch", leaves: "larchShoot", leafCm: 24, spray: "sprays" },
+  "European larch": { bark: "larch", leaves: "larchShoot", leafCm: 24, spray: "sprays", needleSpray: { needleCm: 2.8, lean: 1.2, sideCm: 13, angle: 0.6, rosetteCm: 2.6, narrow: 0.75 } },
   "Small-leaved lime": { bark: "lime", leaves: "lime", leafCm: 6, spray: "alternate" },
-  "Western hemlock": { bark: "hemlock", leaves: "hemlockShoot", leafCm: 22, spray: "sprays", hang: 0.45 },
+  "Western hemlock": { bark: "hemlock", leaves: "hemlockShoot", leafCm: 22, spray: "sprays", hang: 0.45, needleSpray: { needleCm: 1.25, lean: 1.15, sideCm: 12, angle: 0.65, crowded: 0.3, narrow: 0.78 } },
   "Red alder": { bark: "redAlder", leaves: "redAlder", leafCm: 10, spray: "alternate" },
   "Norway maple": { bark: "norMaple", leaves: "norMaple", leafCm: 13, spray: "opposite" },
   Hornbeam: { bark: "hornbeam", leaves: "hornbeam", leafCm: 8, spray: "alternate" },
@@ -395,7 +429,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   },
   "American sweetgum": { bark: "sweetgum", leaves: "sweetgum", leafCm: 14, spray: "alternate" },
   "Leyland cypress": { bark: "leylandCypress", leaves: "leylandSpray", leafCm: 28, spray: "sprays", hang: 0.2 },
-  "Subalpine fir": { bark: "subalpineFir", barkScale: 0.95, leaves: "subalpineFirShoot", leafCm: 24, spray: "sprays" },
+  "Subalpine fir": { bark: "subalpineFir", barkScale: 0.95, leaves: "subalpineFirShoot", leafCm: 24, spray: "sprays", needleSpray: { needleCm: 1.9, lean: 0.8, sideCm: 11, angle: 0.65, crowded: 1.4, twig: 0.6, narrow: 0.5 } },
   // (Two of the Puget Sound shore, in their own bark and leaves: the maple's leaf is measured with its long stalk; the
   // madrone's old plated foot gives way to the smooth red bark a little way up.)
   "Bigleaf maple": { bark: "bigleafMaple", barkFoot: "#85796a", leaves: "bigleafMaple", leafCm: 34, spray: "opposite", hang: 0.3 },
@@ -457,7 +491,11 @@ function morphologyScanLook(s: TreeSpecies): ScanLook {
 export function scanLookOf(s: TreeSpecies, looks?: Readonly<Record<string, Partial<ScanLook>>>, byHabit = false): ScanLook {
   const own = looks?.[s.name];
   const base = SCAN_LOOKS[s.name] ?? (byHabit ? morphologyScanLook(s) : BY_KIND[s.leafKind]) ?? SCAN_LOOKS.Oak;
-  return own ? { ...base, ...own } : base;
+  if (!own) return base;
+  const look = { ...base, ...own };
+  // (Shoots are drawn over the species' own pictures only, not over ones a host gives it.)
+  if (look.needleSpray && look.leaves !== base.leaves && !own.needleSpray) delete look.needleSpray;
+  return look;
 }
 
 /** Resolve a host or preset's count before using it as the size of a needle bundle. */

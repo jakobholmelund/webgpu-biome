@@ -328,8 +328,9 @@ export function scansSigOf(
   const shared = instanced || foliage === "shared";
   // Both native Cambium and instanced packs contain shoot prototypes: their geometry is built again from older recipes.
   // (Whether the grown variants are kept is up to their own key, which holds the growth recipe.)
-  const twigRecipe = !shared && model === "cambium" ? 5 : undefined;
-  const instancedRecipe = 4;
+  // (6 and 5: needled conifers' twigs are clothed all along their wood, by sprays as narrow as their sheets are drawn for, and so is a tree's own thin wood.)
+  const twigRecipe = !shared && model === "cambium" ? 6 : undefined;
+  const instancedRecipe = 5;
   if (scans === false) return instanced ? `real:none:instanced-${instancedRecipe}` : shared ? "real:none:shared" : twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
   const shootFoliage = scans?.shootFoliage ?? (shared || model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);

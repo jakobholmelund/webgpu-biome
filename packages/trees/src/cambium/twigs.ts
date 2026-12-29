@@ -5,7 +5,7 @@
 
 import { planShoot } from "./shoot.ts";
 import { type TwigForm } from "./dna.ts";
-import { type LeafSet, type LeafSprite } from "../scans.ts";
+import { type LeafSet, type LeafSprite, type NeedleSpray } from "../scans.ts";
 import { Random, hashSeed } from "../random.ts";
 
 export interface TwigPrototype {
@@ -52,6 +52,8 @@ export interface TwigBuildOptions {
   leafSet?: LeafSet;
   variantIndex?: number;
   lobeDensity?: number;
+  /** A needled conifer's whose sheet is drawn needle by needle (cambium/needleSprays.ts): its twigs are clothed all along. */
+  needleSpray?: NeedleSpray;
   /** A broadleaf's side twigs leave its shoot in pairs (maples, ashes: opposite leaves), not one by one. */
   pairedTwigs?: boolean;
 }
@@ -429,6 +431,7 @@ function addScannedLeafQuadSimple(
   varId: number,
   flutter: number,
   translucency = 0.72,
+  narrow = 1,
 ): void {
   const f = norm(dir[0], dir[1], dir[2]);
   const sd = cross(f, upHint);
@@ -462,8 +465,8 @@ function addScannedLeafQuadSimple(
       const tC = clamp(alongN, 0, 1.15);
 
       const dispAlong = alongN * lengthM;
-      const dispSide = acrossN * lengthM;
-      const dispUp = (-arch * tC * tC + foldV * Math.abs(acrossN)) * lengthM;
+      const dispSide = acrossN * lengthM * narrow;
+      const dispUp = (-arch * tC * tC + foldV * Math.abs(acrossN) * narrow) * lengthM;
 
       const p: V3 = [
         origin[0] + f[0] * dispAlong + side[0] * dispSide + up[0] * dispUp,
@@ -715,6 +718,57 @@ function needleBrushes(acc: MeshAcc, brushes: {at: V3; axis: V3}[], sheet: LeafS
   });
 }
 
+/** How long a needled conifer's shoot picture is laid on a twig of size 1 (m). */
+export function combSpan(sheet: LeafSet, sprite: LeafSprite): number {
+  return 0.94 * clamp((sheet.lengthCm * sprite.size / 100) * 1.42, 0.24, 0.42);
+}
+
+const scaled = (p: V3, k: number): V3 => [k * p[0], k * p[1], k * p[2]];
+
+/** One spray of a clothed twig: where its foot stands, which way its leading shoot grows, how it is turned about that, and how large it is. */
+interface Frond { at: V3; axis: V3; roll: number; size: number }
+/** How many sprays a clothed twig has: twice that near to, where each has a slimmer one across it. */
+const FRONDS = 39;
+/** How much longer its wood is laid out than a twig's whose leaves stand at its buds alone, to reach as far with its last sprays set back on it. */
+const CLOTHED_REACH = 1.25;
+/** Its sprays beside those of such a twig: those along its wood, those between, and near to those across. */
+const ALONG = 0.93, BETWEEN = 0.76, ACROSS = 0.88;
+
+/**
+ * A needled conifer's twig as it stands for the five to ten years its needles last: all its wood runs up the middle of one
+ * spray after another, whose leading shoots are that wood with its needles on, the last on each reaching beyond its end.
+ * What sprays are left stand out between, to either hand in turn, as side shoots do. (With a few broad ones at its buds
+ * alone, as others' leaves are, it was a leaf on a bare stalk.)
+ */
+function clothedFronds(stems: readonly { a: V3; b: V3 }[], span: number, narrow: number, rng: Random, droop: number): Frond[] {
+  const fronds: Frond[] = [], lift = 0.16 - 0.53 * droop, longer = Math.pow(0.6 / narrow, 0.3), own = ALONG * longer * span;
+  // (Slim ones are longer, and flat and on edge by turns: from wherever a twig is seen, half of them show their face.)
+  const add = (at: V3, axis: V3, size: number) => {
+    const i = fronds.length;
+    fronds.push({ at, axis, roll: (i % 4 < 2 ? -1 : 1) * (i % 2 ? rng.range(1, 1.4) : rng.range(0.1, 0.7)), size: longer * size });
+  };
+  const wood = stems.map(({ a, b }) => {
+    const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    return { a, b, long: Math.hypot(...d), axis: norm(...d), goesOn: stems.some((s) => s.a.every((x, k) => x === b[k])) };
+  });
+  for (const { a, b, long, axis, goesOn } of wood) {
+    // (The foot of the last: with its end where the wood's is, or half of it beyond.)
+    const last = Math.max(0, long - (goesOn ? 0.95 : 0.55) * own), n = last < 0.15 * own ? 1 : 1 + Math.ceil(last / own);
+    for (let i = 0; i < n; i++) add(n > 1 ? lerpV3(a, b, (last * i) / (n - 1) / long) : a, axis, ALONG * rng.range(0.95, 1.08));
+  }
+  const step = wood.reduce((sum, { long }) => sum + long, 0) / (FRONDS - fronds.length);
+  let next = 0.6 * step, hand = rng.next() < 0.5 ? 1 : -1;
+  for (const { a, b, long, axis: [x, y, z] } of wood) {
+    for (; next < long && fronds.length < FRONDS; next += step) {
+      hand = -hand;
+      const turn = hand * rng.range(0.5, 0.8), c = Math.cos(turn), s = Math.sin(turn);
+      add(lerpV3(a, b, next / long), norm(x * c + z * s, 0.6 * y + lift + rng.range(-0.2, 0.2), z * c - x * s), BETWEEN * rng.range(0.85, 1.1));
+    }
+    next -= long;
+  }
+  return fronds;
+}
+
 function branchedShoot(
   form: "pine-tuft" | "conifer-comb" | "shrub-sprig", lod: 0 | 1 | 2, options: TwigBuildOptions, near?: TwigPrototype,
 ): TwigPrototype {
@@ -728,7 +782,11 @@ function branchedShoot(
   const baseStemRadius = options.tipRadiusM ?? 0.004;
   const r = baseStemRadius * (comb || pine ? 1 : 0.68);
   const sheet = options.leafSet?.sprites.length ? options.leafSet : undefined;
-  for (const {a, b, r0, r1} of shoot.stems) {
+  // (Not from far off: no wood is drawn there, and four large sprays hide where it would be.)
+  const clothed = Boolean(sheet && comb && options.needleSpray && lod < 2);
+  const stems = clothed ? shoot.stems.map((s) => ({ ...s, a: scaled(s.a, CLOTHED_REACH), b: scaled(s.b, CLOTHED_REACH) })) : shoot.stems;
+  // (A clothed twig's is in its sprays' pictures, but near to.)
+  if (!clothed || lod === 0) for (const {a, b, r0, r1} of stems) {
     if (lod === 0) addStemSegment(acc, a, b, r*r0, r*r1, 3, 0.2, 0.05+0.45*a[2], 0.05+0.45*b[2]);
     else stemRibbon(acc, a, b, r*r0, r*r1);
   }
@@ -744,7 +802,20 @@ function branchedShoot(
 
   const blades: {start: number; origin: V3}[] = [];
   const length = clamp((options.leafScaleCm ?? 9) * 0.024, 0.08, 0.42);
-  if (!sheet && comb && lod === 0) {
+  if (sheet && clothed) {
+    const narrow = options.needleSpray!.narrow ?? 1;
+    const fronds = clothedFronds(stems, combSpan(sheet, sheet.sprites[0]), narrow, rng, droop);
+    const lay = ({ at, axis, roll, size }: Frond, i: number) => {
+      const start = acc.pos.length / 3, sprite = sheet.sprites[(i + 3 * v) % sheet.sprites.length];
+      // (Less light through each than through a lone leaf: they stand close.)
+      addScannedLeafQuadSimple(acc, at, axis, rotateAroundAxis([0, 1, 0], axis, roll), sprite, sheet.size[0], sheet.size[1], combSpan(sheet, sprite) * size,
+        0.06, 0.1, (i + v) % 2 === 1, rng.next(), 0.35 + 0.5 * at[2], 0.36, narrow);
+      pinPetiole(acc, start, sprite, at, 1);
+    };
+    fronds.forEach(lay);
+    // (Near to, needles stand all round a shoot.)
+    if (lod === 0) fronds.forEach((f, i) => lay({ ...f, roll: f.roll + 1.4, size: ACROSS * f.size }, i + 1));
+  } else if (!sheet && comb && lod === 0) {
     // Untextured combs grow opposite pairs along every woody axis.
     const n = Math.max(0.075, length * 1.35);
     for (const {a, b, r0} of shoot.stems) {
@@ -772,7 +843,7 @@ function branchedShoot(
         // Whole shoot photographs already contain overlapping needles.
         // Limit the reach at each tier instead of restoring raw quad area.
         const span = pine ? clamp(metres*1.15, 0.28, 0.39) * [1, 1.54, 2.16][lod] : lod < 2
-          ? (comb ? 0.94 * clamp(metres*1.42, 0.24, 0.42) : clamp(metres*1.24, 0.12, 0.42))
+          ? (comb ? combSpan(sheet, sprite) : clamp(metres*1.24, 0.12, 0.42))
           : clamp(metres*1.46*1.72, 0.22, 0.72);
         const folded = lod === 0 && bud.folded;
         const blade = folded ? addScannedLeafQuad3D : addScannedLeafQuadSimple;

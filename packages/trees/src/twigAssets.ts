@@ -1,4 +1,5 @@
 import { CANOPY_SIDE, attachShoots, directionalCanopy, writeCanopyAtlas } from "./canopy.ts";
+import { clothedTwigs } from "./cambium/clothe.ts";
 import type { TwigForm } from "./cambium/dna.ts";
 import type { CookedCambiumRealData } from "./cooked.ts";
 import type { LightVolume } from "./light.ts";
@@ -26,6 +27,8 @@ export function packTwigAssets(
   variants: Plan["variants"],
   boneRigs: readonly TreeBoneRig[],
   shared?: { volumes: readonly LightVolume[]; buckets: readonly number[] },
+  /** Whether a species' thin wood has its needles still (cambium/clothe.ts). */
+  clothed: (species: number) => boolean = () => false,
 ): CookedCambiumRealData {
   const V = variants.length;
   const V1 = Math.max(1, V);
@@ -58,6 +61,8 @@ export function packTwigAssets(
       tw = attachShoots(g, boneRigs[v], volume, directions);
       volBox.set([...volume.min, 1, ...volume.size, 0], v * 8);
       writeCanopyAtlas(volume, directions, volSun, volMeta, volW, Math.floor(v / volPerColumn) * nx, (v % volPerColumn) * nz);
+    } else if (tw && clothed(variants[v].species)) {
+      tw = clothedTwigs(g, tw, boneRigs[v].nodeT);
     }
     shoots.push(tw);
     const tc = tw?.count ?? 0;

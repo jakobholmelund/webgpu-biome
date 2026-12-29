@@ -70,7 +70,7 @@ import {
 import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_FAR_SHARE, barkFar, barkFarRow } from "./barkFar.ts";
-import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
+import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type NeedleSpray, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, flowerOf, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
@@ -78,11 +78,13 @@ import { type CambiumGrowthOptions } from "./cambium.ts";
 import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS, attachShoots, directionalCanopy } from "./canopy.ts";
 import { drawStars, starSet } from "./cambium/needleStars.ts";
 import { clusterTufts } from "./cambium/tuftAtlas.ts";
+import { drawNeedleSprays, inDaylight } from "./cambium/needleSprays.ts";
 import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
 import { SOUTHERN_MAGNOLIA_COLOURS, SOUTHERN_MAGNOLIA_FLOWER } from "./flowers/description.ts";
 import { FLOWER_DETAILS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_FLOATS, FLOWER_LAYOUT, FLOWER_SHAPES, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, type PackedFlowers, flowerMeshBank, packFlowers, shootEnd } from "./flowers/pack.ts";
 import { type FlowerForm, farFlower, flowerRoom } from "./flowers/shoots.ts";
-import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
+import { type TwigForm, buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
+import { combSpan } from "./cambium/twigs.ts";
 import { cornersOfPieces, thickWood } from "./cambium/farWood.ts";
 import { STROKE_LENGTHS, strokeHeights, trunkStray, trunkStrokeLight } from "./strokeLight.ts";
 import { fewShoots, sparseShoots } from "./cambium/sparse.ts";
@@ -207,8 +209,8 @@ const TWIG_STRAND_THIN = 0.6;
 const STAND_SKY = 0.22;
 /** Rows (vec4) a tree has in the shaders' list of trees. */
 const TREE_ROWS = 6;
-/** Rows (vec4) a species has in the shaders' list of species (`0..11` core + `12..14` Cambium twig metadata). */
-const SPECIES_ROWS = 16;
+/** Rows (vec4) a species has in the shaders' list of species (`0..11` core + `12..14` Cambium twig metadata, `15` its barks some way off, `16` its needles). */
+const SPECIES_ROWS = 17;
 /** A near tree's big cards: how far they turn to the eye at least (as `faceEye`), and from how many of their half widths off they start to give way to the small sprays over them, gone by the second. */
 const BIG_CARD_FACE_EYE = 0.45;
 const BIG_CARD_FULL = 8;
@@ -1212,6 +1214,12 @@ const twigSheet = (look: ScanLook): LeafSet | undefined => {
   return set && look.needleStars ? starSet(set, look.needleCm ?? 20) : set;
 };
 
+/** Which species' thin wood is still green with needles: a needled evergreen's, drawn needle by needle. (A larch's is bare between its rosettes.) */
+const clothedSpecies = (dna: readonly { twigForm: TwigForm }[], looks: readonly ScanLook[], scanned: boolean) => (si: number): boolean => {
+  const spray = scanned && dna[si].twigForm === "conifer-comb" ? looks[si].needleSpray : undefined;
+  return !!spray && !spray.rosetteCm;
+};
+
 /** Build non-indexed LOD 0/1/2 twig prototype banks across active species grouped into `TWIG_FORM_BUCKET_COUNT` draw buckets. */
 function buildTwigPrototypeBank(
   species: readonly TreeSpecies[],
@@ -1225,6 +1233,7 @@ function buildTwigPrototypeBank(
   const leafIds: string[] = [];
   const leafIdRepSpecies: number[] = [];
   const tuftSets: (LeafSet | undefined)[] = [];
+  const needleSprays: (NeedleSpray | undefined)[] = [];
   const leafLayerOfSpecies = new Int32Array(Math.max(1, species.length));
   const speciesDna = species.map((sp) => {
     const compiled = speciesToCambiumDna(sp);
@@ -1242,11 +1251,13 @@ function buildTwigPrototypeBank(
     const lid = looks[si].leaves;
     // The same source sheet may also back a different DNA form.
     const tuft = speciesDna[si].twigForm === "pine-tuft" && looks[si].tuftPicture ? twigSheet(looks[si]) : undefined;
-    let layer = leafIds.findIndex((id, j) => id === lid && tuftSets[j] === tuft);
+    const spray = speciesDna[si].twigForm === "conifer-comb" ? looks[si].needleSpray : undefined;
+    let layer = leafIds.findIndex((id, j) => id === lid && tuftSets[j] === tuft && needleSprays[j] === spray);
     if (layer < 0) {
       layer = leafIds.length;
       leafIds.push(lid);
       tuftSets.push(tuft);
+      needleSprays.push(spray);
       leafIdRepSpecies.push(si);
     }
     leafLayerOfSpecies[si] = layer;
@@ -1254,6 +1265,7 @@ function buildTwigPrototypeBank(
   if (leafIds.length === 0) {
     leafIds.push("oak");
     tuftSets.push(undefined);
+    needleSprays.push(undefined);
     leafIdRepSpecies.push(0);
   }
 
@@ -1268,6 +1280,7 @@ function buildTwigPrototypeBank(
       leafIds,
       leafIdRepSpecies,
       tuftSets,
+      needleSprays,
       leafLayerOfSpecies,
       speciesDna,
       speciesBucket,
@@ -1298,6 +1311,7 @@ function buildTwigPrototypeBank(
       leafSet: scanned ? lSet : undefined,
       lobeDensity: dna.foliageLobeDensity ?? 0,
       pairedTwigs: dna.phyllotaxis === "opposite",
+      needleSpray: scanned && dna.twigForm === "conifer-comb" ? sl.needleSpray : undefined,
     };
     const lod0 = buildTwigPrototypesLod(dna.twigForm, 0, PROTO_VARS, opts);
     const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);
@@ -1361,6 +1375,7 @@ function buildTwigPrototypeBank(
     leafIds,
     leafIdRepSpecies,
     tuftSets,
+    needleSprays,
     leafLayerOfSpecies,
     speciesDna,
     speciesBucket,
@@ -2399,7 +2414,7 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
     if (hasTwigAssets(setup, grown)) {
       const protoBank = buildTwigPrototypeBank(species, usedSpecies, looks, setup.scanned, setup.instanced ? undefined : options.cambium?.dna, setup.instanced);
       const packedReal = packTwigAssets(grown, pre.plan.variants, boneRigs,
-        setup.instanced ? { volumes, buckets: protoBank.speciesBucket } : undefined);
+        setup.instanced ? { volumes, buckets: protoBank.speciesBucket } : undefined, clothedSpecies(protoBank.speciesDna, looks, setup.scanned));
       cambiumReal = {
         ...packedReal,
         protoVerts: protoBank.protoVerts,
@@ -2772,7 +2787,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     setup.instanced ? undefined : options.cambium?.dna, setup.instanced, cookedGeom?.cambiumReal) : null;
   const cambiumReal: CookedCambiumRealData | null = twigProtoBank
     ? (cookedGeom?.cambiumReal ?? packTwigAssets(grown, plan.variants, boneRigs,
-      setup.instanced ? { volumes, buckets: twigProtoBank.speciesBucket } : undefined))
+      setup.instanced ? { volumes, buckets: twigProtoBank.speciesBucket } : undefined, clothedSpecies(twigProtoBank.speciesDna, looks, scanned)))
     : null;
   const speciesCount = Math.max(1, species.length);
   const speciesData = new Float32Array(speciesCount * SPECIES_ROWS * 4);
@@ -2827,14 +2842,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (twigProtoBank) {
         const lSet = leafSet(sl.leaves);
         const dna = twigProtoBank.speciesDna[i];
-        const lMean = lSet?.meanLinear ?? [0.24, 0.36, 0.12];
         const layer = twigProtoBank.leafLayerOfSpecies[i] ?? 0;
+        const spray = scanned && dna.twigForm === "conifer-comb" ? sl.needleSpray : undefined;
+        const taken = lSet?.meanLinear ?? [0.24, 0.36, 0.12];
+        const lMean = spray ? inDaylight(spray, taken) : taken;
         // (A sheet of single leaves takes the species' colour, as its cards do. A picture of a whole shoot has its twig,
         // its shade and its flowers in its mean, and keeps most of its own.)
         const wholeShoot = sl.spray === "sprays" || sl.spray === "tufts";
         const toneWeight = !wholeShoot ? 1 : setup.instanced ? 0.85 : 0.46;
         speciesData.set([lMean[0], lMean[1], lMean[2], layer], (i * SPECIES_ROWS + 12) * 4);
         speciesData.set([dna.throughTint[0], dna.throughTint[1], dna.throughTint[2], toneWeight], (i * SPECIES_ROWS + 13) * 4);
+        // (How evenly its sprays are lit.)
+        speciesData[(i * SPECIES_ROWS + 16) * 4] = spray?.even ?? 0;
         speciesData.set([twigProtoBank.protoOffsets[i * 3], twigProtoBank.protoOffsets[i * 3 + 1], twigProtoBank.protoOffsets[i * 3 + 2], twigProtoBank.speciesBucket[i]], (i * SPECIES_ROWS + 14) * 4);
       }
     });
@@ -7414,7 +7433,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const varTwigsAttr = new THREE.StorageBufferAttribute(cambiumReal.varTwigs, 4);
     // (One bank of twigs for the card, the sparse ones and the few after the rest.)
     const bankOf = (lod: 1 | 2) => ({
-      verts: twigProtoBank.protoVerts, formOf: twigProtoBank.speciesBucket, slots: twigProtoBank.bucketMaxVerts.map((m) => m[lod]), shapes: 3,
+      verts: twigProtoBank.protoVerts, formOf: twigProtoBank.speciesBucket, slots: twigProtoBank.bucketMaxVerts.map((m) => m[lod]), shapes: 3, clothed: clothedSpecies(twigProtoBank.speciesDna, looks, scanned),
       from: (si: number) => species[si].architecture === "palm" || !twigProtoBank.bucketHasSpecies[twigProtoBank.speciesBucket[si]] ? null : twigProtoBank.protoOffsets[si * 3 + lod],
     });
     const plainer = plainerTwigs ? { sparse: sparseShoots(bankOf(1)), few: fewShoots(bankOf(2)) } : null;
@@ -7891,11 +7910,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const vol = sampleCambiumVol(uint(T.r3.w.add(0.5)), lightAt, sunW);
       const coreShell = smoothstep(float(0.06), float(0.84), shell);
       const coreAo = mix(float(0.56), float(1.04), coreShell).mul(float(1.0).sub(vol.crownDepth.mul(0.22)));
-      const skyAoV = clamp(mix(tw1.w, vol.volSky, float(0.56)).mul(coreAo), 0.02, 1.0);
+      // (`NeedleSpray.even`: the light of the crown round it changes little from one twig to the next, its own may be three
+      // times its neighbour's, and one that stands up over its foot has half as much again by `clumpShade` below.)
+      const even = T.srow(16).x;
+      const skyAoV = clamp(mix(tw1.w, vol.volSky, even.mul(0.26).add(0.56)).mul(coreAo), 0.02, 1.0);
       const instSunV = clamp(dot(tw3, sunW), float(0.02), float(1.0));
       const baseSunVisV = clamp(mix(instSunV, vol.volSun, float(0.66)), float(0.01), float(1.0));
       const scatterTermV = pow(shell, float(1.25)).mul(0.14).add(vol.volScatter.mul(0.10));
-      const clumpShade = clamp(rotatedM.y.mul(fit.crownUp).mul(2.35).add(0.74), 0.32, 1.14);
+      const clumpShade = mix(clamp(rotatedM.y.mul(fit.crownUp).mul(2.35).add(0.74), 0.32, 1.14), float(0.67), even.mul(0.5));
 
       const varShift = tw2.w.sub(0.5).mul(0.16).add(pv2.z.sub(0.5).mul(0.18));
       const varMul = vec3(float(1).add(varShift.mul(0.45)), float(1).add(varShift.mul(0.85)), float(1).sub(varShift.mul(0.35)));
@@ -9942,6 +9964,20 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             return false;
           }
         })();
+  /** Mips drawn for one layer of a twig sheet, laid over the graphics card's own before the next picture (three uploads only an array's first level). */
+  let waitingMips: { layer: number; levels: Uint8Array[]; into: THREE.DataArrayTexture }[] = [];
+  const layMips = (renderer: THREE.WebGPURenderer): void => {
+    for (const { layer, levels, into } of waitingMips) {
+      levels.forEach((data, i) => {
+        const n = Math.round(Math.sqrt(data.length / 4));
+        const from = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
+        from.needsUpdate = true;
+        renderer.copyTextureToTexture(from, into, null, new THREE.Vector3(0, 0, layer), 0, i + 1);
+        from.dispose();
+      });
+    }
+    waitingMips = [];
+  };
   const cardsReady: Promise<boolean> = !scanned
     ? Promise.resolve(false)
     : (async () => {
@@ -9973,10 +10009,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const L = twigProtoBank.leafIds.length;
             const albBuf = new Uint8Array(S * S * 4 * L);
             const nrmBuf = new Uint8Array(S * S * 4 * L);
+            // (A needled conifer's sprays bring mips of their own; the graphics card averages the others'.)
+            const drawnMips: { layer: number; albedo: Uint8Array[]; normal: Uint8Array[] }[] = [];
             for (let layer = 0; layer < loadedSheets.length; layer++) {
               if (disposed) return false;
               const sh = loadedSheets[layer];
               const resampled = resampleLeafSheet256(sh.albedo, sh.normal, twigProtoBank.tuftSets[layer]);
+              const spray = twigProtoBank.needleSprays[layer], set = leafSet(twigProtoBank.leafIds[layer]);
+              if (spray && set) {
+                const { albedo, normal } = drawNeedleSprays(set, spray, (sprite) => 100 * combSpan(set, sprite), S, resampled.albedo, resampled.normal);
+                [resampled.albedo, resampled.normal] = [albedo[0], normal[0]];
+                drawnMips.push({ layer, albedo: albedo.slice(1), normal: normal.slice(1) });
+              }
               if (flowered) markBlossom(sh.albedo, S, resampled.normal);
               albBuf.set(resampled.albedo, layer * S * S * 4);
               nrmBuf.set(resampled.normal, layer * S * S * 4);
@@ -10001,6 +10045,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const loadedAlb = makeLoadedArrayTex(albBuf);
             const loadedNrm = makeLoadedArrayTex(nrmBuf);
             cambiumTwigState.swapLeafTextures(loadedAlb, loadedNrm);
+            waitingMips = drawnMips.flatMap(({ layer, albedo, normal }) => [{ layer, levels: albedo, into: loadedAlb }, { layer, levels: normal, into: loadedNrm }]);
             impDirty = true;
           }
           if (!hasAnyCardOrSheet) return true;
@@ -10693,6 +10738,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         warnedDepth = true;
         console.warn("webgpu-trees: the renderer's depth is not reversed (reversedDepthBuffer: true): neighbouring crowns' leaves will flicker, their dabs lying closer in depth than it can tell apart.");
       }
+      if (waitingMips.length > 0) layMips(renderer);
       const isAux = shadowPassActive || auxiliaryPass;
       // (By the golden section, so that however few frames are gathered, each dot's shares lie evenly.)
       if (options.temporal) uPattern.value = isAux ? 0 : (patterns = (patterns + 0.6180339887) % 1);

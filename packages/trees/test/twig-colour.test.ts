@@ -120,7 +120,7 @@ test("in the realistic look a shoot's twigs have the colour and the light of the
     const rows = buffers.find((b) => b.length === names.length * 16 * 4);
     assert.ok(rows, `${name} reads the species' rows`);
     names.forEach((n, i) => {
-      const at = (i * 16 + 10) * 4, got = [0, 1, 2].map((k) => rows[at + k]), own = twigOf(SCAN_LOOKS[n]).color;
+      const at = (i * 17 + 10) * 4, got = [0, 1, 2].map((k) => rows[at + k]), own = twigOf(SCAN_LOOKS[n]).color;
       const s = ALL_SPECIES.find((x) => x.name === n)!, bark = new THREE.Color(s.barkColor).lerp(new THREE.Color(0.42, 0.4, 0.35), 0.7 * s.barkPale).multiplyScalar(TWIG_DIM);
       const want = own ? new THREE.Color(own) : bark;
       [want.r, want.g, want.b].forEach((v, k) => assert.ok(Math.abs(got[k] - v) < 1e-5, `${n}: ${got} for ${want.r}, ${want.g}, ${want.b}`));
