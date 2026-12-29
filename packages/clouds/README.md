@@ -11,7 +11,7 @@ There are two kinds:
 | For | a sky one looks at | a game that has other things to draw |
 | Gives | the whole sky: air, sun, clouds and thin cloud high up, in physical light | the clouds alone, as numbers for a shader of yours: how much cloud, how much sun on it, how high, how far |
 | Colours | worked out from the air and the sun | yours: realistic, painted, whatever the game is |
-| Seen from | below the clouds, anywhere: the sky goes with the camera | below the clouds, near one place |
+| Seen from | below the clouds, anywhere: the sky goes with the camera. With `anywhere: true` also from among and above them | below the clouds, near one place |
 | Cost a frame | 1.8 ms | 0.7 ms |
 
 (The whole frame of the lab page at 1920 × 1080 with `form: "domes"`, on an Apple M-series laptop.)
@@ -80,10 +80,63 @@ renderer.setAnimationLoop((ms) => {
 - **Each frame**: `update(renderer, camera, frame)`, before you draw. Only `time` is required. `coverage` is how cloudy it is, `density` how thick the clouds are, and `air` what the air is like: start from `CLEAR_DAY`, and go from one air to another with `mixSkyAir(a, b, t)`.
 - **On your things**: `sky.transmission(position)` is how much sun comes through the clouds to a place, up to 22 km from the camera. `sky.color(direction)` is the sky's colour that way, for water and fog. It knows the clouds only where the eye sees them just now, and gives open sky elsewhere.
 - **The domes' light.** With `form: "domes"` sun, sky and land each light the clouds. `land` is the colour of the ground round about: give it snow or red sand and it shows on their undersides. `cloudLight` is how much of the sun they get: 1 is the share the blue behind them is drawn with, less of it gives them more form, more makes them glare.
-- **Speed.** `steps` (28 to 128, default 64) is how finely a ray is followed. `pictureHeight` in `frame` draws the sky with fewer dots than the canvas: clouds are soft, and few will see it.
+- **Speed.** `steps` (28 to 128, default 64, with `anywhere` 96) is how finely a ray is followed. `pictureHeight` in `frame` draws the sky with fewer dots than the canvas: clouds are soft, and few will see it. (With `anywhere` the clouds are as large as the pass they are put over: make that smaller with its `setResolutionScale()`.)
 - **For a moving camera.** A quarter of the picture is drawn anew each frame, and what is gathered goes with the clouds as the camera turns and travels and the wind blows. When the camera leaps more than 400 m or the clouds become others (`seed`, a jump in `coverage` or `density`), the old picture is dropped at once. The new one looks settled after about five frames and has all its detail after some thirty.
-- **What it cannot do.** It draws clouds over the horizon only. Seen from among the clouds or from above them there are none, so it is no sky for a flight up there.
+- **From where.** As it is here it draws clouds over the horizon only: seen from among the clouds or from above them there are none. For that see below.
 - **Wind.** `windAngleDeg` is where the wind comes from, up there: degrees from +x towards +z. When it turns, the clouds go on from where they are and lean after it slowly, so the sky then depends on how it got there; under a steady wind a time is always the same sky. The wind of the first frame gives the high ice its grain. (The light kind below is told where it blows to.)
+
+## Among the clouds, and over them
+
+For a flight, a mountain or a camera on a drone: `anywhere: true`. The clouds then stand in the scene, before, round and behind what you have drawn, and look right from the ground, from inside and from above. (With the domes only.)
+
+```js
+import * as THREE from "three/webgpu";
+import { mix, normalWorld, pass, positionWorld, uniform, vec3 } from "three/tsl";
+import { computeSunDirection, createVolumetricSky } from "webgpu-clouds";
+
+const renderer = new THREE.WebGPURenderer();
+await renderer.init();
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.setSize(innerWidth, innerHeight);
+document.body.style.margin = "0";
+document.body.append(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 1, 100000);
+camera.position.set(0, 4600, 0);
+camera.lookAt(0, 3400, -8000);
+
+const sky = createVolumetricSky({ anywhere: true });
+scene.add(sky.mesh); // what is behind the clouds: the air, the sun and the land under them
+
+// A peak that stands in the clouds.
+const sun = computeSunDirection(25, 140), towards = uniform(new THREE.Vector3(...sun));
+const rock = new THREE.MeshBasicNodeMaterial();
+const lit = sky.transmission(positionWorld).mul(normalWorld.dot(towards).max(0)).mul(2.4).add(vec3(0.3, 0.38, 0.5));
+rock.colorNode = mix(vec3(0.17, 0.16, 0.15), vec3(0.8, 0.83, 0.88), positionWorld.y.smoothstep(2200, 2900)).mul(lit);
+const peak = new THREE.Mesh(new THREE.ConeGeometry(4200, 4000, 7), rock);
+peak.position.set(1500, 2000, -9000);
+scene.add(peak);
+
+const frame = pass(scene, camera);
+const pipeline = new THREE.RenderPipeline(renderer);
+pipeline.outputNode = sky.over(frame.getTextureNode("output"), frame.getTextureNode("depth"));
+
+renderer.setAnimationLoop((ms) => {
+  camera.position.z = -ms * 0.08;
+  sky.update(renderer, camera, { time: ms / 1000, sun, coverage: 0.7 });
+  pipeline.render();
+});
+```
+
+- **Heights** are metres over the sea: the clouds' bases lie at 1800 m, their highest tops at 4500 m and the thin ice at 9200 m. `eye` in `frame` moves the whole sky under your scene, if its ground lies elsewhere. Clouds are drawn up to 120 km from the eye, thinning out from 60 km, so the highest one should look from is some 12 km.
+- **Under the horizon** `sky.mesh` has a plain at sea level in the colour `land`, with the clouds' shadow on it. It comes in between 300 and 1500 m of height: nearer the ground, draw land of your own.
+- **`over(color, depth, { camera })`** goes first in your chain of effects, before bloom and tone mapping. It finds the camera of a `pass()` by itself; it has to be a perspective one. Depth may be the usual, reversed or logarithmic, with one or four samples a dot. What glass or water you have drawn without depth, the clouds behind it are drawn over.
+- **Several cameras**, as for a split screen: call `over` once for each. Each gathers a picture of its own and costs as much as the first. `dispose()` of one that you no longer show. `update` is still called once a frame, with the main camera: the air's colour is made for its height and the clouds' shadow for 22 km round it, so the others should be near it, above all in height. In a headset the scene stays as it is, without clouds.
+- **Far things** need a haze of their own, or they look nearer than the clouds beside them. `sky.air(direction)` is its colour: `mix(lit, sky.air(direction), float(1).sub(distance.mul(-0.00002).exp()))`. (`sky.color(direction)` has the clouds in it, for what mirrors them.)
+- **Cost.** 1.4 to 3.2 ms of the graphics card a frame for each camera, at 1920 × 1080 on an Apple M3 Max: most inside a cloud or right under one. Just at the base of a closed deck, in a band some 60 m high, it goes up to 7 ms. From the ground that is a quarter to a third more than the usual sky.
+
+`pnpm lab:clouds` has a range of mountains to fly through at <http://localhost:5179/lab/flight.html>.
 
 ## A light one, for a game
 

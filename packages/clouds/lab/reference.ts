@@ -9,8 +9,9 @@
 // One liberty: throw by throw a droplet's narrow forward peak is drawn out, from some 3 degrees to some 9 at the fourth, when the sun is asked
 // for, or single paths would be white dots. That spreads the glow of thin cloud close round the sun a little; everywhere else it is the same.
 
-import { DOMES_FORM } from "../src/forms/domes.ts";
+import { DOMES_ANYWHERE, DOMES_FORM } from "../src/forms/domes.ts";
 import { TOWERS_FORM } from "../src/forms/towers.ts";
+import { HAZE_WGSL } from "../src/sky/anywhere.ts";
 import { rayHeadWgsl } from "../src/sky/march.ts";
 import type { SkyInsides } from "../src/sky/sky.ts";
 
@@ -23,7 +24,27 @@ export const PEAKS = [DROPLET.gPeak, 0.985, 0.97, 0.95] as const;
 /** How many squares off a cloud is looked for. A square that has found none so far knows only that it is farther than that. */
 const LOOKED = 24;
 
-const referenceWgsl = (domes: boolean) => /* wgsl */ `${rayHeadWgsl(domes ? DOMES_FORM : TOWERS_FORM)}
+type Kind = "domes" | "towers" | "anywhere";
+/** What a sky for an eye anywhere has besides: the ground's table of the sky, and the air before a cloud. */
+const ANYWHERE_WGSL = /* wgsl */ `
+@group(0) @binding(17) var groundViewTex: texture_2d<f32>;
+${HAZE_WGSL.replace("HAZE", DOMES_ANYWHERE.haze)}
+fn rise() { aloft = smoothstep(300.0, 1500.0, extra.e[13].w); }
+fn openAir(w: vec3f) -> vec3f { return max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3f(w.x, mix(max(w.y, 0.004), w.y, aloft), w.z))), 0.0).rgb, vec3f(0.0)); }
+/** Of all the air's light that way, what comes from before a place. */
+fn airBefore(w: vec3f, seen: vec3f, ground: f32) -> vec3f {
+  var share = vec3f(1.0) - seen;
+  if (ground < NONE && aloft > 0.0) { share = mix(share, min(vec3f(1.0), share / max(vec3f(1.0) - clear(extra.e[13].w, ground, 0.0), vec3f(1e-4))), aloft); }
+  return openAir(w) * share;
+}
+/** What stands behind the clouds: open sky, or land of one brightness (it is not the clouds', but both pictures need the same). */
+fn behind(w: vec3f) -> vec3f {
+  let ground = toGround(vec3f(0.0, extra.e[13].w, 0.0), w);
+  if (ground >= NONE) { return openAir(w); }
+  return openAir(w) + extra.e[10].xyz * 0.9 * clear(extra.e[13].w, ground, 0.0) * aloft;
+}
+`;
+const referenceWgsl = (kind: Kind) => /* wgsl */ `${rayHeadWgsl(form(kind))}
 struct Ask { size: vec2u, row: u32, rows: u32, seed: u32, turn: u32, most: u32, trial: u32 };
 @group(0) @binding(12) var<uniform> ask: Ask;
 @group(0) @binding(13) var<storage, read_write> sums: array<vec4f>;
@@ -34,7 +55,7 @@ struct Ask { size: vec2u, row: u32, rows: u32, seed: u32, turn: u32, most: u32, 
 const GRID: i32 = ${GRID};
 const CELL: f32 = ${CELL}.0;
 const EDGE: f32 = ${(GRID / 2 - 2) * CELL}.0;
-const DEEP: f32 = ${form(domes).top} - CLOUD_BOT;
+const DEEP: f32 = ${form(kind).top} - CLOUD_BOT;
 const NONE: f32 = 1.0e9;
 const SLAB: f32 = 300.0;
 
@@ -46,23 +67,24 @@ fn roll() -> f32 {
 }
 
 /** Height over the clouds' base of a place given from the eye's foot: x, metres over the sea, z. */
-fn over(l: vec3f) -> f32 { return l.y + dot(l.xz, l.xz) / (2.0 * R_EARTH) - CLOUD_BOT; }
+${kind === "anywhere" ? ANYWHERE_WGSL : "fn over(l: vec3f) -> f32 { return l.y + dot(l.xz, l.xz) / (2.0 * R_EARTH) - CLOUD_BOT; }\nfn rise() {}"}
 fn solid(l: vec3f, high: f32) -> f32 {
   if (ask.trial == 3u) { return select(0.0, 1.0, high > 0.0 && high < SLAB); }
   if (high <= 0.0 || high >= DEEP) { return 0.0; }
-  return cloudExact(l + vec3f(0.0, R_EARTH, 0.0), high);
+  return cloudExact(l${kind === "anywhere" ? "" : " + vec3f(0.0, R_EARTH, 0.0)"}, high);
 }
 
 // ------------------------------------------------------------------ where there may be cloud
 @compute @workgroup_size(8, 8)
 fn gridFill(@builtin(global_invocation_id) id: vec3u) {
+  rise();
   var top = -1.0;
   for (var i = 0; i < 9; i++) {
     let at = (vec2f(id.xy) - f32(GRID / 2) + (vec2f(f32(i % 3), f32(i / 3)) + 0.5) / 3.0) * CELL;
     for (var h = DEEP; h > top; h -= 75.0) {
       let high = max(h, 5.0);
       let y = high + CLOUD_BOT - dot(at, at) / (2.0 * R_EARTH);
-      if (cloudMaybe(vec3f(at.x, y + R_EARTH, at.y), high)) { top = high; break; }
+      if (cloudMaybe(vec3f(at.x, y${kind === "anywhere" ? "" : " + R_EARTH"}, at.y), high)) { top = high; break; }
     }
   }
   if (ask.trial == 3u) { top = SLAB; }
@@ -157,7 +179,7 @@ fn sunAt(l: vec3f) -> vec3f {
 fn skyAt(w: vec3f) -> vec3f {
   if (ask.trial == 1u) { return vec3f(1.0); }
   if (ask.trial == 3u) { return vec3f(0.0); }
-  return max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3f(w.x, max(w.y, 0.004), w.z))), 0.0).rgb, vec3f(0.0));
+  return max(textureSampleLevel(${kind === "anywhere" ? "groundViewTex" : "skyViewLutTex"}, skyViewSampler, skyViewUV(normalize(vec3f(w.x, max(w.y, 0.004), w.z))), 0.0).rgb, vec3f(0.0));
 }
 fn toGround(o: vec3f, w: vec3f) -> f32 {
   let a = dot(w.xz, w.xz) / (2.0 * R_EARTH);
@@ -190,7 +212,7 @@ fn follow(o0: vec3f, w0: vec3f) -> vec4f {
       continue;
     }
     if (ask.trial == 2u) { return vec4f(1.0); }
-    if (ground < NONE) {
+${kind === "anywhere" ? "    if (i == 0u && ask.trial == 0u) { return vec4f(behind(w0), 1.0); }\n" : ""}    if (ground < NONE) {
       o += w * ground;
       o.y += 0.5;
       if (ask.trial == 3u) { break; }
@@ -205,7 +227,9 @@ fn follow(o0: vec3f, w0: vec3f) -> vec4f {
   }
   if (first < 0.0) { return vec4f(light, 1.0); }
   if (ask.trial != 0u) { return vec4f(light, 0.0); }
-  return vec4f(mix(skyAt(w0), light, exp(-first * ${form(domes).haze})), 0.0);
+${kind === "anywhere" ? `  let there = o0 + w0 * first;
+  let seen = clear(o0.y, first, over(there) + CLOUD_BOT);
+  return vec4f(light * seen + airBefore(w0, seen, toGround(o0, w0)), 0.0);` : `  return vec4f(mix(skyAt(w0), light, exp(-first * ${form(kind).haze})), 0.0);`}
 }
 
 fn wayOf(uv: vec2f) -> vec3f {
@@ -217,6 +241,7 @@ fn wayOf(uv: vec2f) -> vec3f {
 fn paths(@builtin(global_invocation_id) id: vec3u) {
   let px = vec2u(id.x, id.y + ask.row);
   if (px.x >= ask.size.x || px.y >= ask.size.y || id.y >= ask.rows) { return; }
+  rise();
   dice = (px.y * ask.size.x + px.x) * 1664525u + ask.turn * 22695477u + ask.seed * 1103515245u + 12345u;
   for (var i = 0; i < 3; i++) { _ = roll(); }
   let rd = wayOf((vec2f(px) + vec2f(roll(), roll())) / vec2f(ask.size));
@@ -230,9 +255,11 @@ fn paths(@builtin(global_invocation_id) id: vec3u) {
     let tSunGround = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + 0.05, max(uni.u[7].y, 0.01)), 0.0).rgb;
     let p0 = min(hgDrainePhase(cosTheta, 1.0) * (4.0 * PI), 9.0) + 0.24 * min(hgPhaseNorm(cosTheta, 0.88), 16.0);
     let sunIllum = extra.e[7].z;
-    let horizSkyCol = textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3<f32>(uni.u[7].x * 0.35, 0.055, uni.u[7].z * 0.35))), 0.0).rgb;
+    let eyeHigh = extra.e[13].w;
+    let lim = NONE;
+    let horizSkyCol = textureSampleLevel(${kind === "anywhere" ? "groundViewTex" : "skyViewLutTex"}, skyViewSampler, skyViewUV(normalize(vec3<f32>(uni.u[7].x * 0.35, 0.055, uni.u[7].z * 0.35))), 0.0).rgb;
     let sunDisc = (sunFace(rd, 0.0) + sunGlow(rd)) * select(0.0, 1.0, toGround(vec3f(0.0, extra.e[13].w, 0.0), rd) >= NONE);
-${form(domes).veil}
+${form(kind).veil}
     out = vec4f((got.rgb + sunDisc * effTrans) * cirrusTrans + cirrusHdr, effTrans * cirrusTrans);
   }
   // Two halves, so that the picture's own grain can be told.
@@ -244,15 +271,16 @@ ${form(domes).veil}
 fn straight(@builtin(global_invocation_id) id: vec3u) {
   let px = vec2u(id.x, id.y + ask.row);
   if (px.x >= ask.size.x || px.y >= ask.size.y || id.y >= ask.rows) { return; }
+  rise();
   let w = wayOf((vec2f(px) + 0.5) / vec2f(ask.size));
   let o = vec3f(0.0, extra.e[13].w, 0.0);
   var tau = 0.0;
-  if (w.y > 0.02) {
-    var t = (CLOUD_BOT - o.y) / (w.y + 0.02);
+  if (w.y > 0.02 || (o.y > CLOUD_BOT + DEEP && w.y < -0.1)) {
+    var t = select(max(CLOUD_BOT - o.y, 0.0) / (w.y + 0.02), (CLOUD_BOT + DEEP - o.y) / w.y, w.y < 0.0);
     for (var i = 0; i < 40000; i++) {
       let l = o + w * t;
       let high = over(l);
-      if (high > DEEP || max(abs(l.x), abs(l.z)) > EDGE || tau > 12.0) { break; }
+      if ((high > DEEP && w.y > 0.0) || (high < 0.0 && w.y < 0.0) || max(abs(l.x), abs(l.z)) > EDGE || tau > 12.0) { break; }
       tau += solid(l, high) * ${"SIGMA"} * 4.0;
       t += 4.0;
     }
@@ -264,10 +292,16 @@ fn straight(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(8, 4)
 fn take(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= ask.size.x || id.y >= ask.size.y) { return; }
-  sums[(id.y * ask.size.x + id.x) * 2u] = textureLoad(pictureTex, vec2i(id.xy), 0);
+  var out = textureLoad(pictureTex, vec2i(id.xy), 0);
+${kind === "anywhere" ? `  // (Of such a sky the picture has the clouds alone.)
+  rise();
+  let w = wayOf((vec2f(id.xy) + 0.5) / vec2f(ask.size));
+  let sun = (sunFace(w, 0.0) + sunGlow(w)) * select(0.0, 1.0, toGround(vec3f(0.0, extra.e[13].w, 0.0), w) >= NONE);
+  out = vec4f(out.rgb + (behind(w) + sun) * out.a, out.a);` : ""}
+  sums[(id.y * ask.size.x + id.x) * 2u] = out;
 }
 `;
-const form = (domes: boolean) => (domes ? DOMES_FORM : TOWERS_FORM);
+const form = (kind: Kind) => ({ domes: DOMES_FORM, towers: TOWERS_FORM, anywhere: DOMES_ANYWHERE })[kind];
 
 export interface Reference {
   /** Light, and how much of the sky is seen: four numbers a dot, row by row from the top. */
@@ -282,7 +316,7 @@ export type Trial = 0 | 1 | 2 | 3;
 
 /** Follows light through the clouds of a sky that has just drawn a frame of `width` by `height`. */
 export async function createReference(inside: SkyInsides, width: number, height: number) {
-  const { device } = inside, module = device.createShaderModule({ code: referenceWgsl(inside.domes) });
+  const { device } = inside, module = device.createShaderModule({ code: referenceWgsl(inside.shared ? "anywhere" : inside.domes ? "domes" : "towers") });
   const faults = (await module.getCompilationInfo()).messages.filter((m) => m.type === "error");
   if (faults.length) throw new Error(faults.slice(0, 4).map((m) => `${m.lineNum}: ${m.message}`).join("\n"));
   const made: { destroy(): void }[] = [], buffer = (size: number, usage: number) => { const b = device.createBuffer({ size, usage }); made.push(b); return b; };
@@ -295,10 +329,12 @@ export async function createReference(inside: SkyInsides, width: number, height:
     ? { gridFill: [0, 1, 2, 5, 9, 12, 14], gridSpread: [12, 14, 15], paths: [0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], straight: [0, 1, 2, 3, 5, 9, 12, 13], take: [12, 13, 16] }
     : { gridFill: [0, 1, 5, 9, 12, 14], gridSpread: [12, 14, 15], paths: [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14], straight: [0, 1, 2, 3, 4, 5, 9, 12, 13], take: [12, 13, 16] };
   if (inside.domes) wants.gridFill = [0, 1, 5, 9, 12, 14];
-  const run = async (step: string, numbers: { row?: number; rows?: number; seed?: number; turn?: number; most?: number; trial?: Trial }, groups: [number, number], from = 0) => {
+  if (inside.shared) { wants.paths.push(17); wants.take = [0, 1, 6, 7, 10, 11, 12, 13, 16]; }
+  const run = async (step: string, numbers: { row?: number; rows?: number; seed?: number; turn?: number; most?: number; trial?: Trial; picture?: GPUTexture }, groups: [number, number], from = 0) => {
     const p = await pipe(step), all: Record<number, GPUBindingResource> = {
-      ...inside.bindings(), 12: { buffer: ask }, 13: { buffer: sums }, 14: { buffer: grids[from] }, 15: { buffer: grids[1 - from] }, 16: inside.picture().createView(),
+      ...inside.bindings(), 12: { buffer: ask }, 13: { buffer: sums }, 14: { buffer: grids[from] }, 15: { buffer: grids[1 - from] }, 16: (numbers.picture ?? inside.picture()).createView(),
     };
+    if (inside.shared) all[17] = inside.shared.maps[13];
     device.queue.writeBuffer(ask, 0, new Uint32Array([width, height, numbers.row ?? 0, numbers.rows ?? height, numbers.seed ?? 1, numbers.turn ?? 0, numbers.most ?? 1, numbers.trial ?? 0]));
     const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
     pass.setPipeline(p);
@@ -348,9 +384,10 @@ export async function createReference(inside: SkyInsides, width: number, height:
       for (let row = 0; row < height; row += 20) { await run("straight", { row, rows: 20, trial }, [wide, 5]); await device.queue.onSubmittedWorkDone(); }
       return (await read()).filter((_, i) => i % 8 < 4);
     },
-    async quick(): Promise<Float32Array> {
+    /** `picture`: another than the one last drawn. */
+    async quick(picture?: GPUTexture): Promise<Float32Array> {
       empty();
-      await run("take", {}, [wide, Math.ceil(height / 4)]);
+      await run("take", { picture }, [wide, Math.ceil(height / 4)]);
       return (await read()).filter((_, i) => i % 8 < 4);
     },
     dispose() { for (const m of made) m.destroy(); },

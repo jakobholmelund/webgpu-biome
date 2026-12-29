@@ -18,7 +18,7 @@ page.on("Runtime.exceptionThrown", (p) => { bad++; console.log((p.exceptionDetai
 try {
   for (const view of views) {
     const [name, ask] = view.split("?");
-    await page.send("Page.navigate", { url: `${vite.resolvedUrls.local[0]}lab/?still&${ask}` });
+    await page.send("Page.navigate", { url: `${vite.resolvedUrls.local[0]}lab/${ask.startsWith("flight") ? "flight.html" : ""}?still&${ask}` });
     let ready = false;
     for (let i = 0; i < 300 && !ready; i++) {
       const { result } = await page.send("Runtime.evaluate", { expression: "window.ready === true || (!!document.querySelector('vite-error-overlay') && 'broken')" }).catch(() => ({ result: {} }));

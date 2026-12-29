@@ -14,7 +14,8 @@ test("the library stands on three.js alone", () => {
 
 test("both skies can be had, and every shader is a whole one", () => {
   for (const name of ["createVolumetricSky", "createCloudLayer", "computeSunDirection", "mixSkyAir"] as const) assert.equal(typeof clouds[name], "function");
-  for (const [name, text] of Object.entries(shaders)) {
+  const round = ([1, 4] as const).flatMap((n) => [[`rays, ${n}`, shaders.DOMES_ANYWHERE_WGSL(n)], [`gathering, ${n}`, shaders.DOMES_GATHER_WGSL(n)]]);
+  for (const [name, text] of [...Object.entries(shaders), ...round]) {
     if (typeof text !== "string") continue;
     const code = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "");
     assert.doesNotMatch(code, /undefined|NaN|\[object|\$\{/, name);

@@ -5,7 +5,8 @@ import * as THREE from "three/webgpu";
 import { texture, uv, vec2, vec3, vec4 } from "three/tsl";
 import { CLEAR_DAY, SKY_HDR_GAIN, type VolumetricSkyFrame, createVolumetricSky } from "../src/index.ts";
 import { getBayerOffset2x2 } from "../src/sky/march.ts";
-import { insidesOf } from "../src/sky/sky.ts";
+import { SkyView } from "../src/sky/over.ts";
+import { type SkyInsides, insidesOf } from "../src/sky/sky.ts";
 import { createReference } from "./reference.ts";
 
 export interface View {
@@ -44,9 +45,20 @@ export const MORE: View[] = [
   { name: "thick", says: "very thick clouds under a high sun", sun: 75, side: 120, pitch: 25, cover: 0.55, density: 3 },
   { name: "far", says: "another place in the same sky", sun: 50, side: 110, pitch: 24, cover: 0.55, time: 4000 },
 ];
+/** For the sky for an eye anywhere alone (`--high`): from over the clouds and from inside them. None of these has been fitted to. */
+export const HIGH: View[] = [
+  { name: "lowabove", says: "their tops under a low sun", sun: 9, side: 80, pitch: -20, cover: 0.55, eye: 6000 },
+  { name: "flying", says: "from 11 km, as from an airliner", sun: 50, side: 120, pitch: -28, cover: 0.6, eye: 11000 },
+  { name: "facing", says: "over them, towards the sun", sun: 25, side: 15, pitch: -22, cover: 0.6, eye: 5600 },
+  { name: "down", says: "straight down on them", sun: 45, side: 60, pitch: -80, cover: 0.6, eye: 7000 },
+  { name: "beside", says: "among them, looking up at a tower's side", sun: 40, side: 110, pitch: 14, cover: 0.6, eye: 2700, time: 900 },
+  { name: "base", says: "at the clouds' own base, level, under a closed sky", sun: 45, side: 60, pitch: 6, cover: 0.8, eye: 1810 },
+  { name: "climb", says: "up through the base, between clouds", sun: 45, side: 60, pitch: 4, cover: 0.55, eye: 1840 },
+  { name: "inside", says: "in the middle of one", sun: 45, side: 60, pitch: 20, cover: 0.86, eye: 2300 },
+];
 /** The exact way has the whole sun; the sky draws with a share of it (SUN_SHARE_WGSL). */
 const ALL_OF_IT = 1 / 0.54;
-const ALL = [...VIEWS, ...MORE];
+const ALL = [...VIEWS, ...MORE, ...HIGH];
 
 const canvas = document.createElement("canvas"), renderer = new THREE.WebGPURenderer({ canvas, antialias: false });
 await renderer.init();
@@ -55,15 +67,34 @@ renderer.toneMapping = THREE.AgXToneMapping;
 const device = (renderer.backend as unknown as { device: GPUDevice }).device, faults: string[] = [];
 device.addEventListener("uncapturederror", (e) => faults.push((e as GPUUncapturedErrorEvent).error.message));
 
+/** `?anywhere`: the same views by the sky for an eye anywhere. */
+const ANYWHERE = new URLSearchParams(location.search).has("anywhere");
 const STEPS = 96, STEADY = 64;
 function setUp(view: View, wide: number, high: number) {
   renderer.setSize(wide, high, false);
-  const sky = createVolumetricSky({ form: view.form ?? "domes", steps: STEPS }), camera = new THREE.PerspectiveCamera(view.fov ?? 58, wide / high, 0.5, 40000);
+  const sky = createVolumetricSky({ form: view.form ?? "domes", steps: STEPS, anywhere: ANYWHERE }), camera = new THREE.PerspectiveCamera(view.fov ?? 58, wide / high, 0.5, 40000);
   camera.rotation.set(THREE.MathUtils.degToRad(view.pitch), 0, 0, "YXZ");
   const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - view.sun), THREE.MathUtils.degToRad(180 - view.side));
   const eye = [4000, view.eye ?? 14, -2500];
-  const frame = (more: Partial<VolumetricSkyFrame> = {}) => sky.update(renderer, camera, { time: view.time ?? 60, sun: [sun.x, sun.y, sun.z], coverage: view.cover, density: view.density, cloudLight: ALL_OF_IT, air: view.land ? { ...CLEAR_DAY, groundAlbedo: view.land } : CLEAR_DAY, eye: eye as [number, number, number], ...more });
-  return { sky, camera, frame, eye };
+  let own: SkyView | null = null, empty: GPUTexture | null = null;
+  const inside = (): SkyInsides => {
+    const all = insidesOf.get(sky)!;
+    return own ? { ...all, bindings: () => ({ ...all.shared!.maps, 0: { buffer: own!.buffers[0] }, 1: { buffer: own!.buffers[1] } }), picture: () => own!.picture!, fresh: () => own!.fresh! } : all;
+  };
+  /** Nothing stands before the clouds. */
+  const look = () => {
+    const { shared } = insidesOf.get(sky)!;
+    if (!empty) {
+      empty = device.createTexture({ size: [wide, high], format: "depth32float", usage: 0x10 | 0x4 });
+      const enc = device.createCommandEncoder();
+      enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: empty.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" } }).end();
+      device.queue.submit([enc.finish()]);
+    }
+    (own ??= new SkyView(shared!)).draw(camera, { texture: empty, kind: "usual" });
+  };
+  const frame = (more: Partial<VolumetricSkyFrame> = {}) => { draw(more); if (ANYWHERE) look(); };
+  const draw = (more: Partial<VolumetricSkyFrame>) => sky.update(renderer, camera, { time: view.time ?? 60, sun: [sun.x, sun.y, sun.z], coverage: view.cover, density: view.density, cloudLight: ALL_OF_IT, air: view.land ? { ...CLEAR_DAY, groundAlbedo: view.land } : CLEAR_DAY, eye: eye as [number, number, number], ...more });
+  return { sky, camera, frame, eye, inside, end: () => { sky.dispose(); empty?.destroy(); } };
 }
 const settled = (frame: () => void, frames = STEADY) => { for (let i = 0; i < frames; i++) frame(); return device.queue.onSubmittedWorkDone(); };
 
@@ -103,12 +134,15 @@ function apart(a: ArrayLike<number>, b: ArrayLike<number>, counts?: Uint8Array) 
   for (let i = 0; i < a.length; i += 4) { if (counts && !counts[i / 4]) continue; oklab(a, i, A); oklab(b, i, B); sum += Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]); n++; }
   return (sum / Math.max(n, 1)) * 100;
 }
+const stillAmong = (eye: number, up: number) => { const d = 63000, high = eye + up * d + (d * d) / (2 * 6371000) - 1800; for (let s = 5000; s <= d; s += 1000) if (up < 0 && eye + up * s + (s * s) / (2 * 6371000) < 0) return false; return up < 0 ? high > 0 : high < 2700; };
 /** Bare land is the scene's to draw, not the sky's: every dot counts but those where one looks down on it with next to no cloud between. */
 function sky(view: View, exact: Float32Array, wide: number, high: number) {
   const counts = new Uint8Array(wide * high).fill(1), t = Math.tan(THREE.MathUtils.degToRad((view.fov ?? 58) / 2)), p = THREE.MathUtils.degToRad(view.pitch), dip = Math.sqrt((2 * (view.eye ?? 14)) / 6371000);
   for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
     const u = (1 - (2 * (y + 0.5)) / high) * t, r = (((x + 0.5) / wide) * 2 - 1) * t * (wide / high), up = (Math.sin(p) + u * Math.cos(p)) / Math.hypot(1, u, r);
     if (up < 0.002 - dip && exact[(y * wide + x) * 4 + 3] > 0.95) counts[y * wide + x] = 0;
+    // (The exact way knows of no clouds beyond 63 km: from high up a ray that is still among them there says nothing.)
+    if ((view.eye ?? 0) > 1500 && stillAmong(view.eye!, up)) counts[y * wide + x] = 0;
   }
   return counts;
 }
@@ -142,7 +176,7 @@ const GOING: Record<string, Going> = {
   tilt: { tilt: (at) => -6.44 * at }, // (By a dot a frame, at 540 dots.)
 };
 /** The picture the gathering is after: every dot drawn by a ray of its own, `turns` times over with another start, and nothing taken from an earlier moment. */
-async function truth(view: View, frame: (more?: Partial<VolumetricSkyFrame>) => void, own: ReturnType<typeof createVolumetricSky>, more: Partial<VolumetricSkyFrame>, wide: number, high: number, turns = 64) {
+async function truth(frame: (more?: Partial<VolumetricSkyFrame>) => void, inside: () => SkyInsides, more: Partial<VolumetricSkyFrame>, wide: number, high: number, turns = 64) {
   const sum = device.createBuffer({ size: wide * high * 16, usage: 0x80 | 0x4 }), back = device.createBuffer({ size: wide * high * 16, usage: 0x1 | 0x8 }), where = device.createBuffer({ size: 16, usage: 0x40 | 0x8 });
   const pipe = device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code: `
 @group(0) @binding(0) var fresh: texture_2d<f32>;
@@ -157,11 +191,26 @@ async function truth(view: View, frame: (more?: Partial<VolumetricSkyFrame>) => 
     device.queue.writeBuffer(where, 0, new Uint32Array([...getBayerOffset2x2(i), 0, 0]));
     const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
     pass.setPipeline(pipe);
-    pass.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: insidesOf.get(own)!.fresh().createView() }, { binding: 1, resource: { buffer: sum } }, { binding: 2, resource: { buffer: where } }] }));
+    pass.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: inside().fresh().createView() }, { binding: 1, resource: { buffer: sum } }, { binding: 2, resource: { buffer: where } }] }));
     pass.dispatchWorkgroups(Math.ceil(wide / 16), Math.ceil(high / 16));
     pass.end();
     device.queue.submit([enc.finish()]);
     if (i % 16 === 15) await device.queue.onSubmittedWorkDone();
+  }
+  if (ANYWHERE) {
+    // (Rays of such a sky have the clouds alone: what stands behind is put to them as it is to the picture.)
+    const map = device.createTexture({ size: [wide, high], format: "rgba32float", usage: 0x2 | 0x4 }), whole = await createReference(inside(), wide, high);
+    const row = Math.ceil((wide * 16) / 256) * 256;
+    if (row !== wide * 16) throw new Error("a width of 16 dots' measure, please");
+    const read = device.createBuffer({ size: wide * high * 16, usage: 0x1 | 0x8 }), e2 = device.createCommandEncoder();
+    e2.copyBufferToBuffer(sum, 0, read, 0, wide * high * 16);
+    device.queue.submit([e2.finish()]);
+    await read.mapAsync(1);
+    const mean = new Float32Array(read.getMappedRange().slice(0)).map((v) => v / turns);
+    device.queue.writeTexture({ texture: map }, mean, { bytesPerRow: row }, [wide, high]);
+    const out = await whole.quick(map);
+    whole.dispose(); map.destroy(); read.destroy(); sum.destroy(); back.destroy(); where.destroy();
+    return out;
   }
   const enc = device.createCommandEncoder();
   enc.copyBufferToBuffer(sum, 0, back, 0, wide * high * 16);
@@ -189,13 +238,12 @@ function kept(drawn: Float32Array, real: Float32Array) {
 }
 
 const yard = {
-  going: Object.keys(GOING),
-  names: VIEWS.map((v) => v.name), more: MORE.map((v) => v.name), views: ALL,
+  names: VIEWS.filter((v) => !ANYWHERE || v.form !== "towers").map((v) => v.name), more: MORE.map((v) => v.name), high: HIGH.map((v) => v.name), views: ALL,
   /** The error of one view. `known`: the slow picture of an earlier run, where the clouds' shape has not changed since. */
   async measure(name: string, { wide = 640, high = 360, paths = 512, seconds: long = 120, known = "" } = {}) {
-    const view = ALL.find((v) => v.name === name)!, { sky: own, frame } = setUp(view, wide, high);
+    const view = ALL.find((v) => v.name === name)!, { frame, inside, end } = setUp(view, wide, high);
     await settled(frame);
-    const reference = await createReference(insidesOf.get(own)!, wide, high), quick = await reference.quick();
+    const reference = await createReference(inside(), wide, high), quick = await reference.quick();
     let exact: Float32Array, grain = 0, seconds = 0, done = 0, counts: Uint8Array;
     if (known) { exact = unpacked(known); counts = sky(view, exact, wide, high); }
     else {
@@ -207,7 +255,7 @@ const yard = {
     const a = await shown(quick, wide, high), b = await shown(exact, wide, high);
     const cloudy = counts.map((c, i) => (c && Math.min(quick[i * 4 + 3], exact[i * 4 + 3]) < 0.95 ? 1 : 0));
     const out = { name, error: apart(a.dots, b.dots, counts), cloudy: apart(a.dots, b.dots, cloudy), grain, seconds, paths: done, ...between(quick, exact, counts), quick: a.png, exact: b.png, ...(known ? {} : { known: packed(exact) }), faults: faults.splice(0) };
-    reference.dispose(); own.dispose();
+    reference.dispose(); end();
     return out;
   },
   /** What each pass takes at 1920 by 1080, in ms: the middle of many frames, by the card's own clock. */
@@ -272,11 +320,11 @@ const yard = {
     for (let i = frames - 1; i >= 0; i--) {
       run.frame(at(i / 60));
       if (i % 16 === 0) await device.queue.onSubmittedWorkDone();
-      if (i < 3) { seen ??= await createReference(insidesOf.get(run.sky)!, wide, high); last = await shown(await seen.quick(), wide, high); tail.unshift(lights(last.dots)); }
+      if (i < 3) { seen ??= await createReference(run.inside(), wide, high); last = await shown(await seen.quick(), wide, high); tail.unshift(lights(last.dots)); }
     }
     // The true pictures of the last three moments. (Each under a sky of its own, or the wind would have blown through all it was asked.)
     const real: Awaited<ReturnType<typeof shown>>[] = [];
-    for (let i = 0; i < 3; i++) { const own = setUp(view, wide, high); real.push(await shown(await truth(view, own.frame, own.sky, at(i / 60, own.camera), wide, high), wide, high)); own.sky.dispose(); }
+    for (let i = 0; i < 3; i++) { const own = setUp(view, wide, high); real.push(await shown(await truth(own.frame, own.inside, at(i / 60, own.camera), wide, high), wide, high)); own.sky.dispose(); }
     // (Trembling: what a dot does against the mean of the frames before and after it, less what it does in truth.)
     const true3 = real.map((r) => lights(r.dots)), leaps = (l: Float32Array[], i: number) => l[1][i] - (l[0][i] + l[2][i]) / 2;
     let shake = 0;

@@ -43,17 +43,15 @@ import { BAKE_WEATHER_2D_WGSL } from "../forms/towers.ts";
 import { GPU_BUF, GPU_STAGE, GPU_TEX } from "../gpu.ts";
 import { clampRange } from "../num.ts";
 import { CLOUD_RAYMARCH_WGSL, DOMES_RAYMARCH_WGSL, TEMPORAL_RESOLVE_WGSL, getBayerOffset2x2 } from "./march.ts";
+import { createBackground } from "./background.ts";
+import { LEAST_BLUE, SKY_HDR_GAIN } from "./measure.ts";
+import { type SkyMoment, SkyOver, type SkyShared, cameraOf, since, smoothly } from "./over.ts";
 import { FLUID_PLUME_3D_WGSL } from "../forms/plumes.ts";
 import { BEER_SHADOW_MAP_WGSL, DOMES_SHADOW_MAP_WGSL, FILTER_BEER_SHADOW_WGSL, computeBeerShadowBasis } from "./shadow.ts";
 
 type Vec3 = THREE.Node<"vec3">;
 
-/** What the sky's own light (about 12 at its brightest) is multiplied by for a three.js scene with a sun of about 3. */
-export const SKY_HDR_GAIN = 0.24;
-/** What the finished sky has everywhere, also before its first frame is there and at night. */
-const LEAST_BLUE = [0.03, 0.06, 0.12] as const;
-/** Farther than this from one frame to the next is a leap, metres. */
-const MOST_GONE_M = 400;
+export { SKY_HDR_GAIN };
 /** Metres a second, up there. */
 const WIND = 14;
 
@@ -63,10 +61,15 @@ export interface VolumetricSkyOptions {
    * - "towers": banks cut out of a slab of noise, tall and quick.
    */
   form?: "domes" | "towers";
-  /** Steps along a ray through the clouds, 28 to 128 (default 64). Fewer cost less, and show grain at the clouds' edges. */
+  /** Steps along a ray through the clouds, 28 to 128 (default 64, with `anywhere` 96). Fewer cost less, and show grain at the clouds' edges. */
   steps?: number;
   /** Of the towers: wears away the small lumps between the banks, 0 (default: all of them stay) to 1. */
   tidy?: number;
+  /**
+   * For an eye that goes up among the clouds and over them, and for clouds round what stands in the scene (default: false, for an eye that
+   * stays under them all). `mesh` is then only what is behind the clouds; they are put over the finished scene by `over`. Of the domes.
+   */
+  anywhere?: boolean;
 }
 
 /** What the sky is like at one frame. All but the time may be left out. */
@@ -82,7 +85,7 @@ export interface VolumetricSkyFrame {
    * of the sky, 0.7 half of it, and from 0.8 on it is closed.
    */
   coverage?: number;
-  /** Of the domes: the colour of the land round about (linear, 0 to 1), which lights them from below. The air's `groundAlbedo` where it is left out. */
+  /** Of the domes: the colour of the land round about (linear, 0 to 1), which lights them from below. With `anywhere` also that of the plain that `mesh` has under the horizon. The air's `groundAlbedo` where it is left out. */
   land?: readonly [number, number, number];
   /** Of the domes: how much of the sun they get, 1 (default) as much as the blue behind them is drawn with. More makes them glare, less gives them more form. */
   cloudLight?: number;
@@ -102,11 +105,11 @@ export interface VolumetricSkyFrame {
   sunOnClouds?: number;
   /** Steps along a ray for this frame, in place of the sky's own. */
   steps?: number;
-  /** The height in dots of the sky's picture, where it need not be the canvas's: clouds are soft, and a smaller one costs less by its square. */
+  /** Not with `anywhere`, where the clouds are as large as the scene they stand in. The height in dots of the sky's picture, where it need not be the canvas's: clouds are soft, and a smaller one costs less by its square. */
   pictureHeight?: number;
 }
 
-/** The picture of the sky as it was last drawn, and the eye it was drawn for. */
+/** The picture of the sky as it was last drawn, and the eye it was drawn for. (With `anywhere` it is the clouds alone, of the first `over`: their light, and in its fourth number what comes through them.) */
 export interface VolumetricSkyPicture {
   readonly hdrTex: THREE.Texture;
   readonly active: boolean;
@@ -131,7 +134,16 @@ export interface VolumetricSky {
   transmission(position: Vec3): THREE.Node<"float">;
   /** For water, or a fog: the sky's colour in a direction, with its clouds where the eye sees them and open sky elsewhere. */
   color(direction: Vec3): Vec3;
+  /** The same without any clouds: for a haze seen from high up, where the clouds stand beside the eye and not over the horizon. */
+  air(direction: Vec3): Vec3;
   picture(): VolumetricSkyPicture;
+  /**
+   * With `anywhere`: the scene with the clouds before, round and behind what stands in it, for a `RenderPipeline`: the first step
+   * after the scene's pass, in linear light, before bloom, anti-aliasing and tone mapping.
+   * `color` and `depth` are what a `pass(scene, camera)` gives; `mesh` belongs in that scene. Each call is an eye of its own, with a
+   * picture that grows clearer over its frames: call it once for each camera, and `dispose()` of what you no longer show.
+   */
+  over(color: THREE.Node<"vec4">, depth: THREE.TextureNode, options?: { /** What the scene was drawn with. Default: the camera of the pass that `depth` comes from. */ camera?: THREE.PerspectiveCamera }): SkyOver;
   /** Once a frame, before the scene is drawn. */
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, frame: VolumetricSkyFrame): void;
   gpuCounts(): { buffers: number; textures: number };
@@ -142,6 +154,8 @@ export interface VolumetricSky {
 export function sampleSkyViewLutTsl(
   skyTexNode: THREE.TextureNode,
   dirNode: THREE.Node<"vec3">,
+  /** Of the table's 108 rows only those from the first to the second. */
+  rows?: readonly [THREE.Node<"float">, THREE.Node<"float">],
 ): THREE.Node<"vec3"> {
   const azim = atan(dirNode.x, dirNode.z);
   const u = fract(add(div(azim, float(Math.PI * 2)), float(0.5)));
@@ -149,7 +163,8 @@ export function sampleSkyViewLutTsl(
   const elev = atan(dirNode.y, horiz);
   const signE = select(elev.greaterThanEqual(float(0)), float(1), float(-1));
   const vRaw = add(float(0.5), mul(mul(float(0.5), signE), sqrt(div(abs(elev), float(Math.PI * 0.5)))));
-  const v = clamp(add(mul(vRaw, float(107 / 108)), float(0.5 / 108)), float(0.005), float(0.995));
+  const at = rows ? (clamp(vRaw, rows[0].div(107), rows[1].div(107)) as unknown as typeof vRaw) : vRaw;
+  const v = clamp(add(mul(at, float(107 / 108)), float(0.5 / 108)), float(0.005), float(0.995));
   const rawRgb = skyTexNode.sample(vec2(u, v)).level(float(0)).rgb;
   return mul(rawRgb, float(SKY_HDR_GAIN));
 }
@@ -164,6 +179,8 @@ export interface SkyInsides {
   picture(): GPUTexture;
   /** What this frame's rays found: half as wide and high, a quarter of the picture's dots. */
   fresh(): GPUTexture;
+  /** Of a sky for an eye anywhere: what its views share. */
+  shared?: SkyShared;
   /** Asked before each pass, with its name: when to write down the time. */
   clock?: (pass: string) => { querySet: GPUQuerySet; beginningOfPassWriteIndex: number; endOfPassWriteIndex: number } | undefined;
 }
@@ -182,7 +199,8 @@ type BackendAccess = {
 
 /** A sky with clouds for the whole screen. It draws with the renderer's own device, from the first `update` on. */
 export function createVolumetricSky(options: VolumetricSkyOptions = {}): VolumetricSky {
-  const domes = options.form !== "towers";
+  const domes = options.form !== "towers", anywhere = options.anywhere === true;
+  if (anywhere && !domes) throw new Error('webgpu-clouds: anywhere is for form "domes".');
   const placeholderHdr = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   placeholderHdr.minFilter = THREE.NearestFilter;
   placeholderHdr.magFilter = THREE.NearestFilter;
@@ -204,7 +222,6 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   skyGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
   skyGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
 
-  const mesh = buildSkyCompositeMesh(skyGeo, placeholderHdr, uSkySize, uSkyGain);
 
   let disposed = false;
   let initialized = false;
@@ -262,6 +279,16 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   let taaBgl: GPUBindGroupLayout | null = null;
   let taaBgs: [GPUBindGroup, GPUBindGroup] | null = null;
 
+  // Of a sky for an eye anywhere: the light of the sky over the ground, which is what lights the clouds however high the eye is.
+  let groundViewTex: GPUTexture | null = null;
+  let groundBuf: GPUBuffer | null = null;
+  let groundBg: GPUBindGroup | null = null;
+  let groundExternal: THREE.ExternalTexture | null = null;
+  let weatherExternal: THREE.ExternalTexture | null = null;
+  let shared: SkyShared | null = null;
+  let lastHeightKey = "";
+  const overs = new Set<SkyOver>();
+
   let bsmExternal: THREE.ExternalTexture | null = null;
   let skyExternal: THREE.ExternalTexture | null = null;
   let transExternal: THREE.ExternalTexture | null = null;
@@ -284,6 +311,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   const bsmOutTex = standIn();
   const skyViewOutTex = standIn();
   const transOutTex = standIn();
+  // (Two maps that begin as the same one stay the same one in a shader of three.js.)
+  const groundOutTex = standIn(), weatherOutTex = standIn();
 
   let fullW = 0;
   let fullH = 0;
@@ -317,11 +346,11 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   };
 
   /** The last frame's, to know what has gone on since. */
-  const last = { eye: [0, 0, 0], blown: [0, 0], seed: 0, clouds: [] as number[], light: [] as number[], key: "" };
+  let last: SkyMoment | null = null;
 
   const uniF32 = new Float32Array(64);
   const extraF32 = new Float32Array(80);
-  const ownSteps = options.steps ?? 64;
+  const ownSteps = options.steps ?? (anywhere ? 96 : 64);
 
   const ensureGpuInit = (dev: GPUDevice) => {
     if (initialized || initFailed || disposed) return;
@@ -515,6 +544,27 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         ],
       });
 
+      if (anywhere) {
+        groundViewTex = dev.createTexture({ label: "sky-skyview-ground", size: [192, 108], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+        groundBuf = dev.createBuffer({ label: "sky-extra-ground", size: 320, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST });
+        textures.push(groundViewTex);
+        buffers.push(groundBuf);
+        groundBg = dev.createBindGroup({
+          layout: sBgl,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf } },
+            { binding: 1, resource: { buffer: groundBuf } },
+            { binding: 2, resource: linClampSampler },
+            { binding: 3, resource: transView },
+            { binding: 4, resource: multiView },
+            { binding: 5, resource: groundViewTex.createView() },
+          ],
+        });
+        groundExternal = smoothly(groundViewTex, THREE.RepeatWrapping);
+        groundExternal.wrapT = THREE.ClampToEdgeWrapping;
+        weatherExternal = smoothly(weatherTex, THREE.RepeatWrapping);
+      }
+
       const bsmBgl = dev.createBindGroupLayout({
         entries: [
           { binding: 0, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
@@ -550,6 +600,14 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       });
       bsmFilterPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [bfBgl] }), compute: { module: bsmFilterMod, entryPoint: "filterBeerShadowMap" } });
       bsmFilterBg = dev.createBindGroup({ layout: bfBgl, entries: [{ binding: 0, resource: bsmRawView }, { binding: 1, resource: bsmView }] });
+
+      if (anywhere) {
+        shared = {
+          device: dev, uni: uniF32, extra: extraF32, moment: { eye: [0, 0, 0], blown: [0, 0], seed: 0, clouds: [], light: [], key: "" }, shift: [0, 0, 0], pipes: new Map(), timed, textures, buffers,
+          maps: { 0: { buffer: uniformBuf }, 1: { buffer: extraBuf }, 2: shapeView, 3: detailView, 5: weatherView, 6: transView, 7: skyVView, 9: linWrapSampler, 10: linClampSampler, 11: skyViewSampler, 13: groundViewTex!.createView() },
+        };
+        return;
+      }
 
       rayBgl = dev.createBindGroupLayout({
         entries: [
@@ -683,24 +741,36 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   const uEye = uniform(new THREE.Vector3()), uAcross = uniform(new THREE.Vector4()), uAlong = uniform(new THREE.Vector4());
 
   let insides: SkyInsides | null = null;
-  const timed = (pass: string) => { const timestampWrites = insides?.clock?.(pass); return timestampWrites && { timestampWrites }; };
+  function timed(pass: string) { const timestampWrites = insides?.clock?.(pass); return timestampWrites && { timestampWrites }; }
+  /** Where the shadow's map ends, 22 km from the eye: 0 well inside, 1 beyond. */
+  const onShadow = (position: Vec3) => { const at = position.sub(uEye); return vec2(dot(at, uAcross.xyz).mul(uAcross.w), dot(at, uAlong.xyz).mul(uAlong.w)).add(0.5); };
+  const beyondShadow = (position: Vec3) => { const edge = abs(onShadow(position).sub(0.5)); return smoothstep(0.45, 0.5, max(edge.x, edge.y)); };
+  const shadeAt = (position: Vec3) => exp(shade.sample(onShadow(position)).level(float(0)).z.mul(-0.6)) as unknown as THREE.Node<"float">;
+  const transmission = (position: Vec3) => {
+    const over = smoothstep(ATMOS_CONSTANTS.CLOUD_BOT_M, domes ? ATMOS_CONSTANTS.CLOUD_BOT_M + DOMES_DEEP_M : ATMOS_CONSTANTS.CLOUD_TOP_M, position.y);
+    return mix(shadeAt(position), float(1), max(beyondShadow(position), over)) as unknown as THREE.Node<"float">;
+  };
+  const through = anywhere ? texture(transOutTex) : null, ground = anywhere ? texture(groundOutTex) : null, weather = anywhere ? texture(weatherOutTex) : null, uAside = uniform(new THREE.Vector2()), uShift = uniform(new THREE.Vector3());
+  const background = anywhere ? createBackground({
+    geometry: skyGeo, transmittance: through!, weather: weather!, shade: shadeAt, beyond: (p) => beyondShadow(p) as unknown as THREE.Node<"float">,
+    air: (d, rows) => sampleSkyViewLutTsl(open, d, rows), groundAir: (d) => sampleSkyViewLutTsl(ground!, d),
+  }) : null;
+  const mesh = background?.mesh ?? buildSkyCompositeMesh(skyGeo, placeholderHdr, uSkySize, uSkyGain);
+  const firstView = () => { const view = overs.values().next().value?.view; if (!view) throw new Error("webgpu-clouds: nothing has been drawn over yet"); return view; };
   const sky: VolumetricSky = {
     mesh,
     get shadowMap() { return (bsmExternal as unknown as THREE.Texture) ?? bsmOutTex; },
     get skyView() { return (skyExternal as unknown as THREE.Texture) ?? skyViewOutTex; },
     get transmittance() { return (transExternal as unknown as THREE.Texture) ?? transOutTex; },
-    transmission(position) {
-      const at = position.sub(uEye), uv = vec2(dot(at, uAcross.xyz).mul(uAcross.w), dot(at, uAlong.xyz).mul(uAlong.w)).add(0.5);
-      const edge = abs(uv.sub(0.5)), beyond = smoothstep(0.45, 0.5, max(edge.x, edge.y)); // (of the map: 22 km from the eye)
-      const over = smoothstep(ATMOS_CONSTANTS.CLOUD_BOT_M, domes ? ATMOS_CONSTANTS.CLOUD_BOT_M + DOMES_DEEP_M : ATMOS_CONSTANTS.CLOUD_TOP_M, position.y);
-      return mix(exp(shade.sample(uv).level(float(0)).z.mul(-0.6)), float(1), max(beyond, over)) as unknown as THREE.Node<"float">;
-    },
+    // (The scene's places are not the sky's where `eye` has moved the one under the other.)
+    transmission: anywhere ? (position) => transmission(position.add(uShift) as unknown as Vec3) : transmission,
     color(direction) {
-      const far = dot(direction, uAhead), at = vec2(dot(direction, uRight), dot(direction, uUp)).div(max(far, 0.05)).div(uLens);
+      const far = dot(direction, uAhead), at = vec2(dot(direction, uRight), dot(direction, uUp)).div(max(far, 0.05)).div(uLens).sub(uAside);
       const uv = vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5)));
       const inside = smoothstep(0.05, 0.12, far).mul(float(1).sub(smoothstep(0.92, 1, abs(at.x)))).mul(float(1).sub(smoothstep(0.92, 1, abs(at.y))));
       const air = sampleSkyViewLutTsl(open, vec3(direction.x, max(direction.y, 0.004), direction.z));
-      return mix(air, seen.sample(clamp(uv, 0, 1)).level(float(0)).rgb.mul(SKY_HDR_GAIN), inside).add(vec3(...LEAST_BLUE)) as unknown as Vec3;
+      const drawn = seen.sample(clamp(uv, 0, 1)).level(float(0)), light = drawn.rgb.mul(SKY_HDR_GAIN);
+      return mix(air, background ? air.add(background.sunLight(direction)).mul(drawn.a).add(light) : light, inside).add(vec3(...LEAST_BLUE)) as unknown as Vec3;
     },
     picture() {
       return {
@@ -715,6 +785,25 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         windOffsetXZ: [lastWindOffX, lastWindOffZ],
       };
     },
+    air(direction) { return sampleSkyViewLutTsl(open, vec3(direction.x, max(direction.y, 0.004), direction.z) as unknown as Vec3).add(vec3(...LEAST_BLUE)) as unknown as Vec3; },
+    over(color, depth, { camera } = {}) {
+      if (!anywhere) throw new Error("webgpu-clouds: over() is for a sky made with anywhere: true.");
+      const node: SkyOver = new SkyOver({
+        shared: () => shared,
+        drawn(by) {
+          if (by !== overs.values().next().value || !by.view) return;
+          const { ahead, right, up, lens } = by.view, map = by.mirrors[by.view.latest] as unknown as THREE.Texture;
+          seen.value = activeReflHdrTex = map;
+          reflActive = true;
+          uAhead.value.copy(ahead); uRight.value.copy(right); uUp.value.copy(up); uLens.value.set(1 / lens[0], 1 / lens[1]); uAside.value.set(lens[2], lens[3]);
+          curBasis = { forward: ahead.toArray(), right: right.toArray(), up: up.toArray(), tanHalfFov: 1 / lens[1], aspect: lens[1] / lens[0] };
+        },
+        ended(by) { const lent = by === overs.values().next().value; overs.delete(by); if (lent) { seen.value = activeReflHdrTex = placeholderReflHdr; reflActive = false; } },
+      }, color, depth, camera ?? null);
+      cameraOf(camera, depth, color); // (Says at once if there is none that will do.)
+      overs.add(node);
+      return node;
+    },
     update(renderer, camera, frame) {
       if (disposed) return;
       const dev = (renderer.backend as unknown as BackendAccess | undefined)?.device ?? null;
@@ -726,13 +815,16 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const share = frame.pictureHeight && _drawSize.y ? frame.pictureHeight / _drawSize.y : 1;
       const dw = Math.max(320, Math.round((_drawSize.x || 1280) * share));
       const dh = Math.max(200, Math.round((_drawSize.y || 720) * share));
-      ensureRenderTargets(dw, dh);
-      if (!currView || !historyViews || !taaBgs) return;
+      if (!anywhere) {
+        ensureRenderTargets(dw, dh);
+        if (!currView || !historyViews || !taaBgs) return;
+      } else if (!shared) return;
+      if (!insides && shared) insidesOf.set(sky, (insides = { device, domes, shared, bindings: () => shared!.maps, picture: () => firstView().picture!, fresh: () => firstView().fresh! }));
       if (!insides) insidesOf.set(sky, (insides = { device, domes, bindings: () => Object.fromEntries(rayEntries[fluidReadIdx].map((e) => [e.binding, e.resource])), picture: () => pictureTex!, fresh: () => currTex! }));
 
       const air = frame.air ?? CLEAR_DAY;
       const sunDir = frame.sun ?? computeSunDirection(air.sunElevationDeg, air.sunAzimuthDeg);
-      camera.updateMatrixWorld();
+      camera.updateWorldMatrix(true, false);
       const [eyeX, eyeY, eyeZ] = frame.eye ?? _eye.setFromMatrixPosition(camera.matrixWorld).toArray();
       const bsmBasis = computeBeerShadowBasis(sunDir);
 
@@ -753,13 +845,11 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const seed = frame.seed ?? 255;
       // How far eye and clouds have gone from each other since the last frame. After a leap, or under other clouds, the last picture is worth nothing;
       // while the light or the clouds go over into others it is still something to begin with, but not for long.
-      const high = Math.max(0, eyeY), gone = [eyeX - last.eye[0], high - last.eye[1], eyeZ - last.eye[2]], wind = [blown.x - last.blown[0], blown.z - last.blown[1]];
+      const high = Math.max(0, eyeY);
       const clouds = [frame.coverage ?? 0.45, frame.density ?? 1.12, ...(domes ? [] : [frame.tall ?? 0.64, frame.torn ?? 0.82, frame.anvil ?? 0.18])];
       const light = [...sunDir, frame.sunOnClouds ?? 1, frame.cloudLight ?? 1, ...(frame.land ?? air.groundAlbedo), air.ambientLift], key = airKey(air);
-      const most = (now: number[], then: number[]) => now.reduce((much, v, i) => Math.max(much, Math.abs(v - then[i])), 0);
-      const leapt = frameIndex === 0 || seed !== last.seed || Math.hypot(...gone) > MOST_GONE_M || Math.hypot(...wind) > MOST_GONE_M || most(clouds, last.clouds) > 0.05;
-      const changes = !leapt && (key !== last.key || most(clouds, last.clouds) > 0.0005 || most(light, last.light) > 0.0015);
-      Object.assign(last, { eye: [eyeX, high, eyeZ], blown: [blown.x, blown.z], seed, clouds, light, key });
+      const now: SkyMoment = { eye: [eyeX, high, eyeZ], blown: [blown.x, blown.z], seed, clouds, light, key }, { gone, wind, leapt, changes } = since(frameIndex === 0 ? null : last, now);
+      last = now;
 
       uniF32[0] = dw;
       uniF32[1] = dh;
@@ -872,6 +962,42 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const enc = device.createCommandEncoder({ label: "sky-frame" });
       const medKey = `${airKey(air)}:${Math.round(eyeY / 25)}:${sunDir.map((v) => v.toFixed(3)).join()}`;
       const needLutBake = !lutBaked || medKey !== lastMediumKey;
+      if (shared) {
+        // The air and the clouds' shadow as they are for every eye; only the light round the eye changes as it climbs.
+        shared.moment = now;
+        shared.shift = frame.eye ? [eyeX - camera.matrixWorld.elements[12], eyeY - camera.matrixWorld.elements[13], eyeZ - camera.matrixWorld.elements[14]] : [0, 0, 0];
+        uShift.value.fromArray(shared.shift);
+        const airNow = `${key}:${sunDir.map((v) => v.toFixed(3)).join()}`, heightNow = String(Math.round(high / 10)), airNew = airNow !== lastMediumKey;
+        const bake = (pipe: GPUComputePipeline, group: GPUBindGroup, x: number, y: number) => { const p = enc.beginComputePass(timed("air")); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(x, y, 1); p.end(); };
+        if (airNew) {
+          const low = extraF32.slice();
+          low[55] = 0;
+          device.queue.writeBuffer(groundBuf!, 0, low);
+          bake(transPipe!, transBg!, 32, 8);
+          bake(multiPipe!, multiBg!, 4, 4);
+          bake(skyLutPipe!, groundBg!, 24, 14);
+        }
+        if (airNew || heightNow !== lastHeightKey) bake(skyLutPipe!, skyLutBg!, 24, 14);
+        const cut = Math.hypot(eyeX - uEye.value.x, eyeZ - uEye.value.z) > 1000;
+        if (airNew || cut || (frameIndex & 15) === 0) {
+          uEye.value.set(eyeX, ATMOS_CONSTANTS.CLOUD_MID_M, eyeZ);
+          uAcross.value.set(...bsmBasis.right, 0.5 / bsmBasis.halfExtent);
+          uAlong.value.set(...bsmBasis.up, 0.5 / bsmBasis.halfExtentV);
+          for (const [name, pipe, group] of [["shadow", bsmPipe!, bsmBgs[0]], ["shadow, softened", bsmFilterPipe!, bsmFilterBg!]] as const) { const p = enc.beginComputePass(timed(name)); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(64, 64, 1); p.end(); }
+        }
+        device.queue.submit([enc.finish()]);
+        [lastMediumKey, lastHeightKey] = [airNow, heightNow];
+        open.value = skyExternal as unknown as THREE.Texture; shade.value = bsmExternal as unknown as THREE.Texture;
+        through!.value = transExternal as unknown as THREE.Texture; ground!.value = groundExternal as unknown as THREE.Texture; weather!.value = weatherExternal as unknown as THREE.Texture;
+        lastCoverage = uniF32[44];
+        [lastWindOffX, lastWindOffZ] = [blown.x + uniF32[56] * 55, blown.z + uniF32[57] * 55];
+        background!.update({
+          shift: shared.shift, eyeHigh: high, dot: (2 * tanHalfFov) / (_drawSize.y || 720), sun: sunDir, air, land: [...extraF32.subarray(40, 43)], sunLeft: 1 - uniF32[62], faceLeft: extraF32[36],
+          cover: uniF32[44], boil: boilPhase, onMap: [lastWindOffX, lastWindOffZ],
+        });
+        frameIndex++;
+        return;
+      }
       if (needLutBake) {
         lastMediumKey = medKey;
         lutBaked = true;
@@ -927,7 +1053,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         bfp.end();
       }
 
-      if (rayPipe) {
+      if (rayPipe && currView) {
         const rp = enc.beginRenderPass({
           ...timed("clouds"),
           colorAttachments: [currView, farView!].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } })),
@@ -939,7 +1065,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       }
 
       const writeIdx = pingIdx;
-      if (taaPipe) {
+      if (taaPipe && historyViews && taaBgs) {
         const tp = enc.beginRenderPass({
           ...timed("gathering"),
           colorAttachments: [historyViews[writeIdx], pictureView!, ageViews![writeIdx]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } })),
@@ -991,6 +1117,10 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const o of [...overs]) o.dispose();
+      shared = null;
+      groundExternal?.dispose();
+      weatherExternal?.dispose();
       for (const b of buffers) b.destroy();
       for (const t of textures) t.destroy();
       buffers.length = 0;
@@ -1014,6 +1144,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       bsmOutTex.dispose();
       skyViewOutTex.dispose();
       transOutTex.dispose();
+      groundOutTex.dispose();
+      weatherOutTex.dispose();
     },
   };
   return sky;

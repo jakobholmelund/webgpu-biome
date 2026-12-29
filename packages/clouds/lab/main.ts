@@ -1,10 +1,11 @@
-// Both kinds of clouds over the same plain with a lake in it. Everything on the panel is in the address too:
-// ?mode=sky|layer &form=domes|towers &cover=0..1 &sun=degrees &side=degrees &yaw= &pitch= &time=seconds &still (one picture, no panel).
+// Both kinds of clouds over the same plain with a lake in it. (To fly among them and over them: flight.html.)
+// Everything on the panel is in the address too:
+// ?mode=sky|anywhere|layer &form=domes|towers &cover=0..1 &sun=degrees &side=degrees &yaw= &pitch= &time=seconds &still (one picture, no panel).
 // ?cycle=N makes every kind N times and throws it away, and counts what is left on the graphics card (`pnpm smoke:clouds`).
 // ?bench times a frame of each kind.
 
 import * as THREE from "three/webgpu";
-import { cameraPosition, float, mix, normalize, normalWorld, positionWorld, reflect, smoothstep, uniform, vec3, vec4 } from "three/tsl";
+import { cameraPosition, float, mix, normalize, normalWorld, pass, positionWorld, reflect, smoothstep, uniform, vec3, vec4 } from "three/tsl";
 import { CLEAR_DAY, type CloudBillow, type CloudLayer, type VolumetricSky, createCloudLayer, createVolumetricSky } from "../src/index.ts";
 
 const asked = new URLSearchParams(location.search), still = asked.has("still");
@@ -59,16 +60,19 @@ const heaps: CloudBillow[] = [];
 if (asked.has("banks")) for (const [x, z, s] of [[-3500, -9000, 1], [2600, -11500, 1.3], [7800, -9500, 0.8]]) for (const [dx, up, dz, r, h] of [[0, 700, 0, 1300, 900], [-1100, 420, 200, 900, 600], [1200, 480, -100, 1000, 700], [250, 1500, 0, 800, 800], [-300, 1150, 300, 850, 700]]) heaps.push([x + dx * s, 1800 + up * s, z + dz * s, r * s, h * s]);
 
 let scene = new THREE.Scene(), sky: VolumetricSky | null = null, layer: CloudLayer | null = null;
+/** Of the sky for an eye anywhere: it is put over the finished scene. */
+let whole: { pipeline: THREE.RenderPipeline; first: THREE.PassNode } | null = null;
 function clear() {
   sky?.dispose(); layer?.dispose();
+  whole?.first.dispose(); whole?.pipeline.dispose(); whole = null;
   scene.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
   scene = new THREE.Scene(); sky = layer = null;
 }
 function build() {
   clear();
   let color: (d: THREE.Node<"vec3">) => THREE.Node<"vec3">, lit: THREE.Node<"float">;
-  if (day.mode === "sky") {
-    const s = (sky = createVolumetricSky({ form: day.form, steps: 96 }));
+  if (day.mode !== "layer") {
+    const anywhere = day.mode === "anywhere", s = (sky = createVolumetricSky({ form: anywhere ? "domes" : day.form, steps: 96, anywhere }));
     scene.add(s.mesh);
     color = (d) => s.color(d);
     lit = s.transmission(positionWorld);
@@ -95,6 +99,11 @@ function build() {
   const lake = new THREE.Mesh(new THREE.CircleGeometry(420, 64).scale(1.7, 1, 1).rotateX(-Math.PI / 2), water);
   lake.position.set(0, 0.5, -620);
   scene.add(land, lake);
+  if (sky && day.mode === "anywhere") {
+    const first = pass(scene, camera, { samples: 4 }), pipeline = new THREE.RenderPipeline(renderer);
+    pipeline.outputNode = sky.over(first.getTextureNode("output") as unknown as THREE.Node<"vec4">, first.getTextureNode("depth") as unknown as THREE.TextureNode);
+    whole = { pipeline, first };
+  }
 }
 
 const frame = () => {
@@ -107,7 +116,7 @@ const frame = () => {
   warm.value.setRGB(1, 0.55 + 0.45 * low, 0.28 + 0.72 * low);
   sky?.update(renderer, camera, { time, sun: [sun.x, sun.y, sun.z], coverage: day.cover, air: CLEAR_DAY });
   layer?.update(time, sun, new THREE.Vector3(0.9, 0.4, 14), day.cover);
-  renderer.render(scene, camera);
+  if (whole) whole.pipeline.render(); else renderer.render(scene, camera);
 };
 
 const panel = document.querySelector("form")!;
@@ -124,7 +133,7 @@ const slide = (name: string, key: "cover" | "sun" | "side" | "speed", least: num
   s.oninput = () => { day[key] = Number(s.value); };
   field(name, s);
 };
-choose("Mode", "mode", { sky: "full: the whole sky", layer: "light: for games" });
+choose("Mode", "mode", { sky: "full: the whole sky", anywhere: "full, for an eye anywhere", layer: "light: for games" });
 choose("Clouds", "form", { domes: "domes", towers: "towers" });
 slide("How many", "cover", 0, 1, 0.01);
 slide("Sun, height", "sun", 1, 80, 1);
@@ -132,7 +141,9 @@ slide("Sun, side", "side", -180, 180, 1);
 slide("Speed", "speed", 0, 60, 1);
 canvas.onpointermove = (e) => { if (e.buttons) { eye.yaw += e.movementX * 0.12; eye.pitch = THREE.MathUtils.clamp(eye.pitch + e.movementY * 0.12, -20, 89); } };
 
-const KINDS = [["sky", "domes"], ["sky", "towers"], ["layer", "domes"], ["layer", "towers"]] as const;
+/** (three.js draws a pass once for each frame of its own clock: outside of its loop that is wound by hand.) */
+const tick = () => (renderer as unknown as { _nodes: { nodeFrame: { update(): void } } })._nodes.nodeFrame.update();
+const KINDS = [["sky", "domes"], ["sky", "towers"], ["anywhere", "domes"], ["layer", "domes"], ["layer", "towers"]] as const;
 if (asked.has("cycle")) {
   const report: object[] = [];
   const count = (cycle: number) => {
@@ -145,7 +156,7 @@ if (asked.has("cycle")) {
     for (const [mode, form] of KINDS) {
       Object.assign(day, { mode, form });
       build();
-      for (let i = 0; i < 20; i++) { time += 1 / 30; frame(); }
+      for (let i = 0; i < 20; i++) { time += 1 / 30; tick(); frame(); }
       await device.queue.onSubmittedWorkDone();
     }
     clear();
@@ -159,10 +170,10 @@ if (asked.has("cycle")) {
   for (let round = 0; round < 3; round++) for (const [mode, form] of KINDS) {
     Object.assign(day, { mode, form });
     build();
-    for (let i = 0; i < 40; i++) { time += 1 / 60; frame(); }
+    for (let i = 0; i < 40; i++) { time += 1 / 60; tick(); frame(); }
     await device.queue.onSubmittedWorkDone();
     const t0 = performance.now();
-    for (let i = 0; i < 160; i++) { time += 1 / 60; frame(); if (i % 8 === 7) await device.queue.onSubmittedWorkDone(); }
+    for (let i = 0; i < 160; i++) { time += 1 / 60; tick(); frame(); if (i % 8 === 7) await device.queue.onSubmittedWorkDone(); }
     await device.queue.onSubmittedWorkDone();
     const ms = (performance.now() - t0) / 160, name = `${mode} ${form}`;
     took[name] = Math.min(took[name] ?? Infinity, ms);
@@ -172,7 +183,7 @@ if (asked.has("cycle")) {
 } else if (still) {
   build();
   // (The full mode gathers its picture over some frames; the light one draws a sixteenth of it a frame.)
-  for (let i = 0; i < 48; i++) { time += 1 / 30; frame(); }
+  for (let i = 0; i < 48; i++) { time += 1 / 30; tick(); frame(); }
   await device.queue.onSubmittedWorkDone();
   Object.assign(window, { ready: true });
 } else {

@@ -8,8 +8,9 @@ export function card() {
   const frames: number[][] = [];
   const passes: string[] = [];
   const ground: { receivers?: Float32Array } = {};
-  const resource = ({label}:{label:string}) => {
-    const r = {label,createView:()=>({}),destroy:()=>assert.ok(resources.delete(r))};
+  const resource = ({label,size}:{label:string;size?:number|number[]}) => {
+    const [width,height] = Array.isArray(size) ? size : [];
+    const r = {label,width,height,createView:()=>({}),destroy:()=>assert.ok(resources.delete(r))};
     resources.add(r);
     return r;
   };

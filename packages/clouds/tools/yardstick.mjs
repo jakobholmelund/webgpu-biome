@@ -7,6 +7,8 @@
 //   node tools/yardstick.mjs --going [--how still,fly]       how much of the true picture is left standing still, in the wind, flying, turning and tilting
 //   … --paths <n> --seconds <n>   how many paths for every dot, and when to stop short of them (512, 120)
 //   … --more            the six further views in their place: other lands, a closed sky, a low sun behind
+//   … --anywhere        all of it by the sky for an eye anywhere
+//   … --high            by that, the views from over and inside the clouds in place of the twelve
 //   … --out <folder>    where the pictures, the numbers and the exact pictures go (default .yardstick)
 //   … --known           takes the exact pictures from that folder: right as long as the clouds' shape, the sun and the air have not changed
 //   … --paths 64        ways of light a dot (default 512)
@@ -38,13 +40,13 @@ const complain = (what) => { bad++; console.log(String(what).slice(0, 1500)); };
 async function on(name, how, work) {
   const page = await openPage({ name, width: 640, height: 360, minutes: 40, ...how });
   try {
-    await page.navigate(`${vite.resolvedUrls.local[0]}lab/yardstick.html`);
+    await page.navigate(`${vite.resolvedUrls.local[0]}lab/yardstick.html${has("--anywhere") || has("--high") ? "?anywhere" : ""}`);
     for (let i = 0; i < 200 && !(await page.evalJs("return globalThis.ready === true").catch(() => false)); i++) await new Promise((r) => setTimeout(r, 200));
-    await work((what, ...args) => page.evalJs(`return await yard.${what}(${args.map((a) => JSON.stringify(a)).join()})`, 900000), await page.evalJs("return yard.names"), await page.evalJs("return yard.more"));
+    await work((what, ...args) => page.evalJs(`return await yard.${what}(${args.map((a) => JSON.stringify(a)).join()})`, 900000), await page.evalJs("return yard.names"), await page.evalJs(has("--high") ? "return yard.high" : "return yard.more"));
     for (const e of page.errors) complain(e);
   } catch (e) { complain(e.stack ?? e); for (const x of page.errors) complain(x); } finally { await page.close(); }
 }
-const views = (names, more = []) => (only.length ? [...names, ...more].filter((n) => only.includes(n)) : has("--more") ? more : names), keep = (name, more) => { const now = written(); now[name] = { ...now[name], ...more }; writeFileSync(file, `${JSON.stringify(now, null, 1)}\n`); };
+const views = (names, more = []) => (only.length ? [...names, ...more].filter((n) => only.includes(n)) : has("--more") || has("--high") ? more : names), keep = (name, more) => { const now = written(); now[name] = { ...now[name], ...more }; writeFileSync(file, `${JSON.stringify(now, null, 1)}\n`); };
 const save = (name, url) => writeFileSync(join(out, name), Buffer.from(url.split(",")[1], "base64"));
 
 if (has("--prove")) await on("clouds, exact way proved", {}, async (yard) => {
