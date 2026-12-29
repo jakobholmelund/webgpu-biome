@@ -643,9 +643,11 @@ const LEAF_CELL = 1.5;
 /**
  * Which pieces to draw past where a tree's thin wood is left off at middle distance, so that no branch is seen to
  * end in the open: one whose last piece kept (`kept`) stands clear of every spray goes on, along its longest way
- * (`support`), until it is among leaves. (Leaves mostly hide such an end; a gum's hang away from it.)
+ * (`support`), until it is among leaves. (Leaves mostly hide such an end; a gum's hang away from it.) With `open`, no
+ * spray is seen to stand off in the air either: of a side of wood at least that long (metres), what has no leaves
+ * about it is drawn, and all from there in to the trunk.
  */
-function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array, kept: (i: number) => boolean): Uint8Array {
+function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array, kept: (i: number) => boolean, open = Infinity): Uint8Array {
   const sk = tree.skeleton;
   const n = sk.count;
   const goesOn = new Uint8Array(n);
@@ -675,20 +677,27 @@ function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array,
       }
     }
   }
-  const amongLeaves = (i: number) => {
-    for (const k of cells.get((cellOf(sk.x[i]) * 1024 + cellOf(sk.y[i])) * 1024 + cellOf(sk.z[i])) ?? []) {
-      const x = sk.x[i] - sprays.x[k];
-      const y = sk.y[i] - sprays.y[k];
-      const z = sk.z[i] - sprays.z[k];
+  const leavesAt = (px: number, py: number, pz: number) => {
+    for (const k of cells.get((cellOf(px) * 1024 + cellOf(py)) * 1024 + cellOf(pz)) ?? []) {
+      const x = px - sprays.x[k];
+      const y = py - sprays.y[k];
+      const z = pz - sprays.z[k];
       const f = Math.min(sprays.scale[k], Math.max(0, x * sprays.dx[k] + y * sprays.dy[k] + z * sprays.dz[k]));
       if (Math.hypot(x - f * sprays.dx[k], y - f * sprays.dy[k], z - f * sprays.dz[k]) <= clear) return true;
     }
     return false;
   };
+  const amongLeaves = (i: number) => leavesAt(sk.x[i], sk.y[i], sk.z[i]);
   const on = new Uint8Array(n);
   for (let end = 1; end < n; end++) {
     if (!kept(end) || goesOn[end]) continue;
     for (let i = end; next[i] >= 0 && !amongLeaves(i); i = next[i]) on[next[i]] = 1;
+  }
+  if (open < Infinity) for (let i = 1; i < n; i++) {
+    const p = sk.parent[i];
+    if (p < 0 || support[i] < open || on[i] || kept(i) || tree.nodeState?.[i] === 2) continue;
+    if (leavesAt((sk.x[i] + sk.x[p]) / 2, (sk.y[i] + sk.y[p]) / 2, (sk.z[i] + sk.z[p]) / 2)) continue;
+    for (let j = i; j > 0 && !on[j] && !kept(j); j = sk.parent[j]) on[j] = 1;
   }
   return on;
 }
@@ -732,7 +741,7 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   }
   const kept = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
     (R[i] >= thinnest || (support !== undefined && support[i] >= reach));
-  const on = support && tree.grafts?.count ? outToLeaves(tree, tree.grafts, support, kept) : undefined;
+  const on = support && tree.grafts?.count ? outToLeaves(tree, tree.grafts, support, kept, fitted ? 0.6 * reach : Infinity) : undefined;
   const drawn = (i: number) => kept(i) || (i >= 0 && on?.[i] === 1);
   const len = new Float64Array(n);
   const dirIn: number[][] = new Array(n);
@@ -1867,14 +1876,17 @@ function buildWoodPieces(
         const ribbonRing = (c: number[], d: number[], r: number, limb: number[], order: number, along: number, dead: boolean) => {
           u = u.length ? norm(sub(u, scale(d, dot(u, d)))) : basis(d)[0];
           if (!Number.isFinite(u[0]) || Math.hypot(u[0], u[1], u[2]) < 0.5) u = basis(d)[0];
+          const own = r;
           r = Math.max(r, supportRadius);
+          // (How much of the radius is not the wood's own, for the material, which draws it as thin and as brown as it is: `MID_RIBBON_PX`.)
+          const widened = shape.fitted ? 1 - own / r : 0;
           const ownV = ownAt(along);
           const woodW = dead ? 4 : 1;
           let k = -1;
           const wide = lean && r >= TWIG ? LIMB_RIBBON_WIDE : RIBBON_WIDE;
           for (const side of [-wide, wide]) {
             b.putAt(P, c[0], c[1], c[2]);
-            b.putAt(RADIAL, side, 0, 0, r);
+            b.putAt(RADIAL, side, widened, 0, r);
             b.putAt(NORMAL, 0, 0, 0);
             b.putAt(LIMB, limb[0], limb[1], limb[2], v);
             b.putAt(WOOD, along, order, ownV, woodW);

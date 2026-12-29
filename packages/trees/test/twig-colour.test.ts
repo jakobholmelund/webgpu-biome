@@ -10,7 +10,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { type TreeLook, createTrees } from "../src/index.ts";
+import { FITTED_SHAPES, TIER_SHAPES, type TierShape, woodPieces } from "../src/geometry.ts";
+import { type TreeLook, cookTrees, createTrees } from "../src/index.ts";
 import { SCAN_LOOKS, TWIG_DIM, checkScanLook, twigOf } from "../src/scans.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 
@@ -126,4 +127,29 @@ test("in the realistic look a shoot's twigs have the colour and the light of the
       [want.r, want.g, want.b].forEach((v, k) => assert.ok(Math.abs(got[k] - v) < 1e-5, `${n}: ${got} for ${want.r}, ${want.g}, ${want.b}`));
     });
   }
+});
+
+test("far off thin wood is as brown and as thin as it is, not as the stouter ribbon it is built on", () => {
+  // (A birch's hanging shoots, a few millimetres through, were built 4 cm wide for the middle tier, and took the bark of 4 cm: pale grey ropes.)
+  const s = ALL_SPECIES.find((x) => x.name === "Silver birch")!;
+  const tree = cookTrees({ species: [s], trees: [{ x: 0, z: 0, species: 0, height: 18 }], look: "real", scans: false, growthModel: "cambium", variants: { perSpecies: 1, buckets: 1 } } as never).variants[0].grown;
+  const most = tree.size.height * 0.0012;
+  const ribbons = (shape: TierShape) => {
+    const { aRadial: { array: r }, aNormal: { array: n } } = woodPieces([tree], shape).attributes, out: { drawn: number; own: number }[] = [];
+    for (let i = 0; i < n.length / 3; i++) if (!n[3 * i] && !n[3 * i + 1] && !n[3 * i + 2] && r[4 * i]) out.push({ drawn: r[4 * i + 3], own: r[4 * i + 3] * (1 - r[4 * i + 1]) });
+    return out;
+  };
+  const mid = ribbons(FITTED_SHAPES[1]), stout = mid.filter((x) => x.drawn < most * 1.01);
+  assert.ok(stout.length > 0.5 * mid.length, `${stout.length} of ${mid.length} ribbons are built stouter`);
+  const thinnest = Math.min(...tree.skeleton.radius.filter((r) => r > 0));
+  for (const { drawn, own } of mid) assert.ok(own > 0.9 * thinnest && own <= drawn, `own ${own} of ${drawn}`);
+  const mean = stout.reduce((a, x) => a + x.own, 0) / stout.length;
+  assert.ok(mean < 0.5 * most, `a hanging shoot's own radius is ${(mean * 1000).toFixed(1)} mm of ${(most * 1000).toFixed(1)}`);
+  // Where it is not built stouter it says nothing, near to, and in the painted look, whose thin wood is dark at any width.
+  for (const x of [...ribbons(FITTED_SHAPES[0]), ...ribbons(TIER_SHAPES[1])]) assert.equal(x.own, x.drawn);
+
+  const names = ["Silver birch"], cambium = { growthModel: "cambium" };
+  const told = (look: TreeLook) => [...shadersOf(look, names, /^trees-wood-\d$/, cambium)].map(([name, { code }]) => [name, /aRadial\.y \*/.test(code)]);
+  assert.deepEqual(told("real").filter(([, reads]) => reads).map(([name]) => name), ["trees-wood-1"]);
+  assert.deepEqual(told("painterly").filter(([, reads]) => reads), []);
 });

@@ -169,6 +169,11 @@ const ENGINE_MAX_BONES = 64;
  * near wood whose thickest is under the first where its tree comes nearest the eye is not drawn at all.
  */
 const KEEP_THIN = [0.25, 0.6] as const;
+/**
+ * The middle tier's thinnest wood is built stout enough for the first of `KEEP_THIN` far off (`supportRadius` in `woodPieces`), many times
+ * its own width on a tall tree. It is drawn as wide as it is, but no thinner than this (px): a birch's hanging shoots were ropes.
+ */
+const MID_RIBBON_PX = 0.4;
 // The bare near tier can still cover part of a pixel with a fine ribbon.
 // Use the same lower bound for whole-band rejection and per-vertex fading.
 const BARE_RIBBON_FADE = [0.05, 0.14] as const;
@@ -1049,6 +1054,15 @@ const FLOWER_OPENING = 0.04;
 /** Its stalk (m). */
 const FLOWER_STALK = SOUTHERN_MAGNOLIA_FLOWER.stalk.length / 1000;
 const MAX_ACTIVE_TWIG_CHUNKS = 32768;
+/**
+ * Where the trees in view ask more twigs of one form than there is room for, they share it by one over the square of how far off
+ * they stand, past the first so many metres (`roomShare`). What they ask is counted by so many doublings of that, in so many parts of a twig.
+ */
+const ROOM_FROM = 12;
+const ROOM_BINS = 6;
+const ROOM_PARTS = 16;
+/** Room for every twig, however far off. */
+const ROOM_FOR_ALL = 1e9;
 /** The farthest the wind is followed when twigs out of the picture are left out (m): a tree moved farther keeps them all. */
 const TWIG_SWAY_MOST = 32;
 /** The most a leaf flutters (m): `flutterAmp` in the twigs' material. */
@@ -6561,6 +6575,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const radialDir = mix(radialDirBase, radStump, stumpRegion);
     const facingStump = normalize(mix(facingBase, normalize(radStump.sub(vec3(0, drDh, 0))), stumpRegion));
 
+    // (A thin ribbon of the middle tier is built stouter than its wood, and says how much of its radius is not its own. Its bark goes
+    // by its own: a birch's hanging shoots, brown as they are thin, were pale as its limbs from where the middle tier starts.)
+    const thinRibbons = real && ribbons && t === 1;
+    const thick = thinRibbons ? rEff.mul(float(1).sub(aRadial.y.mul(ribbon))) : rEff;
     // (Default width fade. Near ribbons get a coverage filter below, where the colour pass has samples for it.)
     const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
@@ -6575,7 +6593,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const inCushion = scanned && !activeCambiumTwigs ? hideTwigs.mul(uDrawLeaves).mul(T.srow(8).x).mul(step(float(0.5), aWood.y)).mul(float(1).sub(smoothstep(float(CUSHION_TWIG[0]), float(CUSHION_TWIG[1]), rEff))) : float(0);
     const keepFootOrStump = hasFoot ? stumpRegion.greaterThan(0.5).or(footW.greaterThan(0.01)) : stumpRegion.greaterThan(0.5);
     const thin = select(keepFootOrStump, float(1), smoothstep(float(KEEP_THIN[0]), float(KEEP_THIN[1]), pxAcross).mul(float(1).sub(inCushion)));
-    let keepThin = thin;
+    let keepThin = thinRibbons ? thin.mul(max(thick.div(max(rEff, float(1e-5))), min(float(1), float(MID_RIBBON_PX).div(max(pxAcross, float(1e-4)))))) : thin;
     let vShares: Vec2;
     if (t === 0 && !withFoot) {
       // Give subpixel ribbons a one-pixel raster radius, blending back to
@@ -6643,7 +6661,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const bark = T.srow(1);
     // (Paler up the trunk where the species' bark is: a eucalyptus's, a plane's.)
     const pale = bark.w.mul(smoothstep(float(0.05), float(0.5), surface.y.div(T.r1.x)));
-    const thick = rEff;
     const twigPigment = T.srow(10);
     const twig = twigBarkShare(thick, twigPigment);
     // (Fresh trimmed bases #b8a27a, old boots #8a6f52: MORPHOLOGY.md.)
@@ -6724,7 +6741,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const seen = woodSky.mul(foot);
       const lit = clamp(C.cloud.mul(C.sunIn).mul(world.woodSun ? woodSunFar.sub(0.22).div(0.78) : float(1)), float(0), float(1));
       const bounce = mix(uShadeTint, uSunTint, float(0.42).mul(lit)).mul(mix(float(0.06), float(0.16), lit).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.10))).mul(foot);
-      const old = smoothstep(float(0.006), float(0.055), rEff);
+      const old = smoothstep(float(0.006), float(0.055), thick);
       const sky = uShadeTint.mul(underCrown(seen)).mul(seen).mul(inBox ?? float(1)).toConst();
       // (Worked out once for the two barks of a tree, which differ in how much of the sky they keep.)
       const rest = bounce.add(uSunTint.mul(foot).mul(sun)).toConst(), dry = float(1).sub(uWeather.x.mul(0.3));
@@ -7568,10 +7585,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const expandDispatchAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array([0, 1, 1]), 3);
     const expandDispatchStore = storage(expandDispatchAttr, "uint", 3);
 
-    // (The two queues' lengths, then how many twigs the trees in view ask of each slice: `keep` in `twigExpand`.)
+    // (The two queues' lengths, then how much of each slice's room there is for its trees: `keep` in `twigExpand`.)
     const EXPAND_ROWS = 2 + TWIG_FORM_BUCKET_COUNT * TWIG_LODS;
-    const expandStateAttr = new THREE.StorageBufferAttribute(new Uint32Array(EXPAND_ROWS), 1);
-    const expandStateStore = storage(expandStateAttr, "uint", EXPAND_ROWS).toAtomic();
+    // (What that is reckoned from comes after the lengths: how many twigs the trees in view ask of each slice, by how far
+    // off they stand (`ROOM_BINS`), and the same weighed by `roomShare`.)
+    const ASK_ROWS = setup.instanced ? EXPAND_ROWS : 2 + TWIG_FORM_BUCKET_COUNT * TWIG_LODS * ROOM_BINS * 2;
+    const askRow = (slice: UInt, bin: UInt): UInt => slice.mul(uint(ROOM_BINS)).add(bin).mul(uint(2)).add(uint(2));
+    const expandStateAttr = new THREE.StorageBufferAttribute(new Uint32Array(ASK_ROWS), 1);
+    const expandStateStore = storage(expandStateAttr, "uint", ASK_ROWS).toAtomic();
     const bucketCountsAttr = new THREE.StorageBufferAttribute(new Uint32Array(M), 1);
     const bucketCountsStore = storage(bucketCountsAttr, "uint", M).toAtomic();
 
@@ -7637,13 +7658,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const twigClear = Fn(() => {
       const m = instanceIndex;
       If(m.equal(uint(0)), () => {
-        for (let k = 0; k < EXPAND_ROWS; k++) atomicStore(expandStateStore.element(uint(k)), uint(0));
+        namedUIntLoop("ck", uint(ASK_ROWS), (ck) => { atomicStore(expandStateStore.element(ck), uint(0)); });
       });
       If(m.lessThan(uint(M)), () => {
         atomicStore(bucketCountsStore.element(m), uint(0));
         twigArgsStore.element(m.mul(uint(5)).add(uint(1))).assign(uint(0));
       });
     })().compute(M);
+
+    /** How far off (m) a tree stands that changes its twigs' form as if at `dist` (`twigDistance`), and how much of a full slice is for one there beside one at `ROOM_FROM`. */
+    const roomDistance = (dist: Float): Float => max(dist.sub(12), 0).mul(uTwigReach).add(ROOM_FROM);
+    const roomShare = (far: Float): Float => float(ROOM_FROM * ROOM_FROM).div(far.mul(far));
 
     const twigStrideFor = (dist: Float) => setup.instanced ? uint(1) :
       select(
@@ -7720,8 +7745,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               ];
               asks.forEach((share, lod) => { asks[lod] = mix(share.mul(strides!), bareAsks[lod] ?? float(0), gone); });
             }
+            const far = roomDistance(dist).toConst(), bin = clamp(floor(log2(far.div(ROOM_FROM))), 0, ROOM_BINS - 1).toConst();
+            const weight = roomShare(far.div(exp2(bin))).toConst();
             asks.forEach((share, lod) => {
-              atomicAdd(expandStateStore.element(uint(vw.z).mul(uint(TWIG_LODS)).add(uint(2 + lod))), uint(float(effTwigs).mul(share).ceil()));
+              const row = askRow(uint(vw.z).mul(uint(TWIG_LODS)).add(uint(lod)), uint(bin)).toConst(), n = float(effTwigs).mul(share).ceil().toConst();
+              atomicAdd(expandStateStore.element(row), uint(n));
+              atomicAdd(expandStateStore.element(row.add(uint(1))), uint(n.mul(weight).mul(ROOM_PARTS).ceil()));
             });
           }
           // How far the wind has moved any of its twigs at most (m, in the variant's measure), for `twigExpand`: the angles of its
@@ -7772,6 +7801,30 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       });
     })().compute(Math.max(1, cap));
 
+    /**
+     * How much of a slice there is for each tree, times `roomShare` of its distance (`keep` in `twigExpand`): without end where
+     * all that is asked fits. Where it does not, the trees that would have more than they ask have that, nearest first, and
+     * the others share what is left. (A bin that is part one and part the other is reckoned at the most it can take, so what
+     * the shares come to is never over the slice.)
+     */
+    const roomFor = (slice: number): Float => {
+      const { cap } = sliceLutByBucketLod[slice];
+      if (cap <= 0) return float(ROOM_FOR_ALL);
+      const asked: Float[] = Array.from({ length: ROOM_BINS }, (_, b) => float(atomicLoad(expandStateStore.element(askRow(uint(slice), uint(b))))).toConst());
+      const all = asked.reduce((a, b) => a.add(b)).toConst(), got = float(ROOM_FOR_ALL).toVar();
+      If(all.greaterThan(cap * 0.98), () => {
+        const weighed: Float[] = asked.map((_, b) => float(atomicLoad(expandStateStore.element(askRow(uint(slice), uint(b)).add(uint(1))))).div(ROOM_PARTS * 4 ** b).toConst());
+        const room = float(cap * 0.98).toVar(), rest = weighed.reduce((a, b) => a.add(b)).toVar();
+        got.assign(room.div(max(rest, float(1e-6))));
+        for (let b = 0; b < ROOM_BINS - 1; b++) If(got.mul(weighed[b]).greaterThan(asked[b]), () => {
+          room.subAssign(asked[b]);
+          rest.subAssign(weighed[b]);
+          got.assign(room.div(max(rest, float(1e-6))));
+        });
+      });
+      return got;
+    };
+
     const twigPrepDispatch = Fn(() => {
       const nearCount = umin(atomicLoad(expandStateStore.element(uint(0))), uint(nearMaxChunks));
       const farCount = umin(atomicLoad(expandStateStore.element(uint(1))), uint(farMaxChunks));
@@ -7779,7 +7832,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       expandDispatchStore.element(uint(1)).assign(uint(1));
       expandDispatchStore.element(uint(2)).assign(uint(1));
       if (!setup.instanced) for (let c = 0; c < STATE_CELLS; c++) {
-        const told = [0, 1, 2, 3].map((i) => c * 4 + i).map((k) => k === 0 ? float(nearCount) : k === 1 ? float(farCount) : k < EXPAND_ROWS ? float(atomicLoad(expandStateStore.element(uint(k)))) : float(0));
+        const told = [0, 1, 2, 3].map((i) => c * 4 + i).map((k) => k === 0 ? float(nearCount) : k === 1 ? float(farCount) : k < EXPAND_ROWS ? roomFor(k - 2) : float(0));
         twigChunksW.element(uint(maxChunks + c)).assign(vec4(told[0], told[1], told[2], told[3]));
       }
     })().compute(1);
@@ -7836,10 +7889,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               const meta = uSliceLut.element(bucket.mul(uint(TWIG_LODS)).add(uint(lod))) as unknown as Vec4;
               const mIdx = uint(meta.x);
               const cap = uint(meta.z);
-              // A slice too small for all the trees in view thins them all alike, the same twigs every frame, and the
-              // ones kept grow to cover for them. (Left to the counter, the twigs lost were whichever came last.)
+              // A slice too small for all the trees in view thins them, the same twigs every frame, and the ones kept grow to
+              // cover for them: the farther a tree the more (`roomShare`), so that they grow to one size in the picture and
+              // the trees in front, which hide the rest, lose least. (Left to the counter, the twigs lost were whichever
+              // came last; thinned all alike, a wood's front had one leaf for four, twice as big, and its wood showed.)
               const keep = setup.instanced ? float(1) : clamp(
-                meta.z.mul(0.98).div(max(stateOf(bucket.mul(uint(TWIG_LODS)).add(uint(2 + lod))), float(1))), 0, 1);
+                stateOf(bucket.mul(uint(TWIG_LODS)).add(uint(2 + lod))).mul(roomShare(roomDistance(own))), 0, 1).toConst();
               const stays = clamp(keep.sub(fract(seedVar.mul(89.3))).mul(10), 0, 1).toConst();
               const kept = select(keep.lessThan(1), stays.div(sqrt(keep)), float(1));
               If(cap.greaterThan(uint(0)).and(kept.greaterThan(0.01)).and(inPicture(scaleComp.mul(kept))), () => {

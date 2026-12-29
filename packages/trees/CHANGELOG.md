@@ -20,6 +20,9 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 - Shoots of spruces, firs, Douglas fir, hemlock and larch are drawn needle by needle (realistic look, `foliage: "native"`). From a few metres off they read as smooth broad leaves before. Norway spruce's are a conifer's dark green. A pack of these species that is still used (`shapes: "pack"`) builds its shoots anew as it loads. A forest of them costs about what it did: a shoot has fewer triangles close to than before, and small shoots turn plainer sooner.
 - A larch without its needles keeps its fine twigs from a few metres off to where they are too thin to see, in its shadow too, and loses its needles twig by twig (realistic look, `foliage: "native"`).
 - Past the near distance a Cambium tree's trunk and limbs keep the colour and the light they have close to (realistic look), with and without `midBark`. A white birch turned grey one step away, a spruce a third as light.
+- Past the near distance thin wood is as thin, and has the colour, that it has close to (realistic look, `growthModel: "cambium"`). It was drawn on ribbons up to 4 cm wide in the bark of wood that thick: a tall birch's hanging shoots were pale grey ropes, now dark brown threads; a weeping willow's are yellow.
+- Where a wood asks for more twigs of one kind than are drawn at once, the trees in front keep theirs and those far behind give most of what is missing. All were thinned alike, so a birch wood seen from outside showed its wood through few, big leaves.
+- Past the near distance no tuft of leaves stands in the air by itself: thin wood that is left out there is drawn where no leaves hide that it is missing (realistic look, `growthModel: "cambium"`). With all changes here a wood of nothing but conifers, seen from outside, costs the graphics card about 5 % more than in 0.6.1 at full detail, and a mixed wood up to 3 % more.
 
 ### Added
 

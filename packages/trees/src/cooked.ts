@@ -308,6 +308,8 @@ export function variantShapeKeyOf(args: GrowArgs, lai: number): string {
  * 3: only a limb half as thick as the wood it leaves is one surface with it, and the trunk keeps its thickness through a fork.)
  */
 const WOOD_RECIPE = 3;
+/** ... in the realistic look. (4: a ribbon of the middle distance built stouter than its wood says how much of it is not its own, and thin wood is left out there only where leaves hide it.) */
+const REAL_WOOD_RECIPE = 4;
 
 /** Canonical signature for scan options that alter geometry/shoots/close organs. */
 export function scansSigOf(
@@ -335,7 +337,7 @@ export function scansSigOf(
   const shootFoliage = scans?.shootFoliage ?? (shared || model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);
   const looks = scans?.looks ? cleanValue(scans.looks) : null;
-  return JSON.stringify({ real: true, wood: WOOD_RECIPE, shootFoliage, baked, looks, twigRecipe, shared: shared || undefined, instanced: instanced ? instancedRecipe : undefined });
+  return JSON.stringify({ real: true, wood: REAL_WOOD_RECIPE, shootFoliage, baked, looks, twigRecipe, shared: shared || undefined, instanced: instanced ? instancedRecipe : undefined });
 }
 
 export function seasonalSigOf(seasonal: unknown): string {
