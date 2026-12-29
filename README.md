@@ -28,7 +28,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   optimizeDeps: {
     include: ["three/webgpu", "three/tsl"],
-    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clusters"],
+    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clouds", "webgpu-clusters"],
   },
 });
 ```
@@ -250,10 +250,11 @@ There are seven recipes, and you can write your own.
 | [webgpu-grass](packages/grass) | Lawns, meadows and tall grass |
 | [webgpu-flora](packages/flora) | Ferns, flowers, mushrooms, shrubs, cacti, water plants |
 | [webgpu-rocks](packages/rocks) | Boulders, cliffs, cobbles, stones and dead wood |
+| [webgpu-clouds](packages/clouds) | Volumetric clouds and the sky they stand in: one kind to look at, and a light one for games |
 | [webgpu-stage](packages/stage) | What the others share, and useful alone: starting WebGPU, sky, clouds, sun shadows, the finished picture |
 | [webgpu-clusters](packages/clusters) | Draws meshes of very many triangles by showing only as many as the picture needs |
 
-`webgpu-biome` brings the other six with it. Add one yourself when you import from it.
+`webgpu-biome` brings the other seven with it. Add one yourself when you import from it.
 
 ## Works in
 

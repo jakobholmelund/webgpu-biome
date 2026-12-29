@@ -168,6 +168,9 @@ importers:
 
   packages/biome:
     dependencies:
+      webgpu-clouds:
+        specifier: workspace:^
+        version: link:../clouds
       webgpu-clusters:
         specifier: workspace:^
         version: link:../clusters
@@ -186,6 +189,21 @@ importers:
       webgpu-trees:
         specifier: workspace:^
         version: link:../trees
+    devDependencies:
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vite:
+        specifier: ^8.3.7
+        version: 8.4.0(@types/node@22.20.5)
+
+  packages/clouds:
     devDependencies:
       '@types/three':
         specifier: ^0.187.0
@@ -265,6 +283,10 @@ importers:
         version: 8.4.0(@types/node@22.20.5)
 
   packages/stage:
+    dependencies:
+      webgpu-clouds:
+        specifier: workspace:^
+        version: link:../clouds
     devDependencies:
       '@types/three':
         specifier: ^0.187.0

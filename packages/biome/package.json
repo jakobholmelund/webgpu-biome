@@ -63,6 +63,7 @@
     "prepack": "pnpm run build:lib"
   },
   "dependencies": {
+    "webgpu-clouds": "workspace:^",
     "webgpu-clusters": "workspace:^",
     "webgpu-flora": "workspace:^",
     "webgpu-grass": "workspace:^",

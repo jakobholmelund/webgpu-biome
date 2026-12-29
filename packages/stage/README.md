@@ -18,7 +18,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   optimizeDeps: {
     include: ["three/webgpu", "three/tsl"],
-    exclude: ["webgpu-stage"],
+    exclude: ["webgpu-stage", "webgpu-clouds"],
   },
 });
 ```
@@ -79,13 +79,14 @@ All of it is listed in [src/index.ts](https://github.com/jakobholmelund/webgpu-b
 
 ## The volumetric clouds
 
-`createCloudLayer({ device, origin, extent, offset, billows, clearing, compact })` works on the renderer's own WebGPU device. Only `device` and `origin` are required. You can also give these options as `clouds` to `createTslAtmosphere`: then `atmosphere.clouds` holds the layer, and the atmosphere disposes of it. Otherwise call `clouds.dispose()` yourself.
+`createCloudLayer({ device, origin, extent, offset, billows, clearing, compact, form })` is the light kind of [webgpu-clouds](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/clouds), which comes with this package. It works on the renderer's own WebGPU device. Only `device` and `origin` are required. You can also give these options as `clouds` to `createTslAtmosphere`: then `atmosphere.clouds` holds the layer, and the atmosphere disposes of it. Otherwise call `clouds.dispose()` yourself.
 
 - **Place.** Metres, with x east, y up and z south. Put `origin` near the middle of where your cameras are, at their usual height. The clouds are meant to be seen from below, not far from there.
 - **Each frame**, before you draw: `clouds.update(seconds, sun, wind, cover)`. `sun` is a unit vector towards the sun. `wind` holds its direction in x and y (east and south) and its speed in metres a second in z. `cover` goes from 0 to 1.
 - **In a shader (TSL)**: `clouds.sample(direction)`, for a unit direction, gives how solid the cloud is (`r`), how much sun reaches it (`g`), how high in the layer it is (`b`) and one over its distance, scaled (`a`). The colours are yours.
 - **Their shadow**: `clouds.transmission(worldXZ)` is the share of sunlight that reaches a place on the ground, over a square of `extent` metres that fades to full light at its edge. `clouds.setTerrain((x, z) => y)` gives it your ground's height; without that it takes sea level.
 - **Clouds where you want them**: each of `billows` is `[x offset, height, z offset, radius across, radius up]`, at a height of 1800 to 4750 m and up to 18 km away. `clearing` keeps other clouds away from the middle in fair weather. `clouds.weatherDirection(direction)` holds painted detail fast to the moving cloud.
+- **`form`**: `"towers"` (default), tall banks that change quickly, or `"domes"`, fair-weather clouds with a flat base and a round top, which cost less.
 - **Cost.** The first frame works out every direction; after that each frame renews a sixteenth of them, and the shadow every fourth frame. `compact` keeps a smaller picture of the sky (1536 × 384 instead of 2560 × 640).
 
 ## Licence

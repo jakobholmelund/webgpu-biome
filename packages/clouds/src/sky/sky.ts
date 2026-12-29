@@ -1,0 +1,993 @@
+// The sky for the whole screen: scattered light, clouds marched through and gathered over the frames, and their shadow on the land.
+// From Tripmosphere, an earlier project by the same author. Every shader stage keeps to 8 storage buffers and 16 textures.
+
+import * as THREE from "three/webgpu";
+import {
+  abs,
+  add,
+  atan,
+  clamp,
+  div,
+  dot,
+  exp,
+  floor,
+  float,
+  fract,
+  int,
+  ivec2,
+  length,
+  max,
+  mix,
+  mul,
+  positionLocal,
+  screenUV,
+  select,
+  smoothstep,
+  sqrt,
+  texture,
+  textureLoad,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+} from "three/tsl";
+import { type SkyAir, CLEAR_DAY, airKey } from "../air/air.ts";
+import { ATMOS_CONSTANTS } from "../air/constants.ts";
+import { ATMOS_LUT_WGSL } from "../air/luts.ts";
+import { computeSunDirection } from "../air/sun.ts";
+import { DOMES_DEEP_M } from "../forms/domes.ts";
+import { bakeDomesMap } from "../forms/domesMap.ts";
+import { BAKE_NOISE_3D_WGSL } from "../forms/noise.ts";
+import { BAKE_WEATHER_2D_WGSL } from "../forms/towers.ts";
+import { GPU_BUF, GPU_STAGE, GPU_TEX } from "../gpu.ts";
+import { clampRange } from "../num.ts";
+import { CLOUD_RAYMARCH_WGSL, DOMES_RAYMARCH_WGSL, TEMPORAL_RESOLVE_WGSL, getBayerOffset2x2 } from "./march.ts";
+import { FLUID_PLUME_3D_WGSL } from "../forms/plumes.ts";
+import { BEER_SHADOW_MAP_WGSL, DOMES_SHADOW_MAP_WGSL, FILTER_BEER_SHADOW_WGSL, computeBeerShadowBasis } from "./shadow.ts";
+
+type Vec3 = THREE.Node<"vec3">;
+
+/** What the sky's own light (about 12 at its brightest) is multiplied by for a three.js scene with a sun of about 3. */
+export const SKY_HDR_GAIN = 0.24;
+/** What the finished sky has everywhere, also before its first frame is there and at night. */
+const LEAST_BLUE = [0.03, 0.06, 0.12] as const;
+
+export interface VolumetricSkyOptions {
+  /**
+   * - "domes" (default): fair-weather clouds with a flat base and a round top, large and small, that change slowly.
+   * - "towers": banks cut out of a slab of noise, tall and quick.
+   */
+  form?: "domes" | "towers";
+  /** Steps along a ray through the clouds, 28 to 128 (default 64). Fewer cost less, and show grain at the clouds' edges. */
+  steps?: number;
+  /** Of the towers: wears away the small lumps between the banks, 0 (default: all of them stay) to 1. */
+  tidy?: number;
+}
+
+/** What the sky is like at one frame. All but the time may be left out. */
+export interface VolumetricSkyFrame {
+  /** Seconds. The clouds drift and change with it. */
+  time: number;
+  /** Towards the sun (unit length). Without it, where the air has it (`sunElevationDeg`, `sunAzimuthDeg`). */
+  sun?: readonly [number, number, number];
+  /** Default `CLEAR_DAY`. */
+  air?: SkyAir;
+  /**
+   * How cloudy it is, 0.05 to 0.95 (default 0.45). It is no share of the sky: of the domes 0.2 gives a few small ones, 0.5 covers a fifth
+   * of the sky, 0.7 half of it, and from 0.8 on it is closed.
+   */
+  coverage?: number;
+  /** How thick they are, about 1. */
+  density?: number;
+  /** Of the towers: 0 flat to 1 tall; how far their tops spread, 0 to 1; how torn their edges are, 0 to 1. */
+  tall?: number;
+  anvil?: number;
+  torn?: number;
+  /** Where the wind comes from, up there: degrees from +x towards +z. It blows at 14 m/s. */
+  windAngleDeg?: number;
+  /** Another number, other clouds. */
+  seed?: number;
+  /** Where the eye is, in metres: x, height over the sea, z. Default: where the camera is. */
+  eye?: readonly [number, number, number];
+  /** How much of the sun still reaches the clouds, 1 (default) to 0: after it has set. Of the domes. */
+  sunOnClouds?: number;
+  /** Steps along a ray for this frame, in place of the sky's own. */
+  steps?: number;
+  /** The height in dots of the sky's picture, where it need not be the canvas's: clouds are soft, and a smaller one costs less by its square. */
+  pictureHeight?: number;
+}
+
+/** The picture of the sky as it was last drawn, and the eye it was drawn for. */
+export interface VolumetricSkyPicture {
+  readonly hdrTex: THREE.Texture;
+  readonly active: boolean;
+  readonly forward: readonly [number, number, number];
+  readonly right: readonly [number, number, number];
+  readonly up: readonly [number, number, number];
+  readonly tanHalfFov: number;
+  readonly aspect: number;
+  readonly coverage: number;
+  readonly windOffsetXZ: readonly [number, number];
+}
+
+export interface VolumetricSky {
+  /** Draws the sky behind everything else. Add it to the scene. */
+  readonly mesh: THREE.Mesh;
+  /** The clouds seen from the sun (what `transmission` reads): r depth of their front in km, g density, b optical depth, a thickness in km. */
+  readonly shadowMap: THREE.Texture;
+  /** The light of the air alone in every direction (what `sampleSkyViewLutTsl` reads), and how much of the sun's comes through it. */
+  readonly skyView: THREE.Texture;
+  readonly transmittance: THREE.Texture;
+  /** For a material: how much of the sun comes through the clouds to a place in the world, 0 to 1. All of it farther than 22 km from the eye. */
+  transmission(position: Vec3): THREE.Node<"float">;
+  /** For water, or a fog: the sky's colour in a direction, with its clouds where the eye sees them and open sky elsewhere. */
+  color(direction: Vec3): Vec3;
+  picture(): VolumetricSkyPicture;
+  /** Once a frame, before the scene is drawn. */
+  update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, frame: VolumetricSkyFrame): void;
+  gpuCounts(): { buffers: number; textures: number };
+  dispose(): void;
+}
+
+/** The light of the air alone in a direction, from `skyView`, in the measure of `mesh` (which adds a little blue everywhere; `color` has it too). */
+export function sampleSkyViewLutTsl(
+  skyTexNode: THREE.TextureNode,
+  dirNode: THREE.Node<"vec3">,
+): THREE.Node<"vec3"> {
+  const azim = atan(dirNode.x, dirNode.z);
+  const u = fract(add(div(azim, float(Math.PI * 2)), float(0.5)));
+  const horiz = max(float(1e-5), length(vec2(dirNode.x, dirNode.z)));
+  const elev = atan(dirNode.y, horiz);
+  const signE = select(elev.greaterThanEqual(float(0)), float(1), float(-1));
+  const vRaw = add(float(0.5), mul(mul(float(0.5), signE), sqrt(div(abs(elev), float(Math.PI * 0.5)))));
+  const v = clamp(add(mul(vRaw, float(107 / 108)), float(0.5 / 108)), float(0.005), float(0.995));
+  const rawRgb = skyTexNode.sample(vec2(u, v)).level(float(0)).rgb;
+  return mul(rawRgb, float(SKY_HDR_GAIN));
+}
+
+const _fwd = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _drawSize = new THREE.Vector2();
+const _eye = new THREE.Vector3();
+
+type BackendAccess = {
+  device?: GPUDevice;
+};
+
+/** A sky with clouds for the whole screen. It draws with the renderer's own device, from the first `update` on. */
+export function createVolumetricSky(options: VolumetricSkyOptions = {}): VolumetricSky {
+  const domes = options.form !== "towers";
+  const placeholderHdr = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderHdr.minFilter = THREE.NearestFilter;
+  placeholderHdr.magFilter = THREE.NearestFilter;
+  placeholderHdr.generateMipmaps = false;
+  placeholderHdr.needsUpdate = true;
+
+  const placeholderReflHdr = new THREE.DataTexture(new Uint16Array([0, 0, 0, 15360]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  placeholderReflHdr.minFilter = THREE.LinearFilter;
+  placeholderReflHdr.magFilter = THREE.LinearFilter;
+  placeholderReflHdr.wrapS = THREE.ClampToEdgeWrapping;
+  placeholderReflHdr.wrapT = THREE.ClampToEdgeWrapping;
+  placeholderReflHdr.generateMipmaps = false;
+  placeholderReflHdr.needsUpdate = true;
+
+  const uSkySize = uniform(new THREE.Vector2(1, 1));
+  const uSkyGain = uniform(SKY_HDR_GAIN);
+
+  const skyGeo = new THREE.BufferGeometry();
+  skyGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  skyGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+
+  const mesh = buildSkyCompositeMesh(skyGeo, placeholderHdr, uSkySize, uSkyGain);
+
+  let disposed = false;
+  let initialized = false;
+  let initFailed = false;
+  let device: GPUDevice | null = null;
+
+  // GPU resource handles for clean tracking and disposal
+  const buffers: GPUBuffer[] = [];
+  const textures: GPUTexture[] = [];
+  let uniformBuf: GPUBuffer | null = null;
+  let extraBuf: GPUBuffer | null = null;
+  let linWrapSampler: GPUSampler | null = null;
+  let linClampSampler: GPUSampler | null = null;
+  let skyViewSampler: GPUSampler | null = null;
+
+  let shapeTex: GPUTexture | null = null;
+  let detailTex: GPUTexture | null = null;
+  let weatherTex: GPUTexture | null = null;
+  let fluidTex: [GPUTexture, GPUTexture] | null = null;
+  let transTex: GPUTexture | null = null;
+  let multiTex: GPUTexture | null = null;
+  let skyViewGpuTex: GPUTexture | null = null;
+  let bsmRawTex: GPUTexture | null = null;
+  let bsmGpuTex: GPUTexture | null = null;
+
+  let currTex: GPUTexture | null = null;
+  let historyTex: [GPUTexture, GPUTexture] | null = null;
+  let currView: GPUTextureView | null = null;
+  let historyViews: [GPUTextureView, GPUTextureView] | null = null;
+
+  let fluidAdvectPipe: GPUComputePipeline | null = null;
+  let fluidAdvectBgs: GPUBindGroup[] = [];
+  let transPipe: GPUComputePipeline | null = null;
+  let transBg: GPUBindGroup | null = null;
+  let multiPipe: GPUComputePipeline | null = null;
+  let multiBg: GPUBindGroup | null = null;
+  let skyLutPipe: GPUComputePipeline | null = null;
+  let skyLutBg: GPUBindGroup | null = null;
+  let bsmPipe: GPUComputePipeline | null = null;
+  let bsmBgs: GPUBindGroup[] = [];
+  let bsmFilterPipe: GPUComputePipeline | null = null;
+  let bsmFilterBg: GPUBindGroup | null = null;
+  let rayPipe: GPURenderPipeline | null = null;
+  let rayBgs: GPUBindGroup[] = [];
+  let rayBgl: GPUBindGroupLayout | null = null;
+  let taaPipe: GPURenderPipeline | null = null;
+  let taaBgl: GPUBindGroupLayout | null = null;
+  let taaBgs: [GPUBindGroup, GPUBindGroup] | null = null;
+
+  let bsmExternal: THREE.ExternalTexture | null = null;
+  let skyExternal: THREE.ExternalTexture | null = null;
+  let transExternal: THREE.ExternalTexture | null = null;
+  const histExternal: [THREE.ExternalTexture | null, THREE.ExternalTexture | null] = [null, null];
+  const reflHistExternal: [THREE.ExternalTexture | null, THREE.ExternalTexture | null] = [null, null];
+  let activeReflHdrTex: THREE.Texture = placeholderReflHdr;
+  let reflActive = false;
+  let lastCoverage = 0.5;
+  let lastWindOffX = 0;
+  let lastWindOffZ = 0;
+  let curBasis = {
+    forward: [0, 0, -1] as [number, number, number],
+    right: [1, 0, 0] as [number, number, number],
+    up: [0, 1, 0] as [number, number, number],
+    tanHalfFov: 0.65,
+    aspect: 1.77,
+  };
+
+  const bsmOutTex = standIn();
+  const skyViewOutTex = standIn();
+  const transOutTex = standIn();
+
+  let fullW = 0;
+  let fullH = 0;
+  let halfW = 0;
+  let halfH = 0;
+  let frameIndex = 0;
+  let pingIdx = 0;
+  let fluidReadIdx = 0;
+  let fluidSliceStart = 0;
+  let lutBaked = false;
+  let lastMediumKey = "";
+  let prevBasis = { forward: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], tanHalfFov: 0.65, aspect: 1.77 };
+
+  const uniF32 = new Float32Array(64);
+  const extraF32 = new Float32Array(80);
+  const ownSteps = options.steps ?? 64;
+
+  const ensureGpuInit = (dev: GPUDevice) => {
+    if (initialized || initFailed || disposed) return;
+    initialized = true;
+    device = dev;
+
+    try {
+      const shapeMod = dev.createShaderModule({ code: BAKE_NOISE_3D_WGSL });
+      const atmosMod = dev.createShaderModule({ code: ATMOS_LUT_WGSL });
+      const fluidMod = dev.createShaderModule({ code: FLUID_PLUME_3D_WGSL });
+      const bsmMod = dev.createShaderModule({ code: domes ? DOMES_SHADOW_MAP_WGSL : BEER_SHADOW_MAP_WGSL });
+      const bsmFilterMod = dev.createShaderModule({ code: FILTER_BEER_SHADOW_WGSL });
+      const rayMod = dev.createShaderModule({ code: domes ? DOMES_RAYMARCH_WGSL : CLOUD_RAYMARCH_WGSL });
+      const taaMod = dev.createShaderModule({ code: TEMPORAL_RESOLVE_WGSL });
+
+      uniformBuf = dev.createBuffer({ label: "sky-uni", size: 256, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST });
+      extraBuf = dev.createBuffer({ label: "sky-extra", size: 320, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST });
+      buffers.push(uniformBuf, extraBuf);
+
+      linWrapSampler = dev.createSampler({ addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat", magFilter: "linear", minFilter: "linear" });
+      linClampSampler = dev.createSampler({ addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", addressModeW: "clamp-to-edge", magFilter: "linear", minFilter: "linear" });
+      skyViewSampler = dev.createSampler({ addressModeU: "repeat", addressModeV: "clamp-to-edge", magFilter: "linear", minFilter: "linear" });
+
+      shapeTex = dev.createTexture({ label: "sky-shape", size: [128, 128, 128], dimension: "3d", format: "rgba8unorm", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      detailTex = dev.createTexture({ label: "sky-detail", size: [64, 64, 64], dimension: "3d", format: "rgba8unorm", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      const enc = dev.createCommandEncoder({ label: "sky-init" });
+      const hills = domes ? bakeDomesMap(dev, enc) : null;
+      weatherTex = hills?.map ?? dev.createTexture({ label: "sky-weather", size: [512, 512], format: "rgba8unorm", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      fluidTex = [
+        dev.createTexture({ label: "sky-fluid-0", size: [64, 64, 64], dimension: "3d", format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING }),
+        dev.createTexture({ label: "sky-fluid-1", size: [64, 64, 64], dimension: "3d", format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING }),
+      ];
+      transTex = dev.createTexture({ label: "sky-trans", size: [256, 64], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      multiTex = dev.createTexture({ label: "sky-multi", size: [32, 32], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      skyViewGpuTex = dev.createTexture({ label: "sky-skyview", size: [192, 108], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      bsmRawTex = dev.createTexture({ label: "sky-bsm-raw", size: [512, 512], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      bsmGpuTex = dev.createTexture({ label: "sky-bsm", size: [512, 512], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      textures.push(shapeTex, detailTex, weatherTex, fluidTex[0], fluidTex[1], transTex, multiTex, skyViewGpuTex, bsmRawTex, bsmGpuTex);
+
+      const shapeView = shapeTex.createView({ dimension: "3d" });
+      const detailView = detailTex.createView({ dimension: "3d" });
+      const weatherView = weatherTex.createView();
+      const fluidViews = [fluidTex[0].createView({ dimension: "3d" }), fluidTex[1].createView({ dimension: "3d" })];
+      const transView = transTex.createView();
+      const multiView = multiTex.createView();
+      const skyVView = skyViewGpuTex.createView();
+      const bsmRawView = bsmRawTex.createView();
+      const bsmView = bsmGpuTex.createView();
+
+      bsmExternal = new THREE.ExternalTexture(bsmGpuTex);
+      skyExternal = new THREE.ExternalTexture(skyViewGpuTex);
+      skyExternal.wrapS = THREE.RepeatWrapping;
+      skyExternal.wrapT = THREE.ClampToEdgeWrapping;
+      skyExternal.minFilter = THREE.LinearFilter;
+      skyExternal.magFilter = THREE.LinearFilter;
+      skyExternal.generateMipmaps = false;
+      transExternal = new THREE.ExternalTexture(transTex);
+      transExternal.wrapS = THREE.ClampToEdgeWrapping;
+      transExternal.wrapT = THREE.ClampToEdgeWrapping;
+      transExternal.minFilter = THREE.LinearFilter;
+      transExternal.magFilter = THREE.LinearFilter;
+      transExternal.generateMipmaps = false;
+
+      // One-shot startup bake (3D shape/detail + 2D weather + initial fluid plumes)
+      const bakeBgl = dev.createBindGroupLayout({
+        entries: [{ binding: 0, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba8unorm", viewDimension: "3d" } }],
+      });
+      const shapePipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [bakeBgl] }), compute: { module: shapeMod, entryPoint: "bakeShape3D" } });
+      const detailPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [bakeBgl] }), compute: { module: shapeMod, entryPoint: "bakeDetail3D" } });
+
+      const fInitBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 3, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 4, visibility: GPU_STAGE.COMPUTE, sampler: { type: "filtering" } },
+          { binding: 5, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "3d" } },
+        ],
+      });
+      const fInitPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [fInitBgl] }), compute: { module: fluidMod, entryPoint: "initFluid3D" } });
+
+      for (const [pipe, view, wg] of [
+        [shapePipe, shapeView, 32],
+        [detailPipe, detailView, 16],
+      ] as const) {
+        const bg = dev.createBindGroup({ layout: bakeBgl, entries: [{ binding: 0, resource: view }] });
+        const p = enc.beginComputePass();
+        p.setPipeline(pipe);
+        p.setBindGroup(0, bg);
+        p.dispatchWorkgroups(wg, wg, wg);
+        p.end();
+      }
+      if (!domes) {
+        const pipe = dev.createComputePipeline({ layout: "auto", compute: { module: dev.createShaderModule({ code: BAKE_WEATHER_2D_WGSL }), entryPoint: "bakeWeather2D" } });
+        const p = enc.beginComputePass();
+        p.setPipeline(pipe);
+        p.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: weatherView }] }));
+        p.dispatchWorkgroups(64, 64, 1);
+        p.end();
+      }
+      for (let i = 0; i < 2; i++) {
+        const bg = dev.createBindGroup({
+          layout: fInitBgl,
+          entries: [
+            { binding: 3, resource: shapeView },
+            { binding: 4, resource: linWrapSampler },
+            { binding: 5, resource: fluidViews[i] },
+          ],
+        });
+        const p = enc.beginComputePass();
+        p.setPipeline(fInitPipe);
+        p.setBindGroup(0, bg);
+        p.dispatchWorkgroups(16, 16, 16);
+        p.end();
+      }
+      dev.queue.submit([enc.finish()]);
+      for (const t of hills?.scratch ?? []) t.destroy();
+
+      // What runs every frame
+      const fAdvBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 1, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 2, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 3, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 4, visibility: GPU_STAGE.COMPUTE, sampler: { type: "filtering" } },
+          { binding: 5, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "3d" } },
+        ],
+      });
+      fluidAdvectPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [fAdvBgl] }), compute: { module: fluidMod, entryPoint: "advectPlumes3D" } });
+      fluidAdvectBgs = [0, 1].map((ri) =>
+        dev.createBindGroup({
+          layout: fAdvBgl,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf! } },
+            { binding: 1, resource: { buffer: extraBuf! } },
+            { binding: 2, resource: fluidViews[ri] },
+            { binding: 3, resource: shapeView },
+            { binding: 4, resource: linWrapSampler! },
+            { binding: 5, resource: fluidViews[1 - ri] },
+          ],
+        }),
+      );
+
+      const tBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 1, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 5, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d" } },
+        ],
+      });
+      transPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [tBgl] }), compute: { module: atmosMod, entryPoint: "bakeTransmittanceLUT" } });
+      transBg = dev.createBindGroup({ layout: tBgl, entries: [{ binding: 1, resource: { buffer: extraBuf } }, { binding: 5, resource: transView }] });
+
+      const mBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 1, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 2, visibility: GPU_STAGE.COMPUTE, sampler: { type: "filtering" } },
+          { binding: 3, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 5, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d" } },
+        ],
+      });
+      multiPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [mBgl] }), compute: { module: atmosMod, entryPoint: "bakeMultiScatteringLUT" } });
+      multiBg = dev.createBindGroup({
+        layout: mBgl,
+        entries: [
+          { binding: 1, resource: { buffer: extraBuf } },
+          { binding: 2, resource: linClampSampler },
+          { binding: 3, resource: transView },
+          { binding: 5, resource: multiView },
+        ],
+      });
+
+      const sBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 1, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 2, visibility: GPU_STAGE.COMPUTE, sampler: { type: "filtering" } },
+          { binding: 3, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 4, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 5, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d" } },
+        ],
+      });
+      skyLutPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [sBgl] }), compute: { module: atmosMod, entryPoint: "bakeSkyViewLUT" } });
+      skyLutBg = dev.createBindGroup({
+        layout: sBgl,
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuf } },
+          { binding: 1, resource: { buffer: extraBuf } },
+          { binding: 2, resource: linClampSampler },
+          { binding: 3, resource: transView },
+          { binding: 4, resource: multiView },
+          { binding: 5, resource: skyVView },
+        ],
+      });
+
+      const bsmBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 1, visibility: GPU_STAGE.COMPUTE, buffer: { type: "uniform" } },
+          { binding: 2, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 3, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 4, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 5, visibility: GPU_STAGE.COMPUTE, sampler: { type: "filtering" } },
+          { binding: 6, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d" } },
+        ],
+      });
+      bsmPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [bsmBgl] }), compute: { module: bsmMod, entryPoint: "bakeBeerShadowMap" } });
+      bsmBgs = [0, 1].map((ri) =>
+        dev.createBindGroup({
+          layout: bsmBgl,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf! } },
+            { binding: 1, resource: { buffer: extraBuf! } },
+            { binding: 2, resource: shapeView },
+            { binding: 3, resource: fluidViews[ri] },
+            { binding: 4, resource: weatherView },
+            { binding: 5, resource: linWrapSampler! },
+            { binding: 6, resource: bsmRawView },
+          ],
+        }),
+      );
+
+      const bfBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPU_STAGE.COMPUTE, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 1, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d" } },
+        ],
+      });
+      bsmFilterPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [bfBgl] }), compute: { module: bsmFilterMod, entryPoint: "filterBeerShadowMap" } });
+      bsmFilterBg = dev.createBindGroup({ layout: bfBgl, entries: [{ binding: 0, resource: bsmRawView }, { binding: 1, resource: bsmView }] });
+
+      rayBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPU_STAGE.FRAGMENT, buffer: { type: "uniform" } },
+          { binding: 1, visibility: GPU_STAGE.FRAGMENT, buffer: { type: "uniform" } },
+          { binding: 2, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 3, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 4, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float", viewDimension: "3d" } },
+          { binding: 5, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 6, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 7, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 8, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 9, visibility: GPU_STAGE.FRAGMENT, sampler: { type: "filtering" } },
+          { binding: 10, visibility: GPU_STAGE.FRAGMENT, sampler: { type: "filtering" } },
+          { binding: 11, visibility: GPU_STAGE.FRAGMENT, sampler: { type: "filtering" } },
+        ],
+      });
+      rayPipe = dev.createRenderPipeline({
+        layout: dev.createPipelineLayout({ bindGroupLayouts: [rayBgl] }),
+        vertex: { module: rayMod, entryPoint: "vsMain" },
+        fragment: { module: rayMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }] },
+        primitive: { topology: "triangle-list" },
+      });
+      rayBgs = [0, 1].map((ri) =>
+        dev.createBindGroup({
+          layout: rayBgl!,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf! } },
+            { binding: 1, resource: { buffer: extraBuf! } },
+            { binding: 2, resource: shapeView },
+            { binding: 3, resource: detailView },
+            { binding: 4, resource: fluidViews[ri] },
+            { binding: 5, resource: weatherView },
+            { binding: 6, resource: transView },
+            { binding: 7, resource: skyVView },
+            { binding: 8, resource: bsmView },
+            { binding: 9, resource: linWrapSampler! },
+            { binding: 10, resource: linClampSampler! },
+            { binding: 11, resource: skyViewSampler! },
+          ],
+        }),
+      );
+
+      taaBgl = dev.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPU_STAGE.FRAGMENT, buffer: { type: "uniform" } },
+          { binding: 1, visibility: GPU_STAGE.FRAGMENT, buffer: { type: "uniform" } },
+          { binding: 2, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
+          { binding: 3, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
+          { binding: 4, visibility: GPU_STAGE.FRAGMENT, sampler: { type: "filtering" } },
+        ],
+      });
+      taaPipe = dev.createRenderPipeline({
+        layout: dev.createPipelineLayout({ bindGroupLayouts: [taaBgl] }),
+        vertex: { module: taaMod, entryPoint: "vsMain" },
+        fragment: { module: taaMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }] },
+        primitive: { topology: "triangle-list" },
+      });
+    } catch (error) {
+      initFailed = true;
+      console.warn("webgpu-clouds: the sky could not be set up", error);
+    }
+  };
+
+  const ensureRenderTargets = (w: number, h: number) => {
+    if (!device || !taaBgl || !linClampSampler) return;
+    if (currTex && fullW === w && fullH === h) return;
+
+    const killTex = (t: GPUTexture | null) => {
+      if (!t) return;
+      const idx = textures.indexOf(t);
+      if (idx >= 0) textures.splice(idx, 1);
+      t.destroy();
+    };
+    killTex(currTex);
+    if (historyTex) {
+      killTex(historyTex[0]);
+      killTex(historyTex[1]);
+    }
+    histExternal[0]?.dispose();
+    histExternal[1]?.dispose();
+    histExternal[0] = null;
+    histExternal[1] = null;
+    reflHistExternal[0]?.dispose();
+    reflHistExternal[1]?.dispose();
+    reflHistExternal[0] = null;
+    reflHistExternal[1] = null;
+    activeReflHdrTex = placeholderReflHdr;
+    reflActive = false;
+
+    fullW = Math.max(320, Math.round(w));
+    fullH = Math.max(200, Math.round(h));
+    halfW = Math.max(160, Math.ceil(fullW / 2));
+    halfH = Math.max(100, Math.ceil(fullH / 2));
+
+    currTex = device.createTexture({ label: "sky-curr", size: [halfW, halfH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING });
+    historyTex = [
+      device.createTexture({ label: "sky-hist-0", size: [fullW, fullH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING }),
+      device.createTexture({ label: "sky-hist-1", size: [fullW, fullH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING }),
+    ];
+    textures.push(currTex, historyTex[0], historyTex[1]);
+    currView = currTex.createView();
+    historyViews = [historyTex[0].createView(), historyTex[1].createView()];
+    histExternal[0] = new THREE.ExternalTexture(historyTex[0]);
+    histExternal[1] = new THREE.ExternalTexture(historyTex[1]);
+    reflHistExternal[0] = new THREE.ExternalTexture(historyTex[0]);
+    reflHistExternal[1] = new THREE.ExternalTexture(historyTex[1]);
+    for (const ext of reflHistExternal) {
+      if (!ext) continue;
+      ext.wrapS = THREE.ClampToEdgeWrapping;
+      ext.wrapT = THREE.ClampToEdgeWrapping;
+      ext.minFilter = THREE.LinearFilter;
+      ext.magFilter = THREE.LinearFilter;
+      ext.generateMipmaps = false;
+    }
+
+    taaBgs = [
+      device.createBindGroup({
+        layout: taaBgl,
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuf! } },
+          { binding: 1, resource: { buffer: extraBuf! } },
+          { binding: 2, resource: currView },
+          { binding: 3, resource: historyViews[1] },
+          { binding: 4, resource: linClampSampler },
+        ],
+      }),
+      device.createBindGroup({
+        layout: taaBgl,
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuf! } },
+          { binding: 1, resource: { buffer: extraBuf! } },
+          { binding: 2, resource: currView },
+          { binding: 3, resource: historyViews[0] },
+          { binding: 4, resource: linClampSampler },
+        ],
+      }),
+    ];
+    frameIndex = 0;
+  };
+
+  // What the materials that ask the sky need of its picture and of its shadow.
+  const seen = texture(placeholderReflHdr), open = texture(skyViewOutTex), shade = texture(bsmOutTex);
+  const uAhead = uniform(new THREE.Vector3(0, 0, -1)), uRight = uniform(new THREE.Vector3(1, 0, 0)), uUp = uniform(new THREE.Vector3(0, 1, 0)), uLens = uniform(new THREE.Vector2(1, 1));
+  const uEye = uniform(new THREE.Vector3()), uAcross = uniform(new THREE.Vector4()), uAlong = uniform(new THREE.Vector4());
+
+  return {
+    mesh,
+    get shadowMap() { return (bsmExternal as unknown as THREE.Texture) ?? bsmOutTex; },
+    get skyView() { return (skyExternal as unknown as THREE.Texture) ?? skyViewOutTex; },
+    get transmittance() { return (transExternal as unknown as THREE.Texture) ?? transOutTex; },
+    transmission(position) {
+      const at = position.sub(uEye), uv = vec2(dot(at, uAcross.xyz).mul(uAcross.w), dot(at, uAlong.xyz).mul(uAlong.w)).add(0.5);
+      const edge = abs(uv.sub(0.5)), beyond = smoothstep(0.45, 0.5, max(edge.x, edge.y)); // (of the map: 22 km from the eye)
+      const over = smoothstep(ATMOS_CONSTANTS.CLOUD_BOT_M, domes ? ATMOS_CONSTANTS.CLOUD_BOT_M + DOMES_DEEP_M : ATMOS_CONSTANTS.CLOUD_TOP_M, position.y);
+      return mix(exp(shade.sample(uv).level(float(0)).z.mul(-0.6)), float(1), max(beyond, over)) as unknown as THREE.Node<"float">;
+    },
+    color(direction) {
+      const far = dot(direction, uAhead), at = vec2(dot(direction, uRight), dot(direction, uUp)).div(max(far, 0.05)).div(uLens);
+      const uv = vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5)));
+      const inside = smoothstep(0.05, 0.12, far).mul(float(1).sub(smoothstep(0.92, 1, abs(at.x)))).mul(float(1).sub(smoothstep(0.92, 1, abs(at.y))));
+      const air = sampleSkyViewLutTsl(open, vec3(direction.x, max(direction.y, 0.004), direction.z));
+      return mix(air, seen.sample(clamp(uv, 0, 1)).level(float(0)).rgb.mul(SKY_HDR_GAIN), inside).add(vec3(...LEAST_BLUE)) as unknown as Vec3;
+    },
+    picture() {
+      return {
+        hdrTex: activeReflHdrTex,
+        active: reflActive,
+        forward: curBasis.forward,
+        right: curBasis.right,
+        up: curBasis.up,
+        tanHalfFov: curBasis.tanHalfFov,
+        aspect: curBasis.aspect,
+        coverage: lastCoverage,
+        windOffsetXZ: [lastWindOffX, lastWindOffZ],
+      };
+    },
+    update(renderer, camera, frame) {
+      if (disposed) return;
+      const dev = (renderer.backend as unknown as BackendAccess | undefined)?.device ?? null;
+      if (!dev) return;
+      ensureGpuInit(dev);
+      if (initFailed || !device || !uniformBuf || !extraBuf) return;
+
+      renderer.getDrawingBufferSize(_drawSize);
+      const share = frame.pictureHeight && _drawSize.y ? frame.pictureHeight / _drawSize.y : 1;
+      const dw = Math.max(320, Math.round((_drawSize.x || 1280) * share));
+      const dh = Math.max(200, Math.round((_drawSize.y || 720) * share));
+      ensureRenderTargets(dw, dh);
+      if (!currView || !historyViews || !taaBgs) return;
+
+      const air = frame.air ?? CLEAR_DAY;
+      const sunDir = frame.sun ?? computeSunDirection(air.sunElevationDeg, air.sunAzimuthDeg);
+      camera.updateMatrixWorld();
+      const [eyeX, eyeY, eyeZ] = frame.eye ?? _eye.setFromMatrixPosition(camera.matrixWorld).toArray();
+      const bsmBasis = computeBeerShadowBasis(sunDir);
+
+      const me = camera.matrixWorld.elements;
+      _right.set(me[0], me[1], me[2]).normalize();
+      _up.set(me[4], me[5], me[6]).normalize();
+      _fwd.set(-me[8], -me[9], -me[10]).normalize();
+      const tanHalfFov = Math.tan(((camera.fov * 0.5) * Math.PI) / 180);
+      const aspect = camera.aspect || dw / dh;
+
+      const t = frame.time;
+      const windAng = ((frame.windAngleDeg ?? 245) * Math.PI) / 180;
+      const windDirX = Math.cos(windAng);
+      const windDirZ = Math.sin(windAng);
+      const windDist = t * 14;
+      const boilPhase = t * (domes ? 0.0045 : 0.038);
+      const seed = frame.seed ?? 255;
+
+      uniF32[0] = dw;
+      uniF32[1] = dh;
+      uniF32[2] = t;
+      uniF32[3] = frameIndex;
+      uniF32[4] = _fwd.x;
+      uniF32[5] = _fwd.y;
+      uniF32[6] = _fwd.z;
+      uniF32[7] = tanHalfFov;
+      uniF32[8] = _right.x;
+      uniF32[9] = _right.y;
+      uniF32[10] = _right.z;
+      uniF32[11] = aspect;
+      uniF32[12] = _up.x;
+      uniF32[13] = _up.y;
+      uniF32[14] = _up.z;
+      uniF32[15] = frameIndex === 0 ? 1 : 0;
+
+      uniF32[16] = prevBasis.forward[0];
+      uniF32[17] = prevBasis.forward[1];
+      uniF32[18] = prevBasis.forward[2];
+      uniF32[19] = prevBasis.tanHalfFov;
+      uniF32[20] = prevBasis.right[0];
+      uniF32[21] = prevBasis.right[1];
+      uniF32[22] = prevBasis.right[2];
+      uniF32[23] = prevBasis.aspect;
+      uniF32[24] = prevBasis.up[0];
+      uniF32[25] = prevBasis.up[1];
+      uniF32[26] = prevBasis.up[2];
+      uniF32[27] = 0.86;
+
+      uniF32[28] = sunDir[0];
+      uniF32[29] = sunDir[1];
+      uniF32[30] = sunDir[2];
+      uniF32[32] = air.sunColor[0];
+      uniF32[33] = air.sunColor[1];
+      uniF32[34] = air.sunColor[2];
+      uniF32[39] = air.ambientLift;
+      uniF32[40] = air.horizonTint[0];
+      uniF32[41] = air.horizonTint[1];
+      uniF32[42] = air.horizonTint[2];
+
+      uniF32[44] = clampRange(frame.coverage ?? 0.45, 0.05, 0.95);
+      uniF32[45] = frame.tall ?? 0.64;
+      uniF32[46] = frame.density ?? 1.12;
+      uniF32[47] = frame.torn ?? 0.82;
+      uniF32[48] = frame.anvil ?? 0.18;
+      uniF32[52] = windDirX;
+      uniF32[53] = windDirZ;
+      uniF32[54] = windDist;
+      uniF32[55] = boilPhase;
+      uniF32[56] = ((seed * 37.13) % 400) - 200;
+      uniF32[57] = ((seed * 73.91) % 400) - 200;
+      uniF32[59] = frame.steps ?? ownSteps;
+      uniF32[60] = air.isNight ? 1 : 0;
+      uniF32[61] = options.tidy ?? 0;
+      uniF32[62] = 1 - clampRange(frame.sunOnClouds ?? 1, 0, 1);
+      uniF32[63] = 0.85;
+
+      const [bayerX, bayerY] = getBayerOffset2x2(frameIndex);
+      extraF32[0] = dw;
+      extraF32[1] = dh;
+      extraF32[2] = halfW;
+      extraF32[3] = halfH;
+      extraF32[4] = bayerX;
+      extraF32[5] = bayerY;
+      extraF32[6] = frameIndex;
+      extraF32[7] = bsmBasis.zOffset;
+      extraF32[8] = bsmBasis.right[0];
+      extraF32[9] = bsmBasis.right[1];
+      extraF32[10] = bsmBasis.right[2];
+      extraF32[11] = bsmBasis.halfExtent;
+      extraF32[12] = bsmBasis.up[0];
+      extraF32[13] = bsmBasis.up[1];
+      extraF32[14] = bsmBasis.up[2];
+      extraF32[15] = bsmBasis.halfExtentV;
+      extraF32[16] = bsmBasis.shadowDir[0];
+      extraF32[17] = bsmBasis.shadowDir[1];
+      extraF32[18] = bsmBasis.shadowDir[2];
+      extraF32[19] = ATMOS_CONSTANTS.CLOUD_MID_M;
+      extraF32[20] = fluidSliceStart;
+      extraF32[21] = ATMOS_CONSTANTS.FLUID_SLICES_PER_FRAME;
+      extraF32[22] = 0.04;
+      extraF32[23] = 0.85;
+      extraF32[24] = air.groundAlbedo[0];
+      extraF32[25] = air.groundAlbedo[1];
+      extraF32[26] = air.groundAlbedo[2];
+      extraF32[27] = air.ozoneScale;
+      extraF32[28] = air.rayleighScale;
+      extraF32[29] = air.mieScale;
+      extraF32[30] = air.sunIlluminance;
+      extraF32[31] = air.multiScatterFactor;
+      extraF32[55] = Math.max(0, eyeY);
+      extraF32[58] = eyeX;
+      extraF32[59] = eyeZ;
+
+      device.queue.writeBuffer(uniformBuf, 0, uniF32.buffer);
+      device.queue.writeBuffer(extraBuf, 0, extraF32.buffer);
+
+      const enc = device.createCommandEncoder({ label: "sky-frame" });
+      const medKey = `${airKey(air)}:${Math.round(eyeY / 25)}:${sunDir.map((v) => v.toFixed(3)).join()}`;
+      const needLutBake = !lutBaked || medKey !== lastMediumKey;
+      if (needLutBake) {
+        lastMediumKey = medKey;
+        lutBaked = true;
+        if (transPipe && transBg && multiPipe && multiBg) {
+          const tp = enc.beginComputePass();
+          tp.setPipeline(transPipe);
+          tp.setBindGroup(0, transBg);
+          tp.dispatchWorkgroups(32, 8, 1);
+          tp.end();
+
+          const mp = enc.beginComputePass();
+          mp.setPipeline(multiPipe);
+          mp.setBindGroup(0, multiBg);
+          mp.dispatchWorkgroups(4, 4, 1);
+          mp.end();
+        }
+        if (skyLutPipe && skyLutBg) {
+          const sp = enc.beginComputePass();
+          sp.setPipeline(skyLutPipe);
+          sp.setBindGroup(0, skyLutBg);
+          sp.dispatchWorkgroups(24, 14, 1);
+          sp.end();
+        }
+      }
+
+      // Rolling-slice 64^3 fluid thermal plumes + BSM
+      if (fluidAdvectPipe && !domes) {
+        const fp = enc.beginComputePass();
+        fp.setPipeline(fluidAdvectPipe);
+        fp.setBindGroup(0, fluidAdvectBgs[fluidReadIdx]);
+        fp.dispatchWorkgroups(16, 16, ATMOS_CONSTANTS.FLUID_SLICES_PER_FRAME / 4);
+        fp.end();
+        fluidSliceStart = (fluidSliceStart + ATMOS_CONSTANTS.FLUID_SLICES_PER_FRAME) % ATMOS_CONSTANTS.FLUID_GRID_SIZE;
+        if (fluidSliceStart === 0) fluidReadIdx = 1 - fluidReadIdx;
+      }
+
+      const cut = Math.hypot(eyeX - uEye.value.x, eyeZ - uEye.value.z) > 1000;
+      if ((needLutBake || cut || (frameIndex & 15) === 0) && bsmPipe && bsmFilterPipe && bsmFilterBg) {
+        // Where the map lies is told only with the map: it is made round the eye of this frame, and stays there until the next one.
+        uEye.value.set(eyeX, ATMOS_CONSTANTS.CLOUD_MID_M, eyeZ);
+        uAcross.value.set(...bsmBasis.right, 0.5 / bsmBasis.halfExtent);
+        uAlong.value.set(...bsmBasis.up, 0.5 / bsmBasis.halfExtentV);
+        const bp = enc.beginComputePass();
+        bp.setPipeline(bsmPipe);
+        bp.setBindGroup(0, bsmBgs[fluidReadIdx]);
+        bp.dispatchWorkgroups(64, 64, 1);
+        bp.end();
+
+        const bfp = enc.beginComputePass();
+        bfp.setPipeline(bsmFilterPipe);
+        bfp.setBindGroup(0, bsmFilterBg);
+        bfp.dispatchWorkgroups(64, 64, 1);
+        bfp.end();
+      }
+
+      if (rayPipe) {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: currView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        });
+        rp.setPipeline(rayPipe);
+        rp.setBindGroup(0, rayBgs[fluidReadIdx]);
+        rp.draw(3);
+        rp.end();
+      }
+
+      const writeIdx = pingIdx;
+      if (taaPipe) {
+        const tp = enc.beginRenderPass({
+          colorAttachments: [{ view: historyViews[writeIdx], loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        });
+        tp.setPipeline(taaPipe);
+        tp.setBindGroup(0, taaBgs[writeIdx]);
+        tp.draw(3);
+        tp.end();
+      }
+
+      device.queue.submit([enc.finish()]);
+
+      uSkySize.value.set(dw, dh);
+      const extHist = histExternal[writeIdx];
+      if (extHist && mesh.userData.texNode) {
+        (mesh.userData.texNode as THREE.TextureNode).value = extHist;
+      }
+      const extRefl = reflHistExternal[writeIdx];
+      activeReflHdrTex = (extRefl as unknown as THREE.Texture) ?? placeholderReflHdr;
+      reflActive = Boolean(extRefl);
+      curBasis = {
+        forward: [_fwd.x, _fwd.y, _fwd.z],
+        right: [_right.x, _right.y, _right.z],
+        up: [_up.x, _up.y, _up.z],
+        tanHalfFov,
+        aspect,
+      };
+      seen.value = activeReflHdrTex;
+      if (skyExternal) open.value = skyExternal as unknown as THREE.Texture;
+      if (bsmExternal) shade.value = bsmExternal as unknown as THREE.Texture;
+      uAhead.value.copy(_fwd);
+      uRight.value.copy(_right);
+      uUp.value.copy(_up);
+      uLens.value.set(tanHalfFov * aspect, tanHalfFov);
+      lastCoverage = uniF32[44];
+      lastWindOffX = windDirX * windDist + uniF32[56] * 55;
+      lastWindOffZ = windDirZ * windDist + uniF32[57] * 55;
+
+      pingIdx = 1 - writeIdx;
+      frameIndex++;
+      prevBasis = {
+        forward: [_fwd.x, _fwd.y, _fwd.z],
+        right: [_right.x, _right.y, _right.z],
+        up: [_up.x, _up.y, _up.z],
+        tanHalfFov,
+        aspect,
+      };
+    },
+    gpuCounts() {
+      if (disposed) return { buffers: 0, textures: 0 };
+      return { buffers: buffers.length, textures: textures.length };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const b of buffers) b.destroy();
+      for (const t of textures) t.destroy();
+      buffers.length = 0;
+      textures.length = 0;
+      bsmExternal?.dispose();
+      skyExternal?.dispose();
+      transExternal?.dispose();
+      histExternal[0]?.dispose();
+      histExternal[1]?.dispose();
+      reflHistExternal[0]?.dispose();
+      reflHistExternal[1]?.dispose();
+      bsmExternal = null;
+      skyExternal = null;
+      transExternal = null;
+      histExternal[0] = null;
+      histExternal[1] = null;
+      reflHistExternal[0] = null;
+      reflHistExternal[1] = null;
+      activeReflHdrTex = placeholderReflHdr;
+      reflActive = false;
+      skyGeo.dispose();
+      (mesh.material as THREE.Material).dispose();
+      placeholderHdr.dispose();
+      placeholderReflHdr.dispose();
+      bsmOutTex.dispose();
+      skyViewOutTex.dispose();
+      transOutTex.dispose();
+    },
+  };
+}
+
+/** One dot in place of a map that is not there yet. (Smooth, as the map will be: three.js settles when it builds a shader how that reads.) */
+function standIn(): THREE.DataTexture {
+  const one = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  one.minFilter = one.magFilter = THREE.LinearFilter;
+  return one;
+}
+
+function buildSkyCompositeMesh(
+  geo: THREE.BufferGeometry,
+  initialTex: THREE.Texture,
+  uSkySize: THREE.UniformNode<"vec2", THREE.Vector2>,
+  uSkyGain: THREE.UniformNode<"float", number>,
+): THREE.Mesh {
+  const texNode = texture(initialTex);
+  const px = ivec2(clamp(floor(screenUV.mul(uSkySize)), vec2(0, 0), uSkySize.sub(1)));
+  const hdr = textureLoad(texNode as unknown as THREE.Texture, px, int(0));
+  const mat = new THREE.MeshBasicNodeMaterial();
+  mat.side = THREE.DoubleSide;
+  mat.depthTest = false;
+  mat.depthWrite = false;
+  mat.toneMapped = true;
+  mat.vertexNode = vec4(positionLocal.xy, 0.0, 1.0);
+  // (A little blue at the least, also before the first frame is there.)
+  mat.colorNode = add(mul(hdr.rgb, uSkyGain), vec4(...LEAST_BLUE, 0).rgb);
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = "volumetric-sky";
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1000;
+  mesh.userData.texNode = texNode;
+  return mesh;
+}

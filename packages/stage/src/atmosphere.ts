@@ -1,6 +1,6 @@
 // Shared WebGPU TSL atmosphere, sky dome, aerial perspective, cloud shadows, and 5-tap PCF sun shadow sampling.
 
-import { createCloudLayer, type CloudLayerOptions } from "./clouds/layer.ts";
+import { createCloudLayer, type CloudLayerOptions } from "webgpu-clouds";
 import * as THREE from "three/webgpu";
 import {
   Fn,

@@ -50,7 +50,7 @@ Options:
 
 Targets:
   all, demos, biomes, cycles
-  stage, grass, trees, rocks, flora, biome, clusters (or webgpu-*)
+  clouds, stage, grass, trees, rocks, flora, biome, clusters (or webgpu-*)
   demo:<pkg>, cycle:<pkg>, <demo-id> (one-tree, grass-patch, rock-on-slope, ferns-on-a-bank)
   <recipe>, <recipe>/floor, <recipe>/vista
 `);
@@ -163,7 +163,8 @@ const CYCLES = [
   { key: "flora", pkg: "webgpu-flora", query: "?cycle=6", cycles: 6 },
   { key: "trees", pkg: "webgpu-trees", query: "?cycle=6", cycles: 6 },
   { key: "grass", pkg: "webgpu-grass", query: "?cycle=6", cycles: 6 },
-  { key: "biome", pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", query: "?side=120&edit=0&cycle=4", cycles: 4, uses: ["stage", "grass", "trees", "rocks", "flora"] },
+  { key: "biome", pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", query: "?side=120&edit=0&cycle=4", cycles: 4, uses: ["clouds", "stage", "grass", "trees", "rocks", "flora"] },
+  { key: "clouds", pkg: "webgpu-clouds", dir: "packages/clouds", example: "packages/clouds/lab", query: "?cycle=3", cycles: 3 },
   { key: "clusters", pkg: "webgpu-clusters", dir: "packages/clusters", example: "packages/clusters/lab", query: "?instances=512&cycle=2", cycles: 2, uses: ["stage"] },
   { key: "clusters-forest", pkg: "webgpu-clusters", dir: "packages/clusters", example: "packages/clusters/lab", query: "?scene=forest&trees=64&cycle=2", cycles: 2, uses: ["stage"] },
 ];
@@ -197,7 +198,7 @@ function sha256(buf) {
 function packAndBuildConsumers(tmpDir, selectedKeys) {
   const packsDir = join(tmpDir, "packs");
   mkdirSync(packsDir, { recursive: true });
-  const allTargets = [...DEMOS, { key: "stage", pkg: "webgpu-stage", dir: "packages/stage" }, CYCLES.find((c) => c.key === "biome")];
+  const allTargets = [...DEMOS, { key: "clouds", pkg: "webgpu-clouds", dir: "packages/clouds" }, { key: "stage", pkg: "webgpu-stage", dir: "packages/stage" }, CYCLES.find((c) => c.key === "biome")];
   const needPacks = new Set();
   for (const key of selectedKeys) {
     const t = allTargets.find((x) => x.key === key);
@@ -302,6 +303,8 @@ async function startWorkspaceViteServer(baselineDir) {
     resolve: {
       dedupe: ["three"],
       alias: [
+        { find: /^webgpu-clouds$/, replacement: resolve(ROOT, "packages/clouds/src/index.ts") },
+        { find: /^webgpu-clouds\/shaders$/, replacement: resolve(ROOT, "packages/clouds/src/shaders.ts") },
         { find: /^webgpu-stage$/, replacement: resolve(ROOT, "packages/stage/src/index.ts") },
         { find: /^webgpu-trees$/, replacement: resolve(ROOT, "packages/trees/src/index.ts") },
         { find: /^webgpu-grass$/, replacement: resolve(ROOT, "packages/grass/src/index.ts") },
@@ -684,7 +687,10 @@ function detectChangedTargets() {
       else if (p.startsWith("packages/rocks/") || p.startsWith("examples/rock-on-slope/")) out.add("rocks");
       else if (p.startsWith("packages/flora/") || p.startsWith("examples/ferns-on-a-bank/")) out.add("flora");
       else if (p.startsWith("packages/clusters/") || p.startsWith("tooling/cluster-baker/")) out.add("clusters");
-      else if (p.startsWith("packages/stage/") || p.startsWith("packages/biome/") || p.startsWith("examples/woodland-by-recipe/")) out.add("biome");
+      else if (p.startsWith("packages/clouds/")) {
+        out.add("clouds");
+        out.add("biome");
+      } else if (p.startsWith("packages/stage/") || p.startsWith("packages/biome/") || p.startsWith("examples/woodland-by-recipe/")) out.add("biome");
       else if (p.startsWith("examples/grass-under-trees/")) {
         out.add("grass");
         out.add("trees");
@@ -750,7 +756,7 @@ function resolveSelection(tokens) {
     for (const d of DEMOS) demoKeys.add(d.key);
     for (const b of BIOMES) addBiomeView(b);
     for (const c of CYCLES) {
-      if (PACKED && (c.key === "clusters" || c.key === "clusters-forest")) continue;
+      if (PACKED && (c.key === "clouds" || c.key === "clusters" || c.key === "clusters-forest")) continue;
       cycleKeys.add(c.key);
     }
     return {
@@ -775,7 +781,7 @@ function resolveSelection(tokens) {
     }
     if (t === "cycles") {
       for (const c of CYCLES) {
-        if (PACKED && (c.key === "clusters" || c.key === "clusters-forest")) continue;
+        if (PACKED && (c.key === "clouds" || c.key === "clusters" || c.key === "clusters-forest")) continue;
         cycleKeys.add(c.key);
       }
       continue;
@@ -783,6 +789,10 @@ function resolveSelection(tokens) {
     if (shortPkg === "biome" || shortPkg === "stage") {
       for (const b of BIOMES) addBiomeView(b);
       cycleKeys.add("biome");
+      continue;
+    }
+    if (shortPkg === "clouds") {
+      cycleKeys.add("clouds");
       continue;
     }
     if (shortPkg === "clusters") {
@@ -815,7 +825,7 @@ function resolveSelection(tokens) {
       continue;
     }
     throw new Error(
-      `Unknown acceptance target ${JSON.stringify(t)}. Valid targets: all, demos, biomes, cycles, stage, grass, trees, rocks, flora, biome, clusters, demo:<pkg>, cycle:<pkg>, <recipe>[/floor|/vista]`,
+      `Unknown acceptance target ${JSON.stringify(t)}. Valid targets: all, demos, biomes, cycles, clouds, stage, grass, trees, rocks, flora, biome, clusters, demo:<pkg>, cycle:<pkg>, <recipe>[/floor|/vista]`,
     );
   }
 

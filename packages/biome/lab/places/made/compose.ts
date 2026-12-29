@@ -14,7 +14,7 @@ import { TAU, between, chance, clamp01, smooth } from "./chance.ts";
 import { ACROSS, type Measured, type Seen, UP, look, measure } from "./eye.ts";
 import { FLOWERING, type FlowerKind, LEADERS, type Leader, MOUNTAINS, type Mountains, type PlaceEdit, type StoneKind, TREE_KINDS, type TreeKind, numberOf } from "./edits.ts";
 import { wayThrough } from "./way.ts";
-import { type Season, type Woods, dayOf, dealt, woodsOf } from "./woods.ts";
+import { type Season, WOODS, type Woods, dayOf, dealt, woodsOf } from "./woods.ts";
 
 /** What the opening looks at: over a lake, along its shore, down on it from a rise, a small lake in the wood, a slow stream, or a meadow from the wood's edge. */
 export const LAYOUTS = ["across", "shore", "high", "tarn", "stream", "edge"] as const;
@@ -103,6 +103,15 @@ const ROUND = Array.from({ length: 81 * 81 }, (_, i) => [(i % 81) - 40, Math.flo
 const rowOf = (shapes: readonly Shape[], id: string) => { const i = shapes.findIndex((s) => s.id === id); if (i < 0) throw new Error(`no shape "${id}"`); return i; };
 const PARTS_HERE = ["spruceTall", "spruceYoung", "pineTall", "birchTall", "birchSlim"].map((id) => rowOf(LAKE_SHAPES, id));
 
+/** The first number that may stand in other woods than the mountains' own: those before it are as they were chosen. */
+export const WOODS_FROM = 25;
+/** The woods a number is dealt where none are asked for: of each eight in a row four are the mountains' own, and each of the others comes once. */
+export function woodsFor(seed: number): Woods {
+  if (seed < WOODS_FROM) return "mountain";
+  const others = WOODS.slice(1), bag: Woods[] = [...others, ...others.map(() => WOODS[0])], n = bag.length, block = Math.floor((seed - WOODS_FROM) / n);
+  for (let i = n - 1; i > 0; i--) { const j = Math.floor(chance(block, 62, i) * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+  return bag[(seed - WOODS_FROM) % n];
+}
 /** The season a number is dealt where none is asked for. */
 export function seasonFor(seed: number, woods?: Woods): Season { const stock = woodsOf(woods), luck = chance(seed, 60); return stock ? dealt(stock, luck) : luck < 0.34 ? "september" : "june"; }
 /** Every layout once in each six numbers in a row, in an order of its own. */

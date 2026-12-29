@@ -17,7 +17,7 @@ Do **not** run full `pnpm acceptance` or `pnpm consumer:*` after routine edits.
 
 ### Tier 2 — Pre-release & explicit benchmark runs
 Run the heavy suite **only** when preparing a release (`pnpm release`), or when explicitly asked by the user:
-- `pnpm check` (`typecheck` + `test` + `build` across all seven packages)
+- `pnpm check` (`typecheck` + `test` + `build` across all eight packages)
 - `pnpm reference:scenes --check docs/reference-scenes.json`
 - `pnpm consumer:*` (isolated `/tmp` tarball `pnpm pack` + `pnpm install` + Vite build checks)
 - `pnpm acceptance` (all demos, 6 biome recipes × `floor`/`vista` PNG baseline diffs & GPU timings, and `?cycle=N` leak checks; runs headlessly against workspace Vite sources by default, or with `--packed` against packed tarballs)

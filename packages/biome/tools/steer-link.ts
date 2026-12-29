@@ -46,7 +46,7 @@ export const OPENS = {
     layout: { is: "word", of: ["across", "shore", "high", "tarn", "stream", "edge"], may: true, says: "What the opening looks at. across: over a lake. shore: along its shore. high: down on it from a rise. tarn: a small lake in the wood. stream: a slow stream through a meadow. edge: a meadow from the edge of the wood, without water." },
     wood: { is: "number", least: 0, most: 1, may: true, says: "How much of the land the wood takes." },
     flowers: { is: "number", least: 0, most: 1, may: true, says: "How much of the meadow stands in flower." },
-    woods: { is: "word", of: ["mountain", "beech", "larch", "heath", "wet"], may: true, says: "What grows there. mountain: spruce, pine and birch. beech: a beech wood. larch: a high valley of larches. heath: pines and birches over heather. wet: alders and willows." },
+    woods: { is: "word", of: ["mountain", "beech", "larch", "heath", "wet"], may: true, says: "What grows there. mountain: spruce, pine and birch. beech: a beech wood. larch: a high valley of larches. heath: pines and birches over heather. wet: alders and willows. Left out: the number decides. Say it where it matters which trees or flowers there are." },
     season: { is: "word", of: ["may", "june", "august", "september", "october"], may: true, says: "june with its flowers, august with the heather out, september with its birches turning, october with beeches and larches in gold." },
     light: { is: "word", of: ["clear", "low"], may: true, says: "clear: the sun well up. low: an hour from its rise or its setting." },
     mountains: { is: "word", of: ["one", "twins", "wall", "three"], may: true, says: "What stands behind: one great summit, two, a long wall, or three." },
@@ -78,7 +78,8 @@ export function addressOf(args: Record<string, unknown>, things: Things, deal: (
   if ("why" in read) return { why: String(read.why) };
   const { do: _, ...asked } = read;
   if (page === "place") {
-    const { seed = deal(), ...more } = asked, words = new URLSearchParams({ seed: String(seed), ...Object.fromEntries(Object.entries(more).map(([k, v]) => [k, String(v)])) });
+    // (The leaders are named for the mountains' own meadow: who asks for one asks for that.)
+    const { seed = deal(), ...said } = asked, more = said.leader && !said.woods ? { ...said, woods: "mountain" } : said, words = new URLSearchParams({ seed: String(seed), ...Object.fromEntries(Object.entries(more).map(([k, v]) => [k, String(v)])) });
     return { to: `grove.html?${words}`, says: `at place number ${seed}${Object.keys(more).length ? ` (${Object.entries(more).map(([k, v]) => `${k}: ${v}`).join(", ")})` : ""}` };
   }
   if (!asked.kind && !name) return { to: "studio.html", says: "in the studio" };

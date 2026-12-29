@@ -15,7 +15,7 @@ import { type Changing, type Laid, type PlaceOf, layOut, makePlace } from "../ma
 import { type LaidRange, type RangeDress, bearingOf, createRange, layRange, noonOf, survey } from "../mountains.ts";
 import { chance, clamp01, smooth } from "./chance.ts";
 import { FLOWER_KINDS, LEADERS, MOUNTAINS, placeWords } from "./edits.ts";
-import { type Choice, type Ground, LATITUDE, LAYOUTS, LIGHTS, type Layout, MOST_OWN, type OwnTree, SEASONS, type Plan, bedOf, compose, dealtShapes, groundOf, layoutFor, ownTree, pickFor, seasonFor, shapesOf } from "./compose.ts";
+import { type Choice, type Ground, LATITUDE, LAYOUTS, LIGHTS, type Layout, MOST_OWN, type OwnTree, SEASONS, type Plan, bedOf, compose, dealtShapes, groundOf, layoutFor, ownTree, pickFor, seasonFor, shapesOf, woodsFor } from "./compose.ts";
 import type { Gardener } from "./own.ts";
 import { WOODS, type Woods, farTree, monthOf, plantsOf, sayOf, wordsFor as wordsIn, woodsOf } from "./woods.ts";
 import { clad, groundsFor, leavesOf, yearOf } from "./woodsLand.ts";
@@ -197,7 +197,8 @@ export function choiceIn(query: URLSearchParams): Choice & { pick?: number } {
   const share = (name: string) => { const v = Number.parseFloat(query.get(name) ?? ""); return Number.isFinite(v) ? clamp01(v) : undefined; }, one = <T extends string>(name: string, of: readonly T[]) => of.find((o) => o === query.get(name));
   const seed = Math.abs(Math.trunc(Number(query.get("seed")))) % 1e6 || 0, pick = query.has("pick") ? Math.trunc(Number(query.get("pick"))) & 7 : undefined;
   const own = query.getAll("tree").slice(0, 2 * MOST_OWN.kinds).map((text) => ({ name: text.slice(0, text.indexOf(":")), recipe: text.slice(text.indexOf(":") + 1) })).filter((k, _, all) => isKept(k) && ownTree(k) !== null && keptAs(all, k.name) === k).slice(0, MOST_OWN.kinds);
-  const woods = one("woods", WOODS), stock = woodsOf(woods), words = placeWords(own.map((k) => k.name), wordsIn(woods)), edits = query.getAll("edit").slice(0, 4 * MOST_KEPT).map((text) => unspell(words, text)).filter((e): e is Edit => !("why" in e)).slice(0, MOST_KEPT);
+  // (The woods are the number's where none are asked for. The mountains' own go without a name.)
+  const asked = one("woods", WOODS) ?? woodsFor(seed), woods = asked === "mountain" ? undefined : asked, stock = woodsOf(woods), words = placeWords(own.map((k) => k.name), wordsIn(woods)), edits = query.getAll("edit").slice(0, 4 * MOST_KEPT).map((text) => unspell(words, text)).filter((e): e is Edit => !("why" in e)).slice(0, MOST_KEPT);
   return { ...(own.length ? { own } : {}), seed, layout: one("layout", LAYOUTS), ...(woods && { woods }), season: one("season", SEASONS), light: one("light", LIGHTS), wood: share("wood"), flowers: share("flowers"), mountains: one("mountains", MOUNTAINS), leader: stock ? one("leader", Object.keys(stock.leads)) : one("leader", LEADERS), pick, edits };
 }
 /** What a number deals where nothing else is asked for, as `compose` has it. */
@@ -213,7 +214,8 @@ export const chosenIn = (query: URLSearchParams): Chosen => { const { pick, edit
 /** The shortest words for an address that give the same place again. */
 export function wordsFor({ edits, own = [], hand: _hand, ...choice }: Chosen): string {
   const said = [`seed=${choice.seed}`], usual = usually(choice.seed, choice.woods) as Record<string, unknown>;
-  for (const key of ["layout", "woods", "wood", "flowers", "season", "light", "mountains", "leader"] as const) if (choice[key] !== undefined && choice[key] !== usual[key]) said.push(`${key}=${choice[key]}`);
+  const stands = { ...choice, woods: choice.woods ?? "mountain" }; usual.woods = woodsFor(choice.seed);
+  for (const key of ["layout", "woods", "wood", "flowers", "season", "light", "mountains", "leader"] as const) if (stands[key] !== undefined && stands[key] !== usual[key]) said.push(`${key}=${stands[key]}`);
   if (choice.pick !== pickOf(choice)) said.push(`pick=${choice.pick}`);
   const words = placeWords(own.map((k) => k.name), wordsIn(choice.woods));
   return [...said, ...usedOf(own, edits).map((k) => `tree=${k.name}:${k.recipe}`), ...edits.map((e) => `edit=${spell(words, e)}`)].join("&");

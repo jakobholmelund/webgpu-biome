@@ -407,6 +407,7 @@ export {
 // webgpu-biome can name them too. Their functions and catalogues (species lists, `createTrees`, ...) are
 // the libraries' own: a host that builds its own recipes or draws a library alone installs that library.
 export type { Atmosphere, AtmosphereOptions, CambiumGrowthOptions, GrownTree, OcclusionMode, Plan, SeasonalGrowthOptions, TreeDetail, TreeGrowthModel, TreeInstance, TreeLook, TreeRoot, TreeSpecies, TreeWindMode, Trees, TreesOptions, TwigTrim } from "webgpu-trees";
+export type { SkyAir, VolumetricSkyPicture } from "webgpu-clouds";
 export type { Grass, GrassDistance, GrassMap, GrassMix, GrassTransitions, HeightSource, MapSource, Species as GrassSpecies } from "webgpu-grass";
 export type { RockArchetype, RockDetail, RockPlacementMode, RockSpecies, Rocks } from "webgpu-rocks";
 export type { Flora, FloraDetail, FloraSpecies, TurfSuppressionGrid } from "webgpu-flora";

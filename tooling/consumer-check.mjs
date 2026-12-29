@@ -4,7 +4,7 @@
 //
 //   node tooling/consumer-check.mjs grass [--out <dir>]
 //   node tooling/consumer-check.mjs grass-under-trees      (an example that composes several libraries)
-//   node tooling/consumer-check.mjs biome                  (webgpu-biome alone; its six libraries come in
+//   node tooling/consumer-check.mjs biome                  (webgpu-biome alone; its seven libraries come in
 //                                                           as its dependencies, from their packs)
 //   node tooling/consumer-check.mjs biome --libs-from-npm  (the same, with the libraries as published on npm)
 //   node tooling/consumer-check.mjs trees --as-written     (nothing packed: the example with the version ranges
@@ -31,8 +31,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = {
-  stage: { pkg: "webgpu-stage", dir: "packages/stage", example: null },
-  clusters: { pkg: "webgpu-clusters", dir: "packages/clusters", example: null, uses: ["stage"] },
+  clouds: { pkg: "webgpu-clouds", dir: "packages/clouds", example: null },
+  stage: { pkg: "webgpu-stage", dir: "packages/stage", example: null, uses: ["clouds"] },
+  clusters: { pkg: "webgpu-clusters", dir: "packages/clusters", example: null, uses: ["stage", "clouds"] },
   grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch" },
   rocks: { pkg: "webgpu-rocks", dir: "packages/rocks", example: "examples/rock-on-slope" },
   flora: { pkg: "webgpu-flora", dir: "packages/flora", example: "examples/ferns-on-a-bank" },
@@ -43,9 +44,9 @@ const TARGETS = {
   "woodland-by-hand": { pkgs: ["grass", "trees", "rocks", "flora"], example: "examples/woodland-by-hand" },
   // Biome: the app installs webgpu-biome only. Its libraries are its dependencies, packed with it (and pinned
   // to the packs with overrides) unless --libs-from-npm, when they are the versions on npm.
-  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", uses: ["stage", "clusters", "grass", "trees", "rocks", "flora"] },
+  biome: { pkg: "webgpu-biome", dir: "packages/biome", example: "examples/woodland-by-recipe", uses: ["clouds", "stage", "clusters", "grass", "trees", "rocks", "flora"] },
   // The starter: all of them at once, in an app that names each. (Biome first: the clusters are found beside it.)
-  grove: { pkgs: ["biome", "stage", "grass", "trees", "rocks", "flora"], example: "examples/grove", uses: ["clusters"] },
+  grove: { pkgs: ["biome", "stage", "grass", "trees", "rocks", "flora"], example: "examples/grove", uses: ["clouds", "clusters"] },
 };
 TARGETS["woodland-by-recipe"] = TARGETS.biome;
 /** The libraries a target installs directly: itself, or the ones it composes. */
@@ -150,7 +151,9 @@ if (target.example) {
   writeFileSync(join(app, "index.html"), '<!doctype html><meta charset="utf-8"><script type="module" src="/src/main.ts"></script>\n');
   writeFileSync(
     join(app, "src", "main.ts"),
-    name === "clusters"
+    name === "clouds"
+      ? `import * as THREE from "three/webgpu";\nimport { CLEAR_DAY, type CloudLayer, computeSunDirection, createCloudLayer, createVolumetricSky } from "${target.pkg}";\nimport { evaluateHGDraine } from "${target.pkg}/shaders";\nconst sky = createVolumetricSky({ form: "domes" });\nconst scene = new THREE.Scene();\nscene.add(sky.mesh);\nconst layerOf = (device: GPUDevice): CloudLayer => createCloudLayer({ device, origin: [0, 2, 0], form: "domes" });\nconsole.log(THREE.REVISION, CLEAR_DAY, computeSunDirection(12, 48), evaluateHGDraine, layerOf);\n`
+      : name === "clusters"
       ? `import * as THREE from "three/webgpu";\nimport { ClusterRenderer, buildProceduralUnitRockCmesh } from "${target.pkg}";\nconst cmesh = buildProceduralUnitRockCmesh();\nconst cam = new THREE.PerspectiveCamera();\nconsole.log(THREE.REVISION, cam.isPerspectiveCamera, ClusterRenderer.name, cmesh.header.clusterCount);\n`
       : `import * as THREE from "three/webgpu";\nimport { EARLY_LIGHT, PARK_DEFAULT_LOOK, buildTslSky, createTslAtmosphere, resolveLook } from "${target.pkg}";\nconst atmo = createTslAtmosphere({ look: resolveLook(PARK_DEFAULT_LOOK, EARLY_LIGHT) });\nconst sky = buildTslSky(atmo);\nconsole.log(THREE.REVISION, sky.name);\n`,
   );
@@ -199,7 +202,10 @@ const appThree = realpathSync(join(app, "node_modules", "three"));
 const installedDirs = {};
 for (const lib of libs) installedDirs[lib.pkg] = realpathSync(join(app, "node_modules", lib.pkg));
 // (Not the app's own dependencies: found beside the package that depends on them, as pnpm lays them out.)
-for (const lib of used) installedDirs[lib.pkg] = realpathSync(join(installedDirs[libs[0].pkg], "..", lib.pkg));
+for (const lib of used) {
+  const beside = Object.values(installedDirs).map((dir) => join(dir, "..", lib.pkg));
+  installedDirs[lib.pkg] = realpathSync(beside.find((dir) => existsSync(dir)) ?? beside[0]);
+}
 for (const lib of [...libs, ...used]) {
   const installed = installedDirs[lib.pkg];
   check(!installed.startsWith(ROOT), `installed ${lib.pkg} is outside the workspace (${installed})`);

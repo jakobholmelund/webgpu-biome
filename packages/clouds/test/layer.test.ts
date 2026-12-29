@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Vector3 } from "three/webgpu";
-import { bakeCloudBanks, BANK_LEVELS, BANK_SIZE } from "../src/clouds/banks.ts";
+import { bakeCloudBanks, BANK_LEVELS, BANK_SIZE } from "../src/layer/banks.ts";
 import { createCloudLayer } from "../src/index.ts";
+import { card } from "./card.ts";
 
 test("bank lobes share a bounded field and clip at the weather volume", () => {
   const a = [0,3275,0,900,850] as const;
@@ -18,34 +19,11 @@ test("bank lobes share a bounded field and clip at the weather volume", () => {
 });
 
 test("full first bake, interleaved updates, integrated wind, terrain upload and disposal", () => {
-  const resources = new Set<object>();
-  const frames: number[][] = [];
-  const passes: string[] = [];
-  let receivers: Float32Array | undefined;
-  const resource = ({label}:{label:string}) => {
-    const r = {label,createView:()=>({}),destroy:()=>assert.ok(resources.delete(r))};
-    resources.add(r);
-    return r;
-  };
-  const device = {
-    createTexture:resource, createBuffer:resource,
-    createSampler:()=>({}),createBindGroup:()=>({}),createShaderModule:()=>({}),
-    createComputePipeline:({compute}:{compute:{entryPoint:string}})=>({entryPoint:compute.entryPoint,getBindGroupLayout:()=>({})}),
-    createCommandEncoder:()=>({
-      beginComputePass:()=>({
-        setPipeline:(p:{entryPoint:string})=>passes.push(p.entryPoint),
-        setBindGroup(){},dispatchWorkgroups(){},end(){},
-      }),finish(){},
-    }),
-    queue:{ submit(){}, writeBuffer(b:{label:string},_offset:number,data:Float32Array) {
-      if (b.label==="cloud receivers") receivers=data;
-      else frames.push(Array.from(data));
-    }},
-  } as unknown as GPUDevice;
+  const { device, resources, frames, passes, ground } = card();
   const layer = createCloudLayer({device, origin:[100,50,130],extent:256,compact:true});
   layer.setTerrain((x,z)=>x+z);
-  assert.equal(receivers?.[0],-24);
-  assert.equal(receivers?.at(-1),484);
+  assert.equal(ground.receivers?.[0],-24);
+  assert.equal(ground.receivers?.at(-1),484);
   const sun = new Vector3(-0.8,0.6,0);
   const wind = new Vector3(1,0,4);
   layer.update(1,sun,wind,0.25);
@@ -65,4 +43,16 @@ test("full first bake, interleaved updates, integrated wind, terrain upload and 
   layer.update(3,sun,wind,0.25);
   assert.equal(frames.length,18);
   assert.equal(resources.size,0);
+});
+
+test("the domes have their map before the first frame, no warm air to stir, and give everything back", () => {
+  const { device, resources, passes } = card(), sun = new Vector3(0, 1, 0), wind = new Vector3(1, 0, 6);
+  const layer = createCloudLayer({ device, origin: [0, 2, 0], form: "domes", billows: [[0, 2600, -9000, 1200, 800]], clearing: 9000 });
+  assert.ok(passes.length > 20 && !passes.some((p) => /Shape|sky|shadow/.test(p)), "the map alone, at once");
+  const baked = passes.length;
+  for (let i = 0; i < 20; i++) layer.update(i / 10, sun, wind, 0.4);
+  assert.deepEqual([...new Set(passes.slice(baked))], ["bakeShape3D", "bakeDetail3D", "sky", "shadow"]);
+  assert.ok([...resources].every((r) => !/plume|cells/.test((r as { label: string }).label)));
+  layer.dispose();
+  assert.equal(resources.size, 0);
 });

@@ -7,7 +7,7 @@ export default defineConfig({
   // three.js is named, so that the page and the libraries get the same copy of it.
   optimizeDeps: {
     include: ["three/webgpu", "three/tsl"],
-    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clusters"],
+    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clouds", "webgpu-clusters"],
   },
   build: { target: "es2022" },
 });

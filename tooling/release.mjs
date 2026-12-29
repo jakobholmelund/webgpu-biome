@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Release the libraries to npm, each after the ones it depends on:
 //
-//   webgpu-stage;  then webgpu-clusters, -grass, -rocks, -flora, -trees;  then webgpu-biome
+//   webgpu-clouds;  then webgpu-stage;  then webgpu-clusters, -grass, -rocks, -flora, -trees;  then webgpu-biome
 //
 //   pnpm release --plan     what is not on npm yet, in order, and the commands to publish it (runs no checks)
 //   pnpm release            check everything and show what each package would publish (nothing is published)
@@ -9,7 +9,7 @@
 //   --only grass,trees      only these packages (by short or full name): their checks, blockers, and publishing
 //
 // Biome is checked against its libraries as published, so a release that changes them takes two commands: the
-// libraries first (`--only stage,clusters,… --publish`), then biome (`--only biome --publish`). `--plan` prints both.
+// libraries first (`--only clouds,stage,clusters,… --publish`), then biome (`--only biome --publish`). `--plan` prints both.
 //
 // Before publishing it requires:
 //   - a clean working tree on main, level with origin/main, so what is published is a pushed commit;
@@ -38,13 +38,14 @@ const PLAN = process.argv.includes("--plan");
 
 // In the order they are published: a package after every library it depends on.
 const PACKAGES = [
+  { name: "webgpu-clouds", dir: "packages/clouds", check: "clouds", provenance: null },
   { name: "webgpu-stage", dir: "packages/stage", check: "stage", provenance: null },
   { name: "webgpu-clusters", dir: "packages/clusters", check: "clusters", provenance: null },
   { name: "webgpu-grass", dir: "packages/grass", check: "grass", example: true, provenance: null },
   { name: "webgpu-rocks", dir: "packages/rocks", check: "rocks", example: true, provenance: "ASSETS.md" },
   { name: "webgpu-flora", dir: "packages/flora", check: "flora", example: true, provenance: "ASSETS.md" },
   { name: "webgpu-trees", dir: "packages/trees", check: "trees", example: true, provenance: "assets/SOURCES.md" },
-  // Last, and in a run of its own when a library is new: its install check takes the six above from npm.
+  // Last, and in a run of its own when a library is new: its install check takes the seven above from npm.
   { name: "webgpu-biome", dir: "packages/biome", check: "biome", example: true, provenance: "ASSETS.md", libsFromNpm: true },
 ];
 

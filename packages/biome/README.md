@@ -12,7 +12,7 @@ Whole landscapes for [three.js](https://threejs.org) on WebGPU. One call lays ou
 pnpm add webgpu-biome three@^0.187.0
 ```
 
-The four libraries above come with it, and so do `webgpu-stage` and `webgpu-clusters`. Add one yourself when you import from it.
+The four libraries above come with it, and so do `webgpu-stage`, `webgpu-clouds` and `webgpu-clusters`. Add one yourself when you import from it.
 
 **With Vite, put this in `vite.config.js`.** It leaves the libraries out of the dev server's pre-bundling, so that each finds the pictures and workers beside it, and names three.js, so that it is loaded once only. Without it, trees lose their bark and the ground maker stops with an error:
 
@@ -22,7 +22,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   optimizeDeps: {
     include: ["three/webgpu", "three/tsl"],
-    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clusters"],
+    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clouds", "webgpu-clusters"],
   },
 });
 ```

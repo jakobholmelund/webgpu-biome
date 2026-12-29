@@ -9,7 +9,7 @@ import { FLORA_SPECIES } from "webgpu-flora";
 import { ALL_SPECIES, openCookedTrees, unpackCookedTrees } from "webgpu-trees";
 import { seasonOn } from "../lab/grove/hours.ts";
 import { SHAPES as GROVE } from "../lab/grove/layout.ts";
-import { type Plan, LAYOUTS, compose, groundOf, pickFor, planFor, shapesOf } from "../lab/places/made/compose.ts";
+import { type Plan, LAYOUTS, WOODS_FROM, compose, groundOf, pickFor, planFor, shapesOf, woodsFor } from "../lab/places/made/compose.ts";
 import { changed, wordsWith } from "../lab/places/made/bench.ts";
 import { choiceIn, chosenIn, placeOf, planOf, wordsFor as addressOf } from "../lab/places/made/mountain.ts";
 import { kindOf, tell } from "../lab/places/made/tell.ts";
@@ -18,7 +18,7 @@ import { groundsFor } from "../lab/places/made/woodsLand.ts";
 import { type Edit, type Words, readEdit } from "../lab/steer/words.ts";
 import { notAName } from "../lab/studio/kept.ts";
 import { SHAPES as STUDIO } from "../lab/studio/wood.ts";
-import { OPENS } from "../tools/steer-link.ts";
+import { OPENS, addressOf as opened } from "../tools/steer-link.ts";
 
 const NUMBERS = Array.from({ length: 24 }, (_, i) => i + 1), picks = NUMBERS.map((seed) => pickFor({ seed }));
 const plans = WOOD_SETS.map((set) => ({ set, of: NUMBERS.map((seed, i) => compose({ seed, woods: set.name }, picks[i])) })), all = plans.flatMap(({ of }) => of), own = NUMBERS.map((seed, i) => compose({ seed }, picks[i]));
@@ -179,4 +179,41 @@ test("a place in other woods is worked on like any other: its own trees, its own
 
 test("a visitor's tree is never called what some place calls one of its own", () => {
   for (const { kinds } of WOOD_SETS) for (const name of [...Object.keys(kinds), ...Object.keys(kindsIn())]) assert.ok(notAName(name), name);
+});
+
+test("a plain number may stand in other woods from 25 up: half of them do, and each of the four comes as often as the others", () => {
+  for (let seed = 0; seed < WOODS_FROM; seed++) { assert.equal(woodsFor(seed), "mountain"); assert.equal(chosenIn(new URLSearchParams(`seed=${seed}`)).woods, undefined, `number ${seed} is as it was chosen`); }
+  assert.equal(WOODS_FROM, 25);
+  const orders = new Set<string>();
+  for (let from = WOODS_FROM; from < 1625; from += 8) {
+    const eight = Array.from({ length: 8 }, (_, i) => woodsFor(from + i));
+    assert.deepEqual([...eight].sort(), ["beech", "heath", "larch", "mountain", "mountain", "mountain", "mountain", "wet"], `from ${from}`);
+    orders.add(eight.join(" "));
+  }
+  assert.ok(orders.size > 150, `${orders.size} orders in 200`);
+});
+
+test("an address says the woods only where they are not the number's, and gives the same place again", () => {
+  const at = (words: string) => chosenIn(new URLSearchParams(words));
+  for (let seed = WOODS_FROM; seed < WOODS_FROM + 16; seed++) {
+    const plain = at(`seed=${seed}`), dealt = woodsFor(seed), p = planOf(plain);
+    assert.equal(p.woods ?? "mountain", dealt);
+    assert.equal(addressOf(plain), `seed=${seed}`);
+    assert.deepEqual(p, planOf(at(`seed=${seed}&woods=${dealt}`)));
+    for (const woods of WOODS) {
+      const there = at(`seed=${seed}&woods=${woods}`), words = addressOf(there);
+      assert.equal(words.includes("woods="), woods !== dealt, words);
+      assert.deepEqual(planOf(at(words)), planOf(there), words);
+    }
+    // (On an open page another number keeps the woods that are loaded, and the address says so.)
+    const moved = changed(at("seed=7"), [{ do: "place", seed } as Edit]).state;
+    assert.equal(planOf(at(addressOf(moved))).woods, undefined, addressOf(moved));
+  }
+});
+
+test("who asks for the mountain meadow's flowers gets the mountain wood, whatever the number", () => {
+  const seed = Array.from({ length: 8 }, (_, i) => WOODS_FROM + i).find((n) => woodsFor(n) !== "mountain")!, ask = (args: Record<string, unknown>) => { const to = opened({ page: "place", ...args }, {}, () => seed); assert.ok("to" in to, JSON.stringify(to)); return chosenIn(new URLSearchParams(to.to.split("?")[1])); };
+  assert.equal(ask({ leader: "poppies" }).woods, undefined);
+  assert.equal(ask({ leader: "poppies" }).leader, "poppies");
+  assert.equal(ask({}).woods, woodsFor(seed));
 });

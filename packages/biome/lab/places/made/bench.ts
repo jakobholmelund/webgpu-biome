@@ -41,7 +41,7 @@ Places are told as ahead and right, in metres, from the spot where the place fir
 One can walk within about 126 m of the middle; past that are far woods and the mountains, which no edit reaches one by one.
 Pictures: from "here" (as the person sees it), "start", "map" (from above, with a grid and the names of what stands near), or { "ahead": 20, "right": -5, "toward": 90, "up": 0 }, where toward is 0 the way the place opened and 90 to the right.
 Work as a gardener would: look first, change one thing at a time, look again. The map tells where there is room. Light, sky and start show at once; all else takes a few seconds. A place carries at most ${MOST_KEPT} changes.
-What wood it stands in is chosen as a place is opened: \`open\` it anew with \`woods\` (mountain: spruce, pine and birch; beech; larch; heath; wet). With the same seed it is the same land, without what was changed on it.
+What wood it stands in is chosen as a place is opened: \`open\` it anew with \`woods\` (mountain: spruce, pine and birch; beech; larch; heath; wet). Left out there, the number decides it. With the same seed it is the same land, without what was changed on it.
 A tree of another kind or shape than these comes from the studio: \`open\` it with page "studio", make the tree there, keep it with the edit keep and a name, then \`open\` with page "back", which brings this place again as it was left. The edit trees then takes that name as a kind. Keep a tree anew under its name and plant it once more, and all of that name here are the new one.`;
 
 /** What an edit takes the place of, where an earlier one of its kind no longer shows. */

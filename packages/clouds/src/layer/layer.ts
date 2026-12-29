@@ -1,8 +1,11 @@
 import * as THREE from "three/webgpu";
 import { asin, atan, cameraPosition, clamp, float, mix, normalize, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
-import { BAKE_NOISE_3D_WGSL, BAKE_WEATHER_2D_WGSL, PLUMES } from "./fields.ts";
+import { BAKE_NOISE_3D_WGSL } from "../forms/noise.ts";
+import { LAYER_PLUMES_WGSL } from "../forms/plumes.ts";
+import { LAYER_WEATHER_WGSL } from "../forms/towers.ts";
 import { BANK_LEVELS, BANK_SIZE, bakeCloudBanks, type CloudBillow } from "./banks.ts";
-import { MARCH } from "./march.ts";
+import { bakeDomesMap } from "../forms/domesMap.ts";
+import { LAYER_MARCH_WGSL } from "./march.ts";
 
 // WebGPU flag values, also usable by hosts without ambient WebGPU globals.
 const GPUBufferUsage = { COPY_DST: 8, UNIFORM: 64, STORAGE: 128 };
@@ -10,6 +13,11 @@ const GPUTextureUsage = { TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_DST: 2 };
 
 export interface CloudLayerOptions {
   device: GPUDevice;
+  /**
+   * - "towers" (default): banks cut out of a slab of noise, tall and quick.
+   * - "domes": fair-weather clouds with a flat base and a round top, large and small, that change slowly.
+   */
+  form?: "towers" | "domes";
   /** Centre of the directional cache in world metres. */
   origin: readonly [number,number,number];
   /** Side of the receiver map in metres. */
@@ -24,7 +32,7 @@ export interface CloudLayerOptions {
 }
 
 export function createCloudLayer(options: CloudLayerOptions) {
-  const {device,origin,extent = 3072,offset = [0,0],compact} = options;
+  const {device,origin,extent = 3072,offset = [0,0],compact,form = "towers"} = options;
   const width = compact ? 1536 : 2560, rows = width/4;
   const side = 128, height = rows+side;
   const buffers: GPUBuffer[] = [], textures: GPUTexture[] = [];
@@ -44,14 +52,23 @@ export function createCloudLayer(options: CloudLayerOptions) {
   const atlas = image("cloud light and ground transmission",width,height);
   const shape = image("cloud lobes",96,96,96).createView();
   const detail = image("cloud erosion",48,48,48).createView();
-  const weather = image("cloud weather cells",256).createView();
+  // The domes' map takes some sixty small passes, once: it is made here, and not in the first frame.
+  const hills = form==="domes" ? device.createCommandEncoder({label:"cloud hills"}) : null;
+  const map = hills && bakeDomesMap(device,hills);
+  if (hills && map) {
+    device.queue.submit([hills.finish()]);
+    for (const t of map.scratch) t.destroy();
+    textures.push(map.map);
+  }
+  const weather = (map?.map ?? image("cloud weather cells",256)).createView();
   const banks = options.billows?.length ? options.billows : null;
   const mask = banks
     ? image("cloud banks",BANK_SIZE,BANK_SIZE,BANK_LEVELS,"r8unorm")
     : image("empty cloud banks",2,2,2,"r8unorm");
   if (banks) device.queue.writeTexture({texture:mask},bakeCloudBanks(banks),
     {bytesPerRow:BANK_SIZE,rowsPerImage:BANK_SIZE},[BANK_SIZE,BANK_SIZE,BANK_LEVELS]);
-  const fluids = [0,1].map(i=>image("thermal plume "+i,32,32,32,"rgba16float").createView());
+  // (Only the towers have warm air rising through them.)
+  const fluids = map ? [] : [0,1].map(i=>image("thermal plume "+i,32,32,32,"rgba16float").createView());
   const wrap = device.createSampler({addressModeU:"repeat",addressModeV:"repeat",addressModeW:"repeat",
     minFilter:"linear",magFilter:"linear"});
   const ext = new THREE.ExternalTexture(atlas);
@@ -60,8 +77,8 @@ export function createCloudLayer(options: CloudLayerOptions) {
   ext.minFilter = ext.magFilter = THREE.LinearFilter;
   const module = (label:string,code:string) => device.createShaderModule({label,code});
   const noise = module("Tripmosphere Perlin-Worley",BAKE_NOISE_3D_WGSL);
-  const plumes = module("Tripmosphere thermal plumes",PLUMES);
-  const march = module("Cumulus",MARCH);
+  const plumes = map ? null : module("Tripmosphere thermal plumes",LAYER_PLUMES_WGSL);
+  const march = module("Cumulus",LAYER_MARCH_WGSL[form]);
   const kernel = (shader:GPUShaderModule,entryPoint:string,...sets:(GPUBindingResource|null)[][]) => {
     const pipeline = device.createComputePipeline({label:entryPoint,layout:"auto",compute:{module:shader,entryPoint}});
     const groups = sets.map(resources=>device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
@@ -74,10 +91,10 @@ export function createCloudLayer(options: CloudLayerOptions) {
   };
   const shapeBake = kernel(noise,"bakeShape3D",[shape]);
   const detailBake = kernel(noise,"bakeDetail3D",[detail]);
-  const weatherBake = kernel(module("Cloud cover",BAKE_WEATHER_2D_WGSL),"bakeWeather2D",[weather]);
-  const seed = kernel(plumes,"initFluid3D",[null,null,shape,wrap,fluids[0]]);
-  const evolve = kernel(plumes,"advectPlumes3D",...fluids.map((src,i)=>[{buffer:frame},src,shape,wrap,fluids[1-i]]));
-  const views = fluids.map(src=>[{buffer:frame},weather,shape,detail,src,wrap,atlas.createView(),mask.createView()]);
+  const weatherBake = map ? null : kernel(module("Cloud cover",LAYER_WEATHER_WGSL),"bakeWeather2D",[weather]);
+  const seed = plumes && kernel(plumes,"initFluid3D",[null,null,shape,wrap,fluids[0]]);
+  const evolve = plumes && kernel(plumes,"advectPlumes3D",...fluids.map((src,i)=>[{buffer:frame},src,shape,wrap,fluids[1-i]]));
+  const views = (plumes ? fluids : [null]).map(src=>[{buffer:frame},weather,shape,detail,src,wrap,atlas.createView(),mask.createView()]);
   const sky = kernel(march,"sky",...views);
   const shadow = kernel(march,"shadow",...views.map(set=>[...set,{buffer:ground}]));
   const anchor = vec3(...origin);
@@ -138,9 +155,9 @@ export function createCloudLayer(options: CloudLayerOptions) {
       if (!started) {
         shapeBake(pass,24,24,24);
         detailBake(pass,12,12,12);
-        weatherBake(pass,32);
-        seed(pass,8,8,8);
-      } else if (time-plumeTime >= 0.075) {
+        weatherBake?.(pass,32);
+        seed?.(pass,8,8,8);
+      } else if (evolve && time-plumeTime >= 0.075) {
         evolve(pass,8,8,8,read);
         plumeTime=time;
         read=1-read;
