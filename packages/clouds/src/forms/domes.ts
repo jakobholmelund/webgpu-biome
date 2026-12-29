@@ -246,6 +246,9 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
 }
 `,
   walk: /* wgsl */ `    let sunLeft = 1.0 - uni.u[15].z;
+    // Light thrown about hundreds of times comes out again on the side it went in by, white and in every direction. With the sun behind one
+    // it is nearly all there is to see: the first throws go on away from the sun. (A low sun's clouds have their own light, below.)
+    let facing = 0.6 * (1.0 - smoothstep(-0.55, 0.4, cosTheta)) * smoothstep(0.1, 0.36, sunDir.y);
     var lastSkin = -1000.0;
     var lastDist = dist;
     for (var s = 0; s < 128; s++) {
@@ -306,7 +309,7 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
         let tau = domeShade(p, sunDir, air) + 0.9 * (1.0 - smoothstep(0.2, 0.75, folds));
         let top = domeTop(air.x, air.y);
         let over = max(top - high, 0.0);
-        let directScatter = p0 * exp(-tau) + 0.52 * p1 * exp(-tau * 0.34);
+        let directScatter = p0 * exp(-tau) + 0.52 * p1 * exp(-tau * 0.34) + facing * exp(-tau * 0.3);
         let sunRad = solarSpectrum * tSunGround * sunIllum * sunLeft * (directScatter + 0.07 * exp(-tau * 0.22)) * 0.095;
         let warmRimBoost = 1.0 + 0.38 * lowSun;
         // The sky's light is shut out by the cloud above, and by the lumps on either side of a fold. What still comes through has been
