@@ -1,0 +1,211 @@
+// The yardstick's page: each view drawn by the sky as an app would see it, and by the slow way (reference.ts), and what is between them.
+// tools/yardstick.mjs drives it. Nothing here is in the package.
+
+import * as THREE from "three/webgpu";
+import { texture, uv, vec2, vec3, vec4 } from "three/tsl";
+import { CLEAR_DAY, SKY_HDR_GAIN, type VolumetricSkyFrame, createVolumetricSky } from "../src/index.ts";
+import { insidesOf } from "../src/sky/sky.ts";
+import { createReference } from "./reference.ts";
+
+export interface View {
+  name: string; says: string; form?: "domes" | "towers";
+  /** Degrees: how high the sun stands, and how far to the side of where the eye looks (0: before it, 180: behind it). */
+  sun: number; side: number; pitch: number; cover: number;
+  /** Metres over the sea. */
+  eye?: number; time?: number; fov?: number;
+}
+/** Fixed: a change here makes every number written down before worthless. */
+export const VIEWS: View[] = [
+  { name: "side", says: "fair day, the sun to one side", sun: 45, side: 80, pitch: 16, cover: 0.42 },
+  { name: "behind", says: "the sun behind you", sun: 35, side: 175, pitch: 16, cover: 0.45 },
+  { name: "before", says: "the sun before you, in the picture", sun: 27, side: 8, pitch: 20, cover: 0.45 },
+  { name: "noon", says: "the sun high", sun: 72, side: 60, pitch: 18, cover: 0.45 },
+  { name: "low", says: "a low sun from the side", sun: 9, side: 95, pitch: 13, cover: 0.45 },
+  { name: "dusk", says: "the sun just over the horizon, before you", sun: 3, side: 25, pitch: 11, cover: 0.45 },
+  { name: "under", says: "looking up at the undersides", sun: 42, side: 70, pitch: 68, cover: 0.62 },
+  { name: "broken", says: "half the sky covered", sun: 40, side: 60, pitch: 26, cover: 0.7 },
+  { name: "horizon", says: "far clouds along the horizon", sun: 38, side: 120, pitch: 5, cover: 0.5, fov: 30 },
+  { name: "towers", says: "the other form, towers", form: "towers", sun: 40, side: 60, pitch: 18, cover: 0.45 },
+  { name: "among", says: "from among the clouds", sun: 35, side: 90, pitch: 0, cover: 0.55, eye: 2500 },
+  { name: "above", says: "from above them", sun: 40, side: 70, pitch: -14, cover: 0.6, eye: 6000 },
+];
+
+const canvas = document.createElement("canvas"), renderer = new THREE.WebGPURenderer({ canvas, antialias: false });
+await renderer.init();
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.AgXToneMapping;
+const device = (renderer.backend as unknown as { device: GPUDevice }).device, faults: string[] = [];
+device.addEventListener("uncapturederror", (e) => faults.push((e as GPUUncapturedErrorEvent).error.message));
+
+const STEPS = 96, STEADY = 64;
+function setUp(view: View, wide: number, high: number) {
+  renderer.setSize(wide, high, false);
+  const sky = createVolumetricSky({ form: view.form ?? "domes", steps: STEPS }), camera = new THREE.PerspectiveCamera(view.fov ?? 58, wide / high, 0.5, 40000);
+  camera.rotation.set(THREE.MathUtils.degToRad(view.pitch), 0, 0, "YXZ");
+  const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - view.sun), THREE.MathUtils.degToRad(180 - view.side));
+  const eye = [4000, view.eye ?? 14, -2500];
+  const frame = (more: Partial<VolumetricSkyFrame> = {}) => sky.update(renderer, camera, { time: view.time ?? 60, sun: [sun.x, sun.y, sun.z], coverage: view.cover, air: CLEAR_DAY, eye: eye as [number, number, number], ...more });
+  return { sky, camera, frame, eye };
+}
+const settled = (frame: () => void, frames = STEADY) => { for (let i = 0; i < frames; i++) frame(); return device.queue.onSubmittedWorkDone(); };
+
+/** As a page shows it: the sky's own measure, three.js's AgX, sRGB. */
+const shown = (() => {
+  const mat = new THREE.MeshBasicNodeMaterial({ depthTest: false }), scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const card = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+  card.frustumCulled = false;
+  mat.vertexNode = vec4(uv().mul(2).sub(1), 0, 1);
+  scene.add(card);
+  const flat = document.createElement("canvas"), pen = flat.getContext("2d", { willReadFrequently: true })!;
+  return async (picture: Float32Array, wide: number, high: number) => {
+    const map = new THREE.DataTexture(picture as Float32Array<ArrayBuffer>, wide, high, THREE.RGBAFormat, THREE.FloatType);
+    map.needsUpdate = true;
+    mat.colorNode = vec4(texture(map, vec2(uv().x, uv().y.oneMinus())).rgb.mul(SKY_HDR_GAIN).add(vec3(0.03, 0.06, 0.12)), 1);
+    mat.needsUpdate = true;
+    renderer.setSize(wide, high, false);
+    renderer.render(scene, camera);
+    flat.width = wide; flat.height = high;
+    pen.drawImage(canvas, 0, 0);
+    map.dispose();
+    return { png: flat.toDataURL("image/png"), dots: pen.getImageData(0, 0, wide, high).data };
+  };
+})();
+
+/** Oklab (Ottosson 2020) of an sRGB colour: a step of 0.01 or so can just be seen, side by side. */
+const linear = Float32Array.from({ length: 256 }, (_, i) => (i / 255 <= 0.04045 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4));
+function oklab(d: ArrayLike<number>, i: number, out: Float32Array) {
+  const r = linear[d[i]], g = linear[d[i + 1]], b = linear[d[i + 2]];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  out[0] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s; out[1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s; out[2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+}
+const A = new Float32Array(3), B = new Float32Array(3);
+/** The mean distance of two pictures as the eye sees it, times 100. `counts`: which dots do. */
+function apart(a: ArrayLike<number>, b: ArrayLike<number>, counts?: Uint8Array) {
+  let sum = 0, n = 0;
+  for (let i = 0; i < a.length; i += 4) { if (counts && !counts[i / 4]) continue; oklab(a, i, A); oklab(b, i, B); sum += Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]); n++; }
+  return (sum / Math.max(n, 1)) * 100;
+}
+/** Bare land is the scene's to draw, not the sky's: every dot counts but those where one looks down on it with next to no cloud between. */
+function sky(view: View, exact: Float32Array, wide: number, high: number) {
+  const counts = new Uint8Array(wide * high).fill(1), t = Math.tan(THREE.MathUtils.degToRad((view.fov ?? 58) / 2)), p = THREE.MathUtils.degToRad(view.pitch), dip = Math.sqrt((2 * (view.eye ?? 14)) / 6371000);
+  for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
+    const u = (1 - (2 * (y + 0.5)) / high) * t, r = (((x + 0.5) / wide) * 2 - 1) * t * (wide / high), up = (Math.sin(p) + u * Math.cos(p)) / Math.hypot(1, u, r);
+    if (up < 0.002 - dip && exact[(y * wide + x) * 4 + 3] > 0.95) counts[y * wide + x] = 0;
+  }
+  return counts;
+}
+const bright = (p: Float32Array, i: number) => 0.2126 * p[i] + 0.7152 * p[i + 1] + 0.0722 * p[i + 2];
+const packed = (p: Float32Array) => { const half = new Uint16Array(p.length); for (let i = 0; i < p.length; i++) half[i] = THREE.DataUtils.toHalfFloat(p[i]); let s = ""; const b = new Uint8Array(half.buffer); for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
+const unpacked = (s: string) => { const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), half = new Uint16Array(b.buffer); return Float32Array.from(half, (v) => THREE.DataUtils.fromHalfFloat(v)); };
+
+function between(quick: Float32Array, exact: Float32Array, counts: Uint8Array) {
+  let light = 0, lean = 0, solid = 0, cover = 0, ours = 0, theirs = 0;
+  const n = counts.reduce((sum, c) => sum + c, 0);
+  for (let i = 0; i < quick.length; i += 4) {
+    if (!counts[i / 4]) continue;
+    cover += Math.abs(quick[i + 3] - exact[i + 3]); ours += 1 - quick[i + 3]; theirs += 1 - exact[i + 3];
+    if (quick[i + 3] > 0.1 || exact[i + 3] > 0.1) continue;
+    const stops = Math.log2(Math.max(bright(quick, i), 1e-3) / Math.max(bright(exact, i), 1e-3));
+    light += stops * stops; lean += stops; solid++;
+  }
+  // (No thick cloud in both pictures: then there is nothing to say of its light.)
+  const none = solid < n * 0.01;
+  return { stops: none ? null : Math.sqrt(light / solid), lean: none ? null : lean / solid, solid: solid / n, cover: (cover / n) * 100, ours: ours / n, theirs: theirs / n };
+}
+
+const yard = {
+  names: VIEWS.map((v) => v.name), views: VIEWS,
+  /** The error of one view. `known`: the slow picture of an earlier run, where the clouds' shape has not changed since. */
+  async measure(name: string, { wide = 640, high = 360, paths = 512, known = "" } = {}) {
+    const view = VIEWS.find((v) => v.name === name)!, { sky: own, frame } = setUp(view, wide, high);
+    await settled(frame);
+    const reference = await createReference(insidesOf.get(own)!, wide, high), quick = await reference.quick();
+    let exact: Float32Array, grain = 0, seconds = 0, done = 0, counts: Uint8Array;
+    if (known) { exact = unpacked(known); counts = sky(view, exact, wide, high); }
+    else {
+      const slow = await reference.light(paths);
+      exact = slow.picture; seconds = slow.seconds; done = slow.paths; counts = sky(view, exact, wide, high);
+      const other = exact.map((v, i) => v + slow.grain[i]);
+      grain = apart((await shown(exact, wide, high)).dots, (await shown(other, wide, high)).dots, counts);
+    }
+    const a = await shown(quick, wide, high), b = await shown(exact, wide, high);
+    const cloudy = counts.map((c, i) => (c && Math.min(quick[i * 4 + 3], exact[i * 4 + 3]) < 0.95 ? 1 : 0));
+    const out = { name, error: apart(a.dots, b.dots, counts), cloudy: apart(a.dots, b.dots, cloudy), grain, seconds, paths: done, ...between(quick, exact, counts), quick: a.png, exact: b.png, ...(known ? {} : { known: packed(exact) }), faults: faults.splice(0) };
+    reference.dispose(); own.dispose();
+    return out;
+  },
+  /** What each pass takes at 1920 by 1080, in ms: the middle of many frames, by the card's own clock. */
+  async pace(name: string, { wide = 1920, high = 1080, frames = 96 } = {}) {
+    const { sky, frame } = setUp(VIEWS.find((v) => v.name === name)!, wide, high);
+    if (!device.features.has("timestamp-query")) return { name, passes: null };
+    await settled(frame);
+    const inside = insidesOf.get(sky)!, set = device.createQuerySet({ type: "timestamp", count: 32 }), took: Record<string, number[]> = {};
+    const buf = device.createBuffer({ size: 256, usage: 0x200 | 0x4 }), back = device.createBuffer({ size: 256, usage: 0x1 | 0x8 });
+    let time = 60;
+    for (let i = 0; i < frames; i++) {
+      const passes: string[] = [];
+      inside.clock = (pass) => { passes.push(pass); return { querySet: set, beginningOfPassWriteIndex: passes.length * 2 - 2, endOfPassWriteIndex: passes.length * 2 - 1 }; };
+      frame({ time: (time += 1 / 60) });
+      const enc = device.createCommandEncoder();
+      enc.resolveQuerySet(set, 0, passes.length * 2, buf, 0);
+      enc.copyBufferToBuffer(buf, 0, back, 0, 256);
+      device.queue.submit([enc.finish()]);
+      await back.mapAsync(1);
+      const at = new BigInt64Array(back.getMappedRange().slice(0));
+      back.unmap();
+      // (A pass is stamped as begun while the one before it still draws: only what comes after that one's end is its own.)
+      let done = at[0];
+      passes.forEach((p, k) => { const from = at[k * 2] > done ? at[k * 2] : done, to = at[k * 2 + 1]; (took[p] ??= []).push(to > from ? Number(to - from) / 1e6 : 0); if (to > done) done = to; });
+    }
+    inside.clock = undefined;
+    set.destroy(); buf.destroy(); back.destroy(); sky.dispose();
+    return { name, passes: Object.fromEntries(Object.entries(took).map(([p, ms]) => [p, { ms: ms.sort((x, y) => x - y)[ms.length >> 1], times: ms.length / frames }])), faults: faults.splice(0) };
+  },
+  /** After a cut to a place 9 km on: how many frames the old picture is still to be seen in the new one. */
+  async smear(name: string, { wide = 640, high = 360 } = {}) {
+    const { sky, frame, eye } = setUp(VIEWS.find((v) => v.name === name)!, wide, high), there = [eye[0] + 9000, eye[1], eye[2] + 5000] as [number, number, number];
+    const own = setUp(VIEWS.find((v) => v.name === name)!, wide, high);
+    await settled(() => own.frame({ eye: there }));
+    const reference = await createReference(insidesOf.get(own.sky)!, wide, high), steady: Uint8ClampedArray[] = [];
+    // (A settled picture still trembles a little: that much is no smear.)
+    for (let i = 0; i < 6; i++) { own.frame({ eye: there }); steady.push((await shown(await reference.quick(), wide, high)).dots); }
+    let calm = 0;
+    for (let i = 1; i < 6; i++) calm = Math.max(calm, apart(steady[0], steady[i]));
+    await settled(() => frame());
+    const seen = await createReference(insidesOf.get(sky)!, wide, high), curve: number[] = [];
+    let lasts = 0;
+    for (let i = 0; i < 48; i++) {
+      frame({ eye: there });
+      const d = apart((await shown(await seen.quick(), wide, high)).dots, steady[i % 6]);
+      curve.push(Number(d.toFixed(2)));
+      if (d > calm * 1.25 + 0.05) lasts = i + 1;
+    }
+    reference.dispose(); seen.dispose(); sky.dispose(); own.sky.dispose();
+    return { name, frames: lasts, first: curve[0], calm, curve, faults: faults.splice(0) };
+  },
+  /** Whether the slow way itself is right, by things that can be known without it. */
+  async prove({ wide = 256, high = 144 } = {}) {
+    const mean = (p: Float32Array, k = 0) => { let s = 0; for (let i = k; i < p.length; i += 4) s += p[i]; return s / (p.length / 4); };
+    const out: Record<string, unknown> = {};
+    for (const name of ["side", "broken", "towers"]) {
+      const { sky, frame } = setUp(VIEWS.find((v) => v.name === name)!, wide, high);
+      await settled(frame, 8);
+      const reference = await createReference(insidesOf.get(sky)!, wide, high);
+      const white = await reference.light(16, { trial: 1, most: 20000 });
+      let worst = 0; for (let i = 0; i < white.picture.length; i += 4) worst = Math.max(worst, Math.abs(white.picture[i] - 1));
+      const flown = (await reference.light(256, { trial: 2 })).picture, added = await reference.straight();
+      let off = 0; for (let i = 0; i < flown.length; i += 4) off += Math.abs(flown[i] - added[i]);
+      out[name] = { white: mean(white.picture), whiteWorst: worst, straightFlown: mean(flown), straightAdded: mean(added), straightApart: off / (flown.length / 4) };
+      reference.dispose(); sky.dispose();
+    }
+    // A slab of 300 m, the sun over it: how much light comes out below, straight down. (tools/slab.mjs works out the same with other code.)
+    const { sky, frame } = setUp({ name: "slab", says: "", sun: 89, side: 0, pitch: 89, cover: 0.5, fov: 4 }, wide, high);
+    await settled(() => frame({ density: 1, sun: [0, 1, 0] }), 4);
+    const reference = await createReference(insidesOf.get(sky)!, wide, high), through = await reference.light(128, { trial: 3, most: 20000 });
+    out.slab = { below: mean(through.picture), grain: Math.abs(mean(through.grain)) };
+    reference.dispose(); sky.dispose();
+    return { ...out, faults: faults.splice(0) };
+  },
+};
+export type Yard = typeof yard;
+Object.assign(globalThis, { yard, ready: true });

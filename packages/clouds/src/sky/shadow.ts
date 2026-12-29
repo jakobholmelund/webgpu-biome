@@ -2,6 +2,7 @@
 
 import { ATMOS_CONSTANTS } from "../air/constants.ts";
 import { DOMES_SHADOW_WGSL } from "../forms/domes.ts";
+import { CLOUD_LIGHT_WGSL } from "../forms/form.ts";
 import { TOWERS_SHADOW_WGSL } from "../forms/towers.ts";
 
 const beerShadowMapWgsl = (body: string) => /* wgsl */ `
@@ -19,6 +20,7 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 const R_EARTH: f32 = 6371000.0;
 const CLOUD_BOT: f32 = 1800.0;
 const CLOUD_TOP: f32 = 5400.0;
+${CLOUD_LIGHT_WGSL}
 
 fn remap(val: f32, lo: f32, hi: f32, outLo: f32, outHi: f32) -> f32 {
   return clamp(outLo + ((val - lo) / max(hi - lo, 1e-4)) * (outHi - outLo), outLo, outHi);
@@ -82,7 +84,7 @@ fn bakeBeerShadowMap(@builtin(global_invocation_id) id: vec3<u32>) {
     if (d > 0.004) {
       if (frontM > 900000.0) { frontM = t; }
       backM = t;
-      opticalDepth += d * baseStep * 0.046;
+      opticalDepth += d * baseStep * SIGMA * SHADE;
     }
     t += baseStep;
   }

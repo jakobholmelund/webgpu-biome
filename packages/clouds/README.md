@@ -82,7 +82,7 @@ renderer.setAnimationLoop((ms) => {
 - **Speed.** `steps` (28 to 128, default 64) is how finely a ray is followed. `pictureHeight` in `frame` draws the sky with fewer dots than the canvas: clouds are soft, and few will see it.
 - **For a moving camera.** The picture is gathered over some frames, and follows the camera. After a cut, give it about 20.
 - **What it cannot do.** It draws clouds over the horizon only. Seen from among the clouds or from above them there are none, so it is no sky for a flight up there.
-- **Wind.** `windAngleDeg` is where the wind comes from, up there: degrees from +x towards +z. (The light kind below is told where it blows to.)
+- **Wind.** `windAngleDeg` is where the wind comes from, up there: degrees from +x towards +z. When it turns, the clouds go on from where they are and lean after it slowly, so the sky then depends on how it got there; under a steady wind a time is always the same sky. The wind of the first frame gives the high ice its grain. (The light kind below is told where it blows to.)
 
 ## A light one, for a game
 

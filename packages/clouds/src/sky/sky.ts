@@ -37,6 +37,7 @@ import { ATMOS_LUT_WGSL } from "../air/luts.ts";
 import { computeSunDirection } from "../air/sun.ts";
 import { DOMES_DEEP_M } from "../forms/domes.ts";
 import { bakeDomesMap } from "../forms/domesMap.ts";
+import { DOMES_LEAN, TOWERS_LEAN, leanOf } from "../forms/form.ts";
 import { BAKE_NOISE_3D_WGSL } from "../forms/noise.ts";
 import { BAKE_WEATHER_2D_WGSL } from "../forms/towers.ts";
 import { GPU_BUF, GPU_STAGE, GPU_TEX } from "../gpu.ts";
@@ -51,6 +52,8 @@ type Vec3 = THREE.Node<"vec3">;
 export const SKY_HDR_GAIN = 0.24;
 /** What the finished sky has everywhere, also before its first frame is there and at night. */
 const LEAST_BLUE = [0.03, 0.06, 0.12] as const;
+/** Metres a second, up there. */
+const WIND = 14;
 
 export interface VolumetricSkyOptions {
   /**
@@ -145,6 +148,20 @@ export function sampleSkyViewLutTsl(
   return mul(rawRgb, float(SKY_HDR_GAIN));
 }
 
+/** What only this package's own tools see of a sky: its numbers and maps on the graphics card, and a clock for its passes. */
+export interface SkyInsides {
+  readonly device: GPUDevice;
+  readonly domes: boolean;
+  /** As the shader that sends rays through the clouds has them, by number. */
+  bindings(): Record<number, GPUBindingResource>;
+  /** The picture as it was last drawn. */
+  picture(): GPUTexture;
+  /** Asked before each pass, with its name: when to write down the time. */
+  clock?: (pass: string) => { querySet: GPUQuerySet; beginningOfPassWriteIndex: number; endOfPassWriteIndex: number } | undefined;
+}
+/** Filled in with a sky's first `update`. */
+export const insidesOf = new WeakMap<VolumetricSky, SkyInsides>();
+
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3();
@@ -209,6 +226,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   let historyTex: [GPUTexture, GPUTexture] | null = null;
   let currView: GPUTextureView | null = null;
   let historyViews: [GPUTextureView, GPUTextureView] | null = null;
+  let pictureTex: GPUTexture | null = null;
+  let pictureView: GPUTextureView | null = null;
 
   let fluidAdvectPipe: GPUComputePipeline | null = null;
   let fluidAdvectBgs: GPUBindGroup[] = [];
@@ -223,6 +242,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   let bsmFilterPipe: GPUComputePipeline | null = null;
   let bsmFilterBg: GPUBindGroup | null = null;
   let rayPipe: GPURenderPipeline | null = null;
+  let rayEntries: GPUBindGroupEntry[][] = [];
   let rayBgs: GPUBindGroup[] = [];
   let rayBgl: GPUBindGroupLayout | null = null;
   let taaPipe: GPURenderPipeline | null = null;
@@ -232,8 +252,9 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   let bsmExternal: THREE.ExternalTexture | null = null;
   let skyExternal: THREE.ExternalTexture | null = null;
   let transExternal: THREE.ExternalTexture | null = null;
-  const histExternal: [THREE.ExternalTexture | null, THREE.ExternalTexture | null] = [null, null];
-  const reflHistExternal: [THREE.ExternalTexture | null, THREE.ExternalTexture | null] = [null, null];
+  /** The same picture twice: dot by dot for the screen, smoothly for a mirror. */
+  let screenExternal: THREE.ExternalTexture | null = null;
+  let mirrorExternal: THREE.ExternalTexture | null = null;
   let activeReflHdrTex: THREE.Texture = placeholderReflHdr;
   let reflActive = false;
   let lastCoverage = 0.5;
@@ -262,6 +283,25 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   let lutBaked = false;
   let lastMediumKey = "";
   let prevBasis = { forward: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], tanHalfFov: 0.65, aspect: 1.77 };
+
+  /** How far the wind has carried the clouds, metres. Added up, or a wind that turns would swing the whole sky round. */
+  const blown = { x: 0, z: 0, at: Number.NaN, toX: 1, toZ: 0, leanX: 1, leanZ: 0, fibreX: 1, fibreZ: 0 };
+  const blow = (t: number, x: number, z: number) => {
+    // (One frame with a number that is none, from a weather report without a wind, is not to spoil all that come after.)
+    if (!Number.isFinite(t)) return;
+    if (!Number.isFinite(x)) [x, z] = [blown.toX, blown.toZ];
+    // (The first frame, whatever its time, is as if the wind had always been so: then a time is a picture.)
+    if (Number.isNaN(blown.at)) Object.assign(blown, { x: x * WIND * t, z: z * WIND * t, leanX: x, leanZ: z, fibreX: x, fibreZ: z });
+    else {
+      // (Back in time it is the wind of the frame one leaves that is undone.)
+      const dt = t - blown.at, [bx, bz] = dt < 0 ? [blown.toX, blown.toZ] : [x, z];
+      blown.x += bx * WIND * dt; blown.z += bz * WIND * dt;
+      // (Their tops turn after it, most of the way in twenty minutes.)
+      const { leanX, leanZ } = blown, a = Math.atan2(leanX * z - leanZ * x, leanX * x + leanZ * z) * (1 - Math.exp(-Math.abs(dt) / 600));
+      blown.leanX = leanX * Math.cos(a) - leanZ * Math.sin(a); blown.leanZ = leanX * Math.sin(a) + leanZ * Math.cos(a);
+    }
+    blown.at = t; blown.toX = x; blown.toZ = z;
+  };
 
   const uniF32 = new Float32Array(64);
   const extraF32 = new Float32Array(80);
@@ -517,25 +557,21 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         fragment: { module: rayMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }] },
         primitive: { topology: "triangle-list" },
       });
-      rayBgs = [0, 1].map((ri) =>
-        dev.createBindGroup({
-          layout: rayBgl!,
-          entries: [
-            { binding: 0, resource: { buffer: uniformBuf! } },
-            { binding: 1, resource: { buffer: extraBuf! } },
-            { binding: 2, resource: shapeView },
-            { binding: 3, resource: detailView },
-            { binding: 4, resource: fluidViews[ri] },
-            { binding: 5, resource: weatherView },
-            { binding: 6, resource: transView },
-            { binding: 7, resource: skyVView },
-            { binding: 8, resource: bsmView },
-            { binding: 9, resource: linWrapSampler! },
-            { binding: 10, resource: linClampSampler! },
-            { binding: 11, resource: skyViewSampler! },
-          ],
-        }),
-      );
+      rayEntries = [0, 1].map((ri) => [
+        { binding: 0, resource: { buffer: uniformBuf! } },
+        { binding: 1, resource: { buffer: extraBuf! } },
+        { binding: 2, resource: shapeView },
+        { binding: 3, resource: detailView },
+        { binding: 4, resource: fluidViews[ri] },
+        { binding: 5, resource: weatherView },
+        { binding: 6, resource: transView },
+        { binding: 7, resource: skyVView },
+        { binding: 8, resource: bsmView },
+        { binding: 9, resource: linWrapSampler! },
+        { binding: 10, resource: linClampSampler! },
+        { binding: 11, resource: skyViewSampler! },
+      ]);
+      rayBgs = rayEntries.map((entries) => dev.createBindGroup({ layout: rayBgl!, entries }));
 
       taaBgl = dev.createBindGroupLayout({
         entries: [
@@ -544,12 +580,13 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
           { binding: 2, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
           { binding: 3, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
           { binding: 4, visibility: GPU_STAGE.FRAGMENT, sampler: { type: "filtering" } },
+          { binding: 5, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
         ],
       });
       taaPipe = dev.createRenderPipeline({
         layout: dev.createPipelineLayout({ bindGroupLayouts: [taaBgl] }),
         vertex: { module: taaMod, entryPoint: "vsMain" },
-        fragment: { module: taaMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }] },
+        fragment: { module: taaMod, entryPoint: "fsMain", targets: [{ format: "rgba16float" }, { format: "rgba16float" }] },
         primitive: { topology: "triangle-list" },
       });
     } catch (error) {
@@ -573,14 +610,9 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       killTex(historyTex[0]);
       killTex(historyTex[1]);
     }
-    histExternal[0]?.dispose();
-    histExternal[1]?.dispose();
-    histExternal[0] = null;
-    histExternal[1] = null;
-    reflHistExternal[0]?.dispose();
-    reflHistExternal[1]?.dispose();
-    reflHistExternal[0] = null;
-    reflHistExternal[1] = null;
+    killTex(pictureTex);
+    screenExternal?.dispose();
+    mirrorExternal?.dispose();
     activeReflHdrTex = placeholderReflHdr;
     reflActive = false;
 
@@ -594,21 +626,16 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       device.createTexture({ label: "sky-hist-0", size: [fullW, fullH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING }),
       device.createTexture({ label: "sky-hist-1", size: [fullW, fullH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING }),
     ];
-    textures.push(currTex, historyTex[0], historyTex[1]);
+    pictureTex = device.createTexture({ label: "sky-picture", size: [fullW, fullH], format: "rgba16float", usage: GPU_TEX.RENDER_ATTACHMENT | GPU_TEX.TEXTURE_BINDING });
+    textures.push(currTex, historyTex[0], historyTex[1], pictureTex);
+    pictureView = pictureTex.createView();
     currView = currTex.createView();
     historyViews = [historyTex[0].createView(), historyTex[1].createView()];
-    histExternal[0] = new THREE.ExternalTexture(historyTex[0]);
-    histExternal[1] = new THREE.ExternalTexture(historyTex[1]);
-    reflHistExternal[0] = new THREE.ExternalTexture(historyTex[0]);
-    reflHistExternal[1] = new THREE.ExternalTexture(historyTex[1]);
-    for (const ext of reflHistExternal) {
-      if (!ext) continue;
-      ext.wrapS = THREE.ClampToEdgeWrapping;
-      ext.wrapT = THREE.ClampToEdgeWrapping;
-      ext.minFilter = THREE.LinearFilter;
-      ext.magFilter = THREE.LinearFilter;
-      ext.generateMipmaps = false;
-    }
+    screenExternal = new THREE.ExternalTexture(pictureTex);
+    mirrorExternal = new THREE.ExternalTexture(pictureTex);
+    mirrorExternal.wrapS = mirrorExternal.wrapT = THREE.ClampToEdgeWrapping;
+    mirrorExternal.minFilter = mirrorExternal.magFilter = THREE.LinearFilter;
+    mirrorExternal.generateMipmaps = false;
 
     taaBgs = [
       device.createBindGroup({
@@ -619,6 +646,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
           { binding: 2, resource: currView },
           { binding: 3, resource: historyViews[1] },
           { binding: 4, resource: linClampSampler },
+          { binding: 5, resource: transTex!.createView() },
         ],
       }),
       device.createBindGroup({
@@ -629,6 +657,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
           { binding: 2, resource: currView },
           { binding: 3, resource: historyViews[0] },
           { binding: 4, resource: linClampSampler },
+          { binding: 5, resource: transTex!.createView() },
         ],
       }),
     ];
@@ -640,7 +669,9 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   const uAhead = uniform(new THREE.Vector3(0, 0, -1)), uRight = uniform(new THREE.Vector3(1, 0, 0)), uUp = uniform(new THREE.Vector3(0, 1, 0)), uLens = uniform(new THREE.Vector2(1, 1));
   const uEye = uniform(new THREE.Vector3()), uAcross = uniform(new THREE.Vector4()), uAlong = uniform(new THREE.Vector4());
 
-  return {
+  let insides: SkyInsides | null = null;
+  const timed = (pass: string) => { const timestampWrites = insides?.clock?.(pass); return timestampWrites && { timestampWrites }; };
+  const sky: VolumetricSky = {
     mesh,
     get shadowMap() { return (bsmExternal as unknown as THREE.Texture) ?? bsmOutTex; },
     get skyView() { return (skyExternal as unknown as THREE.Texture) ?? skyViewOutTex; },
@@ -684,6 +715,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const dh = Math.max(200, Math.round((_drawSize.y || 720) * share));
       ensureRenderTargets(dw, dh);
       if (!currView || !historyViews || !taaBgs) return;
+      if (!insides) insidesOf.set(sky, (insides = { device, domes, bindings: () => Object.fromEntries(rayEntries[fluidReadIdx].map((e) => [e.binding, e.resource])), picture: () => pictureTex! }));
 
       const air = frame.air ?? CLEAR_DAY;
       const sunDir = frame.sun ?? computeSunDirection(air.sunElevationDeg, air.sunAzimuthDeg);
@@ -702,7 +734,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const windAng = ((frame.windAngleDeg ?? 245) * Math.PI) / 180;
       const windDirX = Math.cos(windAng);
       const windDirZ = Math.sin(windAng);
-      const windDist = t * 14;
+      blow(t, windDirX, windDirZ);
+      const lean = leanOf(domes ? DOMES_LEAN : TOWERS_LEAN, t * WIND);
       const boilPhase = t * (domes ? 0.0045 : 0.038);
       const seed = frame.seed ?? 255;
 
@@ -752,9 +785,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       uniF32[46] = frame.density ?? 1.12;
       uniF32[47] = frame.torn ?? 0.82;
       uniF32[48] = frame.anvil ?? 0.18;
-      uniF32[52] = windDirX;
-      uniF32[53] = windDirZ;
-      uniF32[54] = windDist;
+      uniF32[52] = blown.x;
+      uniF32[53] = blown.z;
       uniF32[55] = boilPhase;
       uniF32[56] = ((seed * 37.13) % 400) - 200;
       uniF32[57] = ((seed * 73.91) % 400) - 200;
@@ -797,6 +829,12 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       extraF32[29] = air.mieScale;
       extraF32[30] = air.sunIlluminance;
       extraF32[31] = air.multiScatterFactor;
+      extraF32[32] = blown.leanX * lean;
+      extraF32[33] = blown.leanZ * lean;
+      extraF32[34] = blown.fibreX;
+      extraF32[35] = blown.fibreZ;
+      // (The domes' sun is held over the horizon after it has set. Its face is not to be seen there.)
+      extraF32[36] = domes ? THREE.MathUtils.smoothstep(1 - uniF32[62], 0.86, 0.97) : 1;
       extraF32[55] = Math.max(0, eyeY);
       extraF32[58] = eyeX;
       extraF32[59] = eyeZ;
@@ -811,20 +849,20 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         lastMediumKey = medKey;
         lutBaked = true;
         if (transPipe && transBg && multiPipe && multiBg) {
-          const tp = enc.beginComputePass();
+          const tp = enc.beginComputePass(timed("air"));
           tp.setPipeline(transPipe);
           tp.setBindGroup(0, transBg);
           tp.dispatchWorkgroups(32, 8, 1);
           tp.end();
 
-          const mp = enc.beginComputePass();
+          const mp = enc.beginComputePass(timed("air"));
           mp.setPipeline(multiPipe);
           mp.setBindGroup(0, multiBg);
           mp.dispatchWorkgroups(4, 4, 1);
           mp.end();
         }
         if (skyLutPipe && skyLutBg) {
-          const sp = enc.beginComputePass();
+          const sp = enc.beginComputePass(timed("air"));
           sp.setPipeline(skyLutPipe);
           sp.setBindGroup(0, skyLutBg);
           sp.dispatchWorkgroups(24, 14, 1);
@@ -834,7 +872,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
 
       // Rolling-slice 64^3 fluid thermal plumes + BSM
       if (fluidAdvectPipe && !domes) {
-        const fp = enc.beginComputePass();
+        const fp = enc.beginComputePass(timed("plumes"));
         fp.setPipeline(fluidAdvectPipe);
         fp.setBindGroup(0, fluidAdvectBgs[fluidReadIdx]);
         fp.dispatchWorkgroups(16, 16, ATMOS_CONSTANTS.FLUID_SLICES_PER_FRAME / 4);
@@ -849,13 +887,13 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         uEye.value.set(eyeX, ATMOS_CONSTANTS.CLOUD_MID_M, eyeZ);
         uAcross.value.set(...bsmBasis.right, 0.5 / bsmBasis.halfExtent);
         uAlong.value.set(...bsmBasis.up, 0.5 / bsmBasis.halfExtentV);
-        const bp = enc.beginComputePass();
+        const bp = enc.beginComputePass(timed("shadow"));
         bp.setPipeline(bsmPipe);
         bp.setBindGroup(0, bsmBgs[fluidReadIdx]);
         bp.dispatchWorkgroups(64, 64, 1);
         bp.end();
 
-        const bfp = enc.beginComputePass();
+        const bfp = enc.beginComputePass(timed("shadow, softened"));
         bfp.setPipeline(bsmFilterPipe);
         bfp.setBindGroup(0, bsmFilterBg);
         bfp.dispatchWorkgroups(64, 64, 1);
@@ -864,6 +902,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
 
       if (rayPipe) {
         const rp = enc.beginRenderPass({
+          ...timed("clouds"),
           colorAttachments: [{ view: currView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
         });
         rp.setPipeline(rayPipe);
@@ -875,7 +914,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const writeIdx = pingIdx;
       if (taaPipe) {
         const tp = enc.beginRenderPass({
-          colorAttachments: [{ view: historyViews[writeIdx], loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+          ...timed("gathering"),
+          colorAttachments: [historyViews[writeIdx], pictureView!].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } })),
         });
         tp.setPipeline(taaPipe);
         tp.setBindGroup(0, taaBgs[writeIdx]);
@@ -886,13 +926,9 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       device.queue.submit([enc.finish()]);
 
       uSkySize.value.set(dw, dh);
-      const extHist = histExternal[writeIdx];
-      if (extHist && mesh.userData.texNode) {
-        (mesh.userData.texNode as THREE.TextureNode).value = extHist;
-      }
-      const extRefl = reflHistExternal[writeIdx];
-      activeReflHdrTex = (extRefl as unknown as THREE.Texture) ?? placeholderReflHdr;
-      reflActive = Boolean(extRefl);
+      if (screenExternal && mesh.userData.texNode) (mesh.userData.texNode as THREE.TextureNode).value = screenExternal;
+      activeReflHdrTex = (mirrorExternal as unknown as THREE.Texture) ?? placeholderReflHdr;
+      reflActive = Boolean(mirrorExternal);
       curBasis = {
         forward: [_fwd.x, _fwd.y, _fwd.z],
         right: [_right.x, _right.y, _right.z],
@@ -908,8 +944,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       uUp.value.copy(_up);
       uLens.value.set(tanHalfFov * aspect, tanHalfFov);
       lastCoverage = uniF32[44];
-      lastWindOffX = windDirX * windDist + uniF32[56] * 55;
-      lastWindOffZ = windDirZ * windDist + uniF32[57] * 55;
+      lastWindOffX = blown.x + uniF32[56] * 55;
+      lastWindOffZ = blown.z + uniF32[57] * 55;
 
       pingIdx = 1 - writeIdx;
       frameIndex++;
@@ -935,17 +971,13 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       bsmExternal?.dispose();
       skyExternal?.dispose();
       transExternal?.dispose();
-      histExternal[0]?.dispose();
-      histExternal[1]?.dispose();
-      reflHistExternal[0]?.dispose();
-      reflHistExternal[1]?.dispose();
+      screenExternal?.dispose();
+      mirrorExternal?.dispose();
       bsmExternal = null;
       skyExternal = null;
       transExternal = null;
-      histExternal[0] = null;
-      histExternal[1] = null;
-      reflHistExternal[0] = null;
-      reflHistExternal[1] = null;
+      screenExternal = null;
+      mirrorExternal = null;
       activeReflHdrTex = placeholderReflHdr;
       reflActive = false;
       skyGeo.dispose();
@@ -957,6 +989,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       transOutTex.dispose();
     },
   };
+  return sky;
 }
 
 /** One dot in place of a map that is not there yet. (Smooth, as the map will be: three.js settles when it builds a shader how that reads.) */

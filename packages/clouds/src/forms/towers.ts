@@ -82,67 +82,11 @@ export const LAYER_WEATHER_WGSL = towersMapWgsl({ period: "4.0", by: "0.16" }, /
   let towerPeaks = tileWorley2D(fract(warpedUv + vec2<f32>(0.52, 0.14)), 5.0);
   let typeField = clamp(towerCluster * 0.54 + towerPeaks * 0.50 - 0.05, 0.0, 1.0);`);
 
-/** The same body, for the shadow. */
-export const TOWERS_SHADOW_WGSL = /* wgsl */ `fn heightGradient(h: f32, cloudType: f32, anvilSpread: f32) -> f32 {
-  let stratus = smoothstep(0.015, 0.11, h) * (1.0 - smoothstep(0.28, 0.50, h));
-  let cumulus = smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.58, 0.88, h));
-  let towerTop = mix(0.94, 1.0, anvilSpread);
-  let tower = smoothstep(0.02, 0.10, h) * (1.0 - smoothstep(0.76, towerTop, h));
-  let lowMid = mix(stratus, cumulus, clamp(cloudType * 2.0, 0.0, 1.0));
-  return mix(lowMid, tower, clamp((cloudType - 0.45) * 1.82, 0.0, 1.0));
-}
-
-fn sampleWeather(xz: vec2<f32>) -> vec3<f32> {
-  let coverage = uni.u[11].x;
-  let cloudType = uni.u[11].y;
-  let windDir = uni.u[13].xy;
-  let windDist = uni.u[13].z;
-  let boilPhase = uni.u[13].w;
-  let seedOff = uni.u[14].xy;
-  let worldXZ = xz + extra.e[14].zw;
-  let uvA = (worldXZ + seedOff * 55.0 + windDir * windDist) * 0.000038;
-  let wA = textureSampleLevel(weatherTex, linWrapSampler, uvA, 0.0);
-  let uvB = uvA * 1.44 + (wA.ba - 0.5) * 0.11 + vec2<f32>(boilPhase * 0.016, -boilPhase * 0.012);
-  let wB = textureSampleLevel(weatherTex, linWrapSampler, uvB, 0.0);
-  let rawCov = clamp(wA.r * 0.74 + wB.g * 0.32 - 0.06, 0.0, 1.0);
-  let covLow = 0.58 - coverage * 0.52;
-  let cov = smoothstep(covLow, min(0.98, covLow + 0.26), rawCov);
-  let localType = clamp(cloudType * 0.74 + wB.r * 0.46 - 0.08, 0.0, 1.0);
-  return vec3<f32>(cov, localType, rawCov);
-}
-
-fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
-  let alt = length(pos) - R_EARTH;
-  let h = clamp((alt - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
-  if (h <= 0.001 || h >= 0.999) { return -1.0; }
-  let weather = sampleWeather(pos.xz);
-  if (weather.x <= 0.005) { return -1.0; }
-  let vGrad = heightGradient(h, weather.y, uni.u[12].x);
-  let bound = vGrad + weather.x * 0.92 - 0.91;
-  if (bound <= 0.0) { return -1.0; }
-
-  let windDir = uni.u[13].xy;
-  let windDist = uni.u[13].z;
-  let boilPhase = uni.u[13].w;
-  let seedOff = uni.u[14].xy;
-  let worldPos = pos + vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w);
-  let pShifted = worldPos + vec3<f32>(seedOff.x, 0.0, seedOff.y) * 32.0 + vec3<f32>(windDir.x, 0.0, windDir.y) * (windDist * (1.0 + h * 0.24));
-  let plume = textureSampleLevel(fluidTex, linWrapSampler, vec3<f32>(pShifted.x * 0.00024, clamp(h, 0.015, 0.985), pShifted.z * 0.00024), 0.0);
-  let uvwShape = pShifted * 0.00022 + vec3<f32>(0.0, -boilPhase * 0.22, 0.0);
-  let s = textureSampleLevel(shapeTex, linWrapSampler, uvwShape, 0.0);
-  let lowWorley = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
-  let baseRaw = remap(s.r, -(1.0 - lowWorley) * 0.54, 1.0, 0.0, 1.0);
-  let baseShape = clamp(baseRaw + (plume.r - 0.46) * 0.16, 0.0, 1.0) * vGrad;
-  let cloud = remap(baseShape, 1.0 - weather.x * 0.90, 1.0, 0.0, 1.0);
-  return clamp(cloud * uni.u[11].z * 0.78, 0.0, 1.0);
-}
-`;
-
-export const TOWERS_FORM: CloudForm = {
-  top: "CLOUD_TOP",
-  haze: "0.000046",
-  disc: "",
-  body: /* wgsl */ `fn heightGradient(h: f32, cloudType: f32, anvilSpread: f32) -> f32 {
+/**
+ * The towers' body, once for everything that asks for it: the eye, the sun's way in and the shadow on the land. `fine` is worn off its edges
+ * for the eye alone, whose shader has the noise for it.
+ */
+const towersWgsl = (fine: string) => /* wgsl */ `fn heightGradient(h: f32, cloudType: f32, anvilSpread: f32) -> f32 {
   let stratus = smoothstep(0.015, 0.11, h) * (1.0 - smoothstep(0.28, 0.50, h));
   let cumulus = smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.58, 0.88, h));
   let tower = smoothstep(0.02, 0.10, h) * (1.0 - smoothstep(0.76, mix(0.94, 1.0, anvilSpread), h));
@@ -153,12 +97,10 @@ export const TOWERS_FORM: CloudForm = {
 fn sampleWeather(xz: vec2<f32>) -> vec3<f32> {
   let coverage = uni.u[11].x;
   let cloudType = uni.u[11].y;
-  let windDir = uni.u[13].xy;
-  let windDist = uni.u[13].z;
   let boilPhase = uni.u[13].w;
   let seedOff = uni.u[14].xy;
   let worldXZ = xz + extra.e[14].zw;
-  let uvA = (worldXZ + seedOff * 55.0 + windDir * windDist) * 0.000038;
+  let uvA = (worldXZ + seedOff * 55.0 + uni.u[13].xy) * 0.000038;
   let wA = textureSampleLevel(weatherTex, linWrapSampler, uvA, 0.0);
   let uvB = uvA * 1.44 + (wA.ba - 0.5) * 0.11 + vec2<f32>(boilPhase * 0.016, -boilPhase * 0.012);
   let wB = textureSampleLevel(weatherTex, linWrapSampler, uvB, 0.0);
@@ -179,31 +121,6 @@ fn inCloudEnvelope(pos: vec3<f32>) -> bool {
   return vGrad + weather.x * 0.92 - 0.91 > 0.0;
 }
 
-fn sampleCloudShadowDensity(pos: vec3<f32>) -> f32 {
-  let alt = length(pos) - R_EARTH;
-  let h = clamp((alt - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
-  if (h <= 0.001 || h >= 0.999) { return 0.0; }
-  let weather = sampleWeather(pos.xz);
-  if (weather.x <= 0.004) { return 0.0; }
-  let vGrad = heightGradient(h, weather.y, uni.u[12].x);
-  if (vGrad + weather.x * 0.92 - 0.91 <= 0.0) { return 0.0; }
-
-  let windDir = uni.u[13].xy;
-  let windDist = uni.u[13].z;
-  let boilPhase = uni.u[13].w;
-  let seedOff = uni.u[14].xy;
-  let densityScale = uni.u[11].z;
-
-  let worldPos = pos + vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w);
-  let pShifted = worldPos + vec3<f32>(seedOff.x, 0.0, seedOff.y) * 32.0 + vec3<f32>(windDir.x, 0.0, windDir.y) * (windDist * (1.0 + h * 0.24));
-  let s = textureSampleLevel(shapeTex, linWrapSampler, pShifted * 0.00022 + vec3<f32>(0.0, -boilPhase * 0.22, 0.0), 0.0);
-  let lowWorley = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
-  let baseRaw = remap(s.r, -(1.0 - lowWorley) * 0.54, 1.0, 0.0, 1.0);
-  let baseShape = baseRaw * vGrad;
-  let cloud = remap(baseShape, 1.0 - weather.x * 0.90, 1.0, 0.0, 1.0);
-  return clamp(cloud * densityScale, 0.0, 1.0);
-}
-
 fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   let alt = length(pos) - R_EARTH;
   let h = clamp((alt - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
@@ -213,8 +130,6 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   let vGrad = heightGradient(h, weather.y, uni.u[12].x);
   if (vGrad + weather.x * 0.92 - 0.91 <= 0.0) { return 0.0; }
 
-  let windDir = uni.u[13].xy;
-  let windDist = uni.u[13].z;
   let boilPhase = uni.u[13].w;
   let seedOff = uni.u[14].xy;
   let densityScale = uni.u[11].z;
@@ -222,7 +137,7 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   let fluidCap = clamp(uni.u[15].w, 0.0, 1.8);
 
   let worldPos = pos + vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w);
-  let pShifted = worldPos + vec3<f32>(seedOff.x, 0.0, seedOff.y) * 32.0 + vec3<f32>(windDir.x, 0.0, windDir.y) * (windDist * (1.0 + h * 0.24));
+  let pShifted = worldPos + vec3<f32>(seedOff.x, 0.0, seedOff.y) * 32.0 + vec3<f32>(uni.u[13].x, 0.0, uni.u[13].y) + vec3<f32>(extra.e[8].x, 0.0, extra.e[8].y) * (h * (CLOUD_TOP - CLOUD_BOT));
   let plume = textureSampleLevel(fluidTex, linWrapSampler, vec3<f32>(pShifted.x * 0.00024, clamp(h, 0.015, 0.985), pShifted.z * 0.00024), 0.0);
   let plumeSwirl = (plume.b - 0.5) * 0.06 * fluidCap;
   let plumeLift = (plume.g - 0.45) * 0.05 * fluidCap;
@@ -238,14 +153,30 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   cloud = remap(cloud, bankEdge * 0.22, 1.0, 0.0, 1.0);
   if (cloud <= 0.002) { return 0.0; }
 
-  if (detailMode >= 1) {
+${fine}  let baseSharp = smoothstep((1.0 - lowWorley) * 0.045, (1.0 - lowWorley) * 0.045 + 0.022, h);
+  return clamp(cloud * baseSharp * densityScale * (1.0 - bankEdge * 0.6), 0.0, 1.0);
+}
+`;
+
+/** The same body, for the shadow. */
+export const TOWERS_SHADOW_WGSL = /* wgsl */ `${towersWgsl("")}
+fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
+  if (!inCloudEnvelope(pos)) { return -1.0; }
+  return sampleCloudDensity(pos, 0);
+}
+`;
+
+export const TOWERS_FORM: CloudForm = {
+  top: "CLOUD_TOP",
+  haze: "0.000046",
+  body: /* wgsl */ `${towersWgsl(/* wgsl */ `  if (detailMode >= 1) {
     let d1 = textureSampleLevel(detailTex, linWrapSampler, pShifted * 0.00145 + vec3<f32>(plumeSwirl * 0.65, -boilPhase * 0.65 - plumeLift, -plumeSwirl * 0.65), 0.0);
     let erode1 = 1.0 - (d1.r * 0.625 + d1.g * 0.25 + d1.b * 0.125);
     cloud = remap(cloud, erode1 * 0.52 * erosionStr * mix(0.86, 1.0, smoothstep(0.0, 0.45, h)), 1.0, 0.0, 1.0);
   }
-  let baseSharp = smoothstep((1.0 - lowWorley) * 0.045, (1.0 - lowWorley) * 0.045 + 0.022, h);
-  return clamp(cloud * baseSharp * densityScale * (1.0 - bankEdge * 0.6), 0.0, 1.0);
-}
+`)}
+fn cloudMaybe(pos: vec3<f32>, high: f32) -> bool { return inCloudEnvelope(pos); }
+fn cloudExact(pos: vec3<f32>, high: f32) -> f32 { return sampleCloudDensity(pos, 1); }
 `,
   walk: /* wgsl */ `    for (var s = 0; s < 128; s++) {
       if (s >= maxSteps || dist > tEnd || transmittance < 0.025) { break; }
@@ -269,7 +200,7 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
         var tau = 0.0;
         var sd = 38.0;
         for (var ls = 0; ls < 3; ls++) {
-          tau += sampleCloudShadowDensity(p + sunDir * sd) * sd * 0.052;
+          tau += sampleCloudDensity(p + sunDir * sd, 0) * sd * SIGMA * ASIDE;
           sd *= 2.6;
         }
         let h = clamp((length(p) - R_EARTH - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
@@ -280,7 +211,7 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
         let apricotBounce = mix(uni.u[10].xyz, vec3<f32>(1.68, 0.92, 0.44), 0.48)
           * (lowSun * (1.0 - smoothstep(0.02, 0.56, h)) * (0.34 + 0.48 * exp(-tau * 0.55)));
         let rad = sunRad * warmRimBoost + skyAmb + apricotBounce;
-        let ext = d * 0.085;
+        let ext = d * SIGMA;
         let stepTrans = exp(-ext * stepNow);
         let stepInt = (rad - rad * stepTrans) / max(ext, 1e-5);
         accumLight += transmittance * stepInt * ext;
@@ -300,7 +231,7 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   if (rd.y > 0.025) {
     let tCirrus = 9200.0 / max(rd.y, 0.025);
     if (tCirrus < 140000.0) {
-      let cPosXZ = ro.xz + rd.xz * tCirrus + extra.e[14].zw + uni.u[13].xy * (uni.u[13].z * 1.8);
+      let cPosXZ = ro.xz + rd.xz * tCirrus + extra.e[14].zw + uni.u[13].xy * 1.8;
       let cUv1 = cPosXZ * 0.000018;
       let cUv2 = cPosXZ * 0.000047 + vec2<f32>(0.37, -0.21);
       let cw1 = textureSampleLevel(weatherTex, linWrapSampler, cUv1, 0.0);

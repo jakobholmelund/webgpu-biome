@@ -1,6 +1,6 @@
 // Fair-weather clouds with a flat base and a round top, large and small, that change slowly.
 
-import type { CloudForm } from "./form.ts";
+import { type CloudForm, DOMES_LEAN, MOST_LEAN } from "./form.ts";
 import { HASH_2D_WGSL } from "./noise.ts";
 
 /**
@@ -193,21 +193,35 @@ fn domeFoot(high: f32, air: vec3<f32>, lumps: f32) -> f32 {
   let level = air.z * 50.0 + (1.0 - lumps) * 90.0;
   return smoothstep(level, level + 50.0, high);
 }
+
+/** The cloud at a place. skin: metres inside it, under 0 outside. lumps: of its body, folds: with the small ones too, 1 on a lump and 0 in a fold. foot: its height as the base takes it. */
+struct Dome { skin: f32, lumps: f32, folds: f32, foot: f32 };
+
+/** Whether a lump could stand out so far. */
+fn domeNear(air: vec3<f32>, depth: f32) -> bool { return depth > -0.55 * domeLumps(air); }
+
+fn domeAt(at: vec3<f32>, high: f32, air: vec3<f32>, depth: f32) -> Dome {
+  let body = domeBody(at, depth, air);
+  return Dome(body.x, body.y, body.y, high);
+}
+
+/** How much of a cloud there is, 0 to 1. rim: over how many metres its edge goes from nothing to all. (What stands far out of the body is thin.) */
+fn domeMuch(c: Dome, high: f32, air: vec3<f32>, depth: f32, rim: f32) -> f32 {
+  let edge = rim + 0.6 * max(-depth, 0.0);
+  return smoothstep(0.0, mix(edge * 3.6, edge, smoothstep(80.0, 600.0, high)), c.skin) * domeFoot(c.foot, air, c.lumps) * domeThere(air);
+}
 `;
 
 /** From the clouds' base to over the highest of them. */
 export const DOMES_DEEP_M = 2700;
 
-/**
- * How far the lumps lean before the wind, for each metre up, as a share of the way it has blown: a little more by the minute, and never
- * over 0.3 m a metre. (Without an end to it a sky some hours old is all slices.)
- */
-const lean = (blown: string) => `min(0.00005, 0.3 / max(${blown}, 1.0))`;
+/** The lumps of the cloud layer lean before the wind, for each metre up, as a share of the way it has blown (`leanOf` in form.ts says the rest). */
+const lean = (blown: string) => `min(${DOMES_LEAN}, ${MOST_LEAN} / max(${blown}, 1.0))`;
 
 const DOMES_WGSL = domesWgsl({
-  cover: "uni.u[11].x", boil: "uni.u[13].w", onMap: "extra.e[14].zw + uni.u[14].xy * 55.0 + uni.u[13].xy * uni.u[13].z",
+  cover: "uni.u[11].x", boil: "uni.u[13].w", onMap: "extra.e[14].zw + uni.u[14].xy * 55.0 + uni.u[13].xy",
   inNoise: `vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w) + vec3<f32>(uni.u[14].x, 0.0, uni.u[14].y) * 32.0
-    + vec3<f32>(uni.u[13].x, 0.0, uni.u[13].y) * (uni.u[13].z * (1.0 + high * ${lean("uni.u[13].z")}))`,
+    + vec3<f32>(uni.u[13].x, 0.0, uni.u[13].y) + vec3<f32>(extra.e[8].x, 0.0, extra.e[8].y) * high`,
 });
 
 /** The same body, for the shadow. */
@@ -216,33 +230,69 @@ fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
   let high = length(pos) - R_EARTH - CLOUD_BOT;
   let air = airAt(pos.xz);
   let depth = domeDepth(high, air);
-  if (high <= 0.0 || depth <= -0.55 * domeLumps(air)) { return -1.0; }
-  let body = domeBody(noisePlace(pos, high), depth, air);
-  return smoothstep(0.0, 170.0, body.x) * domeFoot(high, air, body.y) * domeThere(air) * uni.u[11].z * 0.78;
+  if (high <= 0.0 || !domeNear(air, depth)) { return -1.0; }
+  return domeMuch(domeAt(noisePlace(pos, high), high, air, depth), high, air, depth, SOFT_RIM) * uni.u[11].z;
 }
 `;
 
 export const DOMES_FORM: CloudForm = {
   top: `CLOUD_BOT + ${DOMES_DEEP_M}.0`,
   haze: "0.00002",
-  // (The sky's own sun is held over the horizon after it has set. Its face is not to be seen there.)
-  disc: " * smoothstep(0.86, 0.97, 1.0 - uni.u[15].z)",
   body: /* wgsl */ `${DOMES_WGSL}
-/** How much of the sun's light is taken on its way in to a point: near by the weather is the same, so it is asked for once more only, far out. */
+/** The small lumps, for the eye. far: metres from it. (They are only for the skin: deep inside they would change nothing, and far off they are finer than the picture.) */
+fn domeFine(coarse: Dome, at: vec3<f32>, high: f32, air: vec3<f32>, far: f32) -> Dome {
+  var c = coarse;
+  if (far >= 26000.0 || (abs(c.skin) >= 130.0 && !(c.skin > 0.0 && high < 240.0))) { return c; }
+  let boil = vec3<f32>(0.0, -uni.u[13].w * 0.65, 0.0);
+  let a = textureSampleLevel(detailTex, linWrapSampler, at * 0.00145 + boil, 0.0);
+  let small = a.r * 0.6 + a.g * 0.28 + a.b * 0.12 - 0.5;
+  // (Round lumps above, and the same turned inside out for the torn shreds of the lower rim. At a thin rim they would come loose as drops.)
+  let torn = 1.0 - smoothstep(60.0, 420.0, high);
+  let holds = mix(0.35, 1.0, smoothstep(0.03, 0.12, air.x));
+  c.folds += small * 1.6;
+  c.foot += small * 80.0;
+  c.skin += mix(small * 200.0, -small * 300.0, torn) * holds * (1.0 - smoothstep(16000.0, 26000.0, far));
+  if (far < 14000.0) {
+    let b = textureSampleLevel(detailTex, linWrapSampler, at * 0.0047 + boil * 2.0, 0.0);
+    let least = (b.r * 0.7 + b.g * 0.3 - 0.5) * (1.0 - smoothstep(8000.0, 14000.0, far));
+    c.skin += mix(80.0, -130.0, torn) * least * holds;
+    c.foot += least * 60.0;
+    c.folds += least * 0.7;
+  }
+  return c;
+}
+
+/** How much of the sun's light is taken on its way in to a point: for the nearest look the weather is that of the point itself; a thin rim must not have the thick middle behind it as thin. */
 fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
-  var tau = 0.0;
+  // (A low sun's light goes a long way through the ragged base. Three looks can all fall into its gaps, so for it the base is whole.)
+  let level = 140.0 * (1.0 - smoothstep(0.1, 0.36, sunDir.y));
+  var way = 0.0;
   for (var i = 0; i < 3; i++) {
-    let way = array<f32, 3>(45.0, 150.0, 460.0)[i];
-    let q = p + sunDir * way;
+    let q = p + sunDir * array<f32, 3>(45.0, 150.0, 460.0)[i];
     let high = length(q) - R_EARTH - CLOUD_BOT;
     var here = air;
-    if (i == 2) { here = airAt(q.xz); }
+    if (i >= 1) { here = airAt(q.xz); }
     let depth = domeDepth(high, here);
-    if (high > 0.0 && depth > -0.55 * domeLumps(here)) {
-      tau += smoothstep(0.0, 110.0, domeBody(noisePlace(q, high), depth, here).x) * array<f32, 3>(90.0, 170.0, 520.0)[i];
+    if (high > 0.0 && domeNear(here, depth)) {
+      var c = domeAt(noisePlace(q, high), high, here, depth);
+      c.foot += level;
+      way += domeMuch(c, high, here, depth, SOFT_RIM) * array<f32, 3>(90.0, 170.0, 520.0)[i];
     }
   }
-  return tau * 0.052 * uni.u[11].z;
+  return way * SIGMA * ASIDE * uni.u[11].z;
+}
+
+fn cloudMaybe(pos: vec3<f32>, high: f32) -> bool {
+  let air = airAt(pos.xz);
+  return domeThere(air) > 0.0 && domeNear(air, domeDepth(high, air));
+}
+
+fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
+  let air = airAt(pos.xz);
+  let depth = domeDepth(high, air);
+  if (high <= 0.0 || !domeNear(air, depth)) { return 0.0; }
+  let at = noisePlace(pos, high);
+  return domeMuch(domeFine(domeAt(at, high, air, depth), at, high, air, 0.0), high, air, depth, 16.0) * uni.u[11].z;
 }
 `,
   walk: /* wgsl */ `    let sunLeft = 1.0 - uni.u[15].z;
@@ -262,37 +312,16 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
       let air = airAt(p.xz);
       let depth = domeDepth(high, air);
       let stick = 0.55 * domeLumps(air);
-      if (high <= 0.0 || depth <= -stick) {
+      if (high <= 0.0 || !domeNear(air, depth)) {
         lastSkin = min(depth, -1.0);
         lastDist = dist;
         dist += clamp(-depth - stick, stride * 0.9, stride * 3.0) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
         continue;
       }
       let at = noisePlace(p, high);
-      let body = domeBody(at, depth, air);
-      var skin = body.x;
-      var folds = body.y;
-      var foot = high;
-      // The small lumps are only for the skin: deep inside they would change nothing, and far off they are finer than the picture.
-      if ((abs(skin) < 130.0 || (skin > 0.0 && high < 240.0)) && dist < 26000.0) {
-        let boil = vec3<f32>(0.0, -uni.u[13].w * 0.65, 0.0);
-        let a = textureSampleLevel(detailTex, linWrapSampler, at * 0.00145 + boil, 0.0);
-        let small = a.r * 0.6 + a.g * 0.28 + a.b * 0.12 - 0.5;
-        // (Round lumps above, and the same turned inside out for the torn shreds of the lower rim.)
-        let torn = 1.0 - smoothstep(60.0, 420.0, high);
-        folds += small * 1.6;
-        foot += small * 80.0;
-        // (At a thin rim they would come loose as drops.)
-        let holds = mix(0.35, 1.0, smoothstep(0.03, 0.12, air.x));
-        skin += mix(small * 200.0, -small * 300.0, torn) * holds * (1.0 - smoothstep(16000.0, 26000.0, dist));
-        if (dist < 14000.0) {
-          let b = textureSampleLevel(detailTex, linWrapSampler, at * 0.0047 + boil * 2.0, 0.0);
-          let least = (b.r * 0.7 + b.g * 0.3 - 0.5) * (1.0 - smoothstep(8000.0, 14000.0, dist));
-          skin += mix(80.0, -130.0, torn) * least * holds;
-          foot += least * 60.0;
-          folds += least * 0.7;
-        }
-      }
+      let c = domeFine(domeAt(at, high, air, depth), at, high, air, dist);
+      let skin = c.skin;
+      let folds = c.folds;
       // Where a stride has gone in through the skin, go back to it: else the strides show on a wall as steps.
       if (lastSkin < 0.0 && skin > 25.0) {
         dist = mix(lastDist, dist, lastSkin / (lastSkin - skin)) + 20.0 * jitter;
@@ -301,9 +330,8 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
       }
       lastSkin = skin;
       lastDist = dist;
-      // (A near one has a crisp edge; far off, one finer than a step would flicker. And what stands far out of the body is thin.)
-      let edge = clamp(dist * 0.009, 16.0, 60.0) + 0.6 * max(-depth, 0.0);
-      let d = smoothstep(0.0, mix(edge * 3.6, edge, smoothstep(80.0, 600.0, high)), skin) * domeFoot(foot, air, body.y) * uni.u[11].z * farFade * domeThere(air);
+      // (A near one has a crisp edge; far off, one finer than a step would flicker.)
+      let d = domeMuch(c, high, air, depth, clamp(dist * 0.009, 16.0, 60.0)) * uni.u[11].z * farFade;
       let stepNow = stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, min(abs(skin), high))) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
       if (d > 0.002) {
         let tau = domeShade(p, sunDir, air) + 0.9 * (1.0 - smoothstep(0.2, 0.75, folds));
@@ -318,7 +346,7 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
         let shut = exp(-over / 320.0);
         // (Under it only the broad lumps show, as soft bands of light and dark: the small ones were a quilt.)
         let under = 1.0 - smoothstep(60.0, 420.0, high);
-        let fold = mix(mix(0.5, 1.0, smoothstep(0.1, 0.85, folds)), 0.72 + 0.4 * smoothstep(0.1, 0.9, body.y), under);
+        let fold = mix(mix(0.5, 1.0, smoothstep(0.1, 0.85, folds)), 0.72 + 0.4 * smoothstep(0.1, 0.9, c.lumps), under);
         let blue = mix(horizSkyCol * 0.4 + zenithSkyCol, zenithSkyCol * 1.7, smoothstep(0.0, 1.0, high / max(top, 1.0))) * uni.u[9].w * 1.35;
         // (Its skin too has thrown much of it about: with all of its blue, the shaded side of a white cloud is a stain.)
         let sky = mix(vec3<f32>(dot(blue, vec3<f32>(0.25, 0.6, 0.15))), blue, 0.6);
@@ -327,7 +355,7 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
         let apricotBounce = mix(uni.u[10].xyz, vec3<f32>(1.68, 0.92, 0.44), 0.48)
           * (lowSun * sunLeft * (1.0 - smoothstep(70.0, 2000.0, high)) * (0.34 + 0.48 * exp(-tau * 0.55)) * 0.18);
         let rad = sunRad * warmRimBoost + skyAmb + apricotBounce;
-        let stepTrans = exp(-d * 0.085 * stepNow);
+        let stepTrans = exp(-d * SIGMA * stepNow);
         accumLight += transmittance * rad * (1.0 - stepTrans);
         let w = transmittance * (1.0 - stepTrans);
         weightedDist += dist * w;
@@ -341,8 +369,8 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
   var cirrusTrans = 1.0;
   if (rd.y > 0.03) {
     let far = 9200.0 / rd.y;
-    let place = (ro.xz + rd.xz * far + extra.e[14].zw + uni.u[14].xy * 90.0 + uni.u[13].xy * (uni.u[13].z * 1.8)) * 0.00001;
-    let along = uni.u[13].xy;
+    let place = (ro.xz + rd.xz * far + extra.e[14].zw + uni.u[14].xy * 90.0 + uni.u[13].xy * 1.8) * 0.00001;
+    let along = extra.e[8].zw;
     let field = textureSampleLevel(weatherTex, linWrapSampler, place * 1.3, 0.0);
     let turned = vec2<f32>(dot(place, along), dot(place, vec2<f32>(-along.y, along.x)));
     let bent = turned + (field.bb - 0.5) * vec2<f32>(0.05, 0.07);

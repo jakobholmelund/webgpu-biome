@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// How far the clouds are from the exact picture of the same clouds, what their passes cost, and how long an old picture smears after a cut.
+//
+//   node tools/yardstick.mjs --prove                         is the exact way itself right?
+//   node tools/yardstick.mjs --error [--only side,low]       the 12 views against the exact picture (about a minute each, on the graphics card)
+//   node tools/yardstick.mjs --pace --smear                  ms a pass at 1920 x 1080 (nothing else may use the card), and frames of smear
+//   … --out <folder>    where the pictures, the numbers and the exact pictures go (default .yardstick)
+//   … --known           takes the exact pictures from that folder: right as long as the clouds' shape, the sun and the air have not changed
+//   … --paths 64        ways of light a dot (default 512)
+//   node tools/yardstick.mjs --against <folder>              the numbers of --out beside those of another run
+
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createServer } from "vite";
+import { openPage } from "../../../tooling/browser.mjs";
+import { slab } from "./slab.mjs";
+
+const has = (name) => process.argv.includes(name), arg = (name, or) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : or; };
+const out = resolve(arg("--out", join(import.meta.dirname, "../.yardstick"))), only = arg("--only", "").split(",").filter(Boolean), paths = Number(arg("--paths", 512)), [wide, high] = arg("--size", "640x360").split("x").map(Number);
+const file = join(out, "numbers.json"), written = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}), numbers = written();
+if (!["--prove", "--error", "--pace", "--smear", "--against"].some(has)) { console.error("say --prove, --error, --pace, --smear or --against <folder>"); process.exit(2); }
+mkdirSync(out, { recursive: true });
+
+if (has("--against")) {
+  const was = JSON.parse(readFileSync(join(resolve(arg("--against")), "numbers.json"), "utf8")), two = (a, b, digits = 2) => `${(a ?? null) === null ? "-" : a.toFixed(digits)} > ${(b ?? null) === null ? "-" : b.toFixed(digits)}`.padEnd(17);
+  console.log(["view".padEnd(9), ...["error", "in the clouds", "light, stops", "too bright by", "edges", "ms", "smear, frames"].map((t) => t.padEnd(17))].join(""));
+  for (const [name, n] of Object.entries(numbers)) { const w = was[name] ?? {}; console.log([name.padEnd(9), two(w.error, n.error), two(w.cloudy, n.cloudy), two(w.stops, n.stops), two(w.lean, n.lean), two(w.cover, n.cover), two(w.ms, n.ms), two(w.smear, n.smear, 0)].join("")); }
+  process.exit(0);
+}
+
+const vite = await createServer({ root: resolve(import.meta.dirname, ".."), logLevel: "error", cacheDir: `node_modules/.vite-tools/${process.pid}`, server: { port: 0, host: "127.0.0.1", hmr: false } });
+await vite.listen();
+let bad = 0;
+const complain = (what) => { bad++; console.log(String(what).slice(0, 1500)); };
+async function on(name, how, work) {
+  const page = await openPage({ name, width: 640, height: 360, minutes: 40, ...how });
+  try {
+    await page.navigate(`${vite.resolvedUrls.local[0]}lab/yardstick.html`);
+    for (let i = 0; i < 200 && !(await page.evalJs("return globalThis.ready === true").catch(() => false)); i++) await new Promise((r) => setTimeout(r, 200));
+    await work((what, ...args) => page.evalJs(`return await yard.${what}(${args.map((a) => JSON.stringify(a)).join()})`, 900000), await page.evalJs("return yard.names"));
+    for (const e of page.errors) complain(e);
+  } catch (e) { complain(e.stack ?? e); for (const x of page.errors) complain(x); } finally { await page.close(); }
+}
+const views = (names) => names.filter((n) => !only.length || only.includes(n)), keep = (name, more) => { const now = written(); now[name] = { ...now[name], ...more }; writeFileSync(file, `${JSON.stringify(now, null, 1)}\n`); };
+const save = (name, url) => writeFileSync(join(out, name), Buffer.from(url.split(",")[1], "base64"));
+
+if (has("--prove")) await on("clouds, exact way proved", {}, async (yard) => {
+  const { faults, slab: ours, ...views } = await yard("prove", {}), other = slab(150000);
+  faults.forEach(complain);
+  const check = (what, ok, says) => { console.log(`${ok ? "right" : "WRONG"}  ${what}: ${says}`); if (!ok) bad++; };
+  for (const [name, v] of Object.entries(views)) {
+    check(`${name}, all white`, Math.abs(v.white - 1) < 1e-4 && v.whiteWorst < 1e-3, `${v.white.toFixed(6)}, worst dot off by ${v.whiteWorst.toFixed(5)}`);
+    check(`${name}, straight through`, Math.abs(v.straightFlown - v.straightAdded) < 0.004, `${v.straightFlown.toFixed(4)} flown, ${v.straightAdded.toFixed(4)} added up`);
+  }
+  check("a slab from below", Math.abs(ours.below - other.mean) < 4 * Math.hypot(other.unsure, ours.grain) + 0.01 * other.mean, `${ours.below.toFixed(5)} here, ${other.mean.toFixed(5)} by other code`);
+});
+if (has("--error")) await on("clouds yardstick", {}, async (yard, names) => {
+  for (const name of views(names)) {
+    const saved = join(out, `${name}.exact`), known = has("--known") && existsSync(saved) ? readFileSync(saved, "utf8") : "";
+    const { quick, exact, known: now, faults, seconds, paths: done, name: _, ...n } = await yard("measure", name, { wide, high, paths, known });
+    faults.forEach(complain);
+    save(`${name}-ours.png`, quick); save(`${name}-exact.png`, exact);
+    if (now) writeFileSync(saved, now);
+    keep(name, known ? { ...n, grain: numbers[name]?.grain } : n);
+    console.log(`${name.padEnd(9)} error ${n.error.toFixed(2)} (in the clouds ${n.cloudy.toFixed(2)}, grain ${(n.grain ?? 0).toFixed(2)})  ${n.stops === null ? "no thick cloud to compare" : `light ${n.stops.toFixed(2)} stops, ${n.lean >= 0 ? "too bright" : "too dark"} by ${Math.abs(n.lean).toFixed(2)}`}  edges ${n.cover.toFixed(1)} %  cloud ${(n.ours * 100).toFixed(0)} against ${(n.theirs * 100).toFixed(0)} %  ${known ? "" : `${done} ways, ${seconds.toFixed(0)} s`}`);
+  }
+});
+if (has("--smear")) await on("clouds smear", {}, async (yard, names) => {
+  for (const name of views(names)) { const { faults, frames, first, calm } = await yard("smear", name, {}); faults.forEach(complain); keep(name, { smear: frames }); console.log(`${name.padEnd(9)} smears for ${frames} frames (first ${first.toFixed(2)}, calm ${calm.toFixed(2)})`); }
+});
+if (has("--pace")) await on("clouds pace, by pass", { alone: true, fps: 0 }, async (yard, names) => {
+  for (const name of views(names)) {
+    const { faults, passes } = await yard("pace", name, {});
+    if (!passes) { complain("this card has no clock"); break; }
+    faults.forEach(complain);
+    const ms = Object.values(passes).reduce((sum, p) => sum + p.ms * p.times, 0);
+    keep(name, { ms, passes });
+    console.log(`${name.padEnd(9)} ${ms.toFixed(2)} ms a frame:  ${Object.entries(passes).map(([p, { ms, times }]) => `${p} ${ms.toFixed(2)}${times < 0.99 ? ` every ${Math.round(1 / times)}th` : ""}`).join(", ")}`);
+  }
+});
+await Promise.race([vite.close(), new Promise((r) => setTimeout(r, 1500))]);
+rmSync(vite.config.cacheDir, { recursive: true, force: true });
+process.exit(bad ? 1 : 0);

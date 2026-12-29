@@ -1,11 +1,49 @@
 // Each ray's way through the clouds: half as wide and high as the picture, another quarter of its dots every frame. From Tripmosphere, an earlier project by the same author.
 
 import { DOMES_FORM } from "../forms/domes.ts";
-import type { CloudForm } from "../forms/form.ts";
+import { CLOUD_LIGHT_WGSL, type CloudForm } from "../forms/form.ts";
 import { TOWERS_FORM } from "../forms/towers.ts";
 import { clamp01, clampRange } from "../num.ts";
 
-const cloudRaymarchWgsl = (form: CloudForm) => /* wgsl */ `
+/** The sun itself: its face, and the glow close round it. Needs the sky's numbers, transLutTex and linClampSampler. */
+const SUN_WGSL = /* wgsl */ `const RG_KM: f32 = 6371.0;
+const RT_KM: f32 = 6471.0;
+
+fn transmittanceUV(rKm: f32, mu: f32) -> vec2<f32> {
+  let r = clamp(rKm, RG_KM, RT_KM);
+  let m = clamp(mu, -1.0, 1.0);
+  let H = sqrt(max(0.0, RT_KM * RT_KM - RG_KM * RG_KM));
+  let rho = sqrt(max(0.0, r * r - RG_KM * RG_KM));
+  let disc = r * r * (m * m - 1.0) + RT_KM * RT_KM;
+  let d = max(0.0, -r * m + sqrt(max(0.0, disc)));
+  return vec2<f32>(clamp((d - (RT_KM - r)) / max(rho + H - (RT_KM - r), 1e-5), 0.0, 1.0), clamp(rho / max(H, 1e-5), 0.0, 1.0));
+}
+
+/** The sun's own colour as the clouds have it. (By night the light is the moon's.) */
+fn sunSpectrum(night: vec3<f32>) -> vec3<f32> {
+  let isNight = uni.u[15].x;
+  let presetWarmth = clamp((uni.u[10].x - uni.u[10].z) * 0.65, 0.0, 1.0);
+  let lowSun = (1.0 - smoothstep(0.16, 0.46, uni.u[7].y)) * (1.0 - step(0.5, isNight)) * presetWarmth;
+  let sunMean = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
+  let day = mix(vec3<f32>(1.0, 0.995, 0.985), mix(vec3<f32>(1.0), uni.u[8].xyz / sunMean, 0.62), lowSun);
+  return select(day, night, isNight > 0.5);
+}
+
+fn sunGlare(rd: vec3<f32>, face: f32, glow: f32) -> vec3<f32> {
+  let much = (face * 3.8 + glow * 0.6) * extra.e[7].z * extra.e[9].x * smoothstep(-0.012, 0.015, rd.y);
+  if (much <= 0.0) { return vec3<f32>(0.0); }
+  return sunSpectrum(vec3<f32>(0.72, 0.84, 1.0)) * much * textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(6371.12, max(uni.u[7].y, -0.01)), 0.0).rgb;
+}
+/** The face alone, for the full-size picture: in the half-size one its edge would be steps. dotWide: how wide a dot of the picture is, as an angle. */
+fn sunFace(rd: vec3<f32>, dotWide: f32) -> vec3<f32> {
+  let soft = max(0.00036, dotWide * 0.6);
+  return sunGlare(rd, 1.0 - smoothstep(0.00515 - soft, 0.00515 + soft, length(rd - uni.u[7].xyz)), 0.0);
+}
+fn sunGlow(rd: vec3<f32>) -> vec3<f32> { return sunGlare(rd, 0.0, pow(clamp(dot(rd, uni.u[7].xyz), 1e-4, 1.0), 480.0) * 0.18); }
+`;
+
+/** What everything that sends a ray through the clouds stands on: the sky's numbers and maps, the droplets, and the cloud itself. */
+export const rayHeadWgsl = (form: CloudForm) => /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
 struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 
@@ -22,23 +60,11 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(10) var linClampSampler: sampler;
 @group(0) @binding(11) var skyViewSampler: sampler;
 
-struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
-
-@vertex
-fn vsMain(@builtin(vertex_index) vid: u32) -> VSOut {
-  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-  var o: VSOut;
-  o.pos = vec4<f32>(p[vid], 0.0, 1.0);
-  o.uv = vec2<f32>(p[vid].x * 0.5 + 0.5, 0.5 - p[vid].y * 0.5);
-  return o;
-}
-
 const PI: f32 = 3.14159265359;
 const R_EARTH: f32 = 6371000.0;
-const RG_KM: f32 = 6371.0;
-const RT_KM: f32 = 6471.0;
 const CLOUD_BOT: f32 = 1800.0;
 const CLOUD_TOP: f32 = 5400.0;
+${CLOUD_LIGHT_WGSL}
 
 fn remap(val: f32, lo: f32, hi: f32, outLo: f32, outHi: f32) -> f32 {
   return clamp(outLo + ((val - lo) / max(hi - lo, 1e-4)) * (outHi - outLo), outLo, outHi);
@@ -47,16 +73,6 @@ fn remap(val: f32, lo: f32, hi: f32, outLo: f32, outHi: f32) -> f32 {
 fn ignNoise(pix: vec2<f32>, frameIdx: f32) -> f32 {
   let m = vec2<f32>(pix.x + frameIdx * 5.588238, pix.y + frameIdx * 5.588238);
   return fract(52.9829189 * fract(dot(m, vec2<f32>(0.06711056, 0.00583715))));
-}
-
-fn transmittanceUV(rKm: f32, mu: f32) -> vec2<f32> {
-  let r = clamp(rKm, RG_KM, RT_KM);
-  let m = clamp(mu, -1.0, 1.0);
-  let H = sqrt(max(0.0, RT_KM * RT_KM - RG_KM * RG_KM));
-  let rho = sqrt(max(0.0, r * r - RG_KM * RG_KM));
-  let disc = r * r * (m * m - 1.0) + RT_KM * RT_KM;
-  let d = max(0.0, -r * m + sqrt(max(0.0, disc)));
-  return vec2<f32>(clamp((d - (RT_KM - r)) / max(rho + H - (RT_KM - r), 1e-5), 0.0, 1.0), clamp(rho / max(H, 1e-5), 0.0, 1.0));
 }
 
 fn skyViewUV(rd: vec3<f32>) -> vec2<f32> {
@@ -100,24 +116,18 @@ fn intersectShell(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
 
 ${form.body}
 
-fn computeSunDisc(rd: vec3<f32>) -> vec3<f32> {
-  let sunDir = uni.u[7].xyz;
-  let isNight = uni.u[15].x;
-  let sunIllum = extra.e[7].z;
-  let presetWarmth = clamp((uni.u[10].x - uni.u[10].z) * 0.65, 0.0, 1.0);
-  let lowSun = (1.0 - smoothstep(0.16, 0.46, sunDir.y)) * (1.0 - step(0.5, isNight)) * presetWarmth;
-  let sunMean = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
-  let sunTintNorm = uni.u[8].xyz / sunMean;
-  let dayCloudSpec = mix(vec3<f32>(1.0, 0.995, 0.985), mix(vec3<f32>(1.0), sunTintNorm, 0.62), lowSun);
-  let solarSpectrum = select(dayCloudSpec, vec3<f32>(0.72, 0.84, 1.0), isNight > 0.5);
-  let cosSun = clamp(dot(rd, sunDir), -1.0, 1.0);
-  let horizonMask = smoothstep(-0.012, 0.015, rd.y);
-  let rNorm = acos(cosSun) / 0.0052;
-  let discMask = smoothstep(1.06, 0.92, rNorm) * horizonMask;
-  let corona = pow(max(cosSun, 1e-4), 480.0) * 0.18 * horizonMask;
-  if (discMask + corona <= 0.0004) { return vec3<f32>(0.0); }
-  let tSun = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + 0.12, max(sunDir.y, -0.01)), 0.0).rgb;
-  return solarSpectrum * tSun * (discMask * sunIllum * 3.8 + corona * sunIllum * 0.6);
+${SUN_WGSL}`;
+
+const cloudRaymarchWgsl = (form: CloudForm) => /* wgsl */ `${rayHeadWgsl(form)}
+struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
+
+@vertex
+fn vsMain(@builtin(vertex_index) vid: u32) -> VSOut {
+  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: VSOut;
+  o.pos = vec4<f32>(p[vid], 0.0, 1.0);
+  o.uv = vec2<f32>(p[vid].x * 0.5 + 0.5, 0.5 - p[vid].y * 0.5);
+  return o;
 }
 
 @fragment
@@ -140,15 +150,12 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let sunIllum = extra.e[7].z;
   let presetWarmth = clamp((uni.u[10].x - uni.u[10].z) * 0.65, 0.0, 1.0);
   let lowSun = (1.0 - smoothstep(0.16, 0.46, sunDir.y)) * (1.0 - step(0.5, isNight)) * presetWarmth;
-  let sunMean = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
-  let sunTintNorm = uni.u[8].xyz / sunMean;
-  let dayCloudSpec = mix(vec3<f32>(1.0, 0.995, 0.985), mix(vec3<f32>(1.0), sunTintNorm, 0.62), lowSun);
-  let solarSpectrum = select(dayCloudSpec, vec3<f32>(0.68, 0.82, 1.0), isNight > 0.5);
+  let solarSpectrum = sunSpectrum(vec3<f32>(0.68, 0.82, 1.0));
 
   let rd = normalize(forward + right * (ndc.x * aspect * tanHalfFov) + up * (ndc.y * tanHalfFov));
   let skyRd = normalize(vec3<f32>(rd.x, max(rd.y, 0.004), rd.z));
   let skyCol = max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(skyRd), 0.0).rgb, vec3<f32>(0.0));
-  let sunDisc = computeSunDisc(rd)${form.disc};
+  let sunDisc = sunGlow(rd);
 
   if (rd.y <= 0.012) {
     return vec4<f32>(skyCol + sunDisc, 1.0);
@@ -210,7 +217,9 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(2) var currTex: texture_2d<f32>;
 @group(0) @binding(3) var historyTex: texture_2d<f32>;
 @group(0) @binding(4) var linClampSampler: sampler;
+@group(0) @binding(5) var transLutTex: texture_2d<f32>;
 
+${SUN_WGSL}
 struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
 
 @vertex
@@ -231,8 +240,19 @@ fn ycocgToRgb(yc: vec3<f32>) -> vec3<f32> {
   return max(vec3<f32>(tmp + yc.y, yc.x + yc.z, tmp - yc.y), vec3<f32>(0.0));
 }
 
+/** history: what the next frame builds on. picture: what is seen, with the sun's face put in where the clouds leave it. */
+struct Out { @location(0) history: vec4<f32>, @location(1) picture: vec4<f32>, };
+
 @fragment
-fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
+fn fsMain(in: VSOut) -> Out {
+  let uv = floor(in.pos.xy) + 0.5;
+  let ndc = vec2<f32>(uv.x / extra.e[0].x * 2.0 - 1.0, 1.0 - uv.y / extra.e[0].y * 2.0);
+  let rd = normalize(uni.u[1].xyz + uni.u[2].xyz * (ndc.x * uni.u[2].w * uni.u[1].w) + uni.u[3].xyz * (ndc.y * uni.u[1].w));
+  let sky = gathered(in);
+  return Out(sky, vec4<f32>(sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * sky.a, sky.a));
+}
+
+fn gathered(in: VSOut) -> vec4<f32> {
   let fullDims = extra.e[0].xy;
   let halfDims = extra.e[0].zw;
   let bayerX = i32(extra.e[1].x);
@@ -303,7 +323,7 @@ export function getBayerOffset2x2(frameIndex: number): [number, number] {
 export function evaluateHGDraine(cosTheta: number, dropletDiameterUm = 14): number {
   const d = clampRange(dropletDiameterUm, 5, 50);
   const c = clampRange(cosTheta, -1, 1);
-  const gHG = Math.exp(-0.0990567 * Math.pow(d, -1.67154));
+  const gHG = Math.exp(-0.0990567 / (d - 1.67154));
   const gD = Math.exp(-2.20679 / (d + 3.91029) - 0.428934);
   const alphaD = Math.exp(3.62489 - 8.29288 / (d + 5.52825));
   const wD = clamp01(Math.exp(-0.599085 / (d - 0.641583) - 0.665888));

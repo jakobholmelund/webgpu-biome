@@ -6,7 +6,7 @@ Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1
 
 ### Changed
 
-- The volumetric sky is a library of its own now, `webgpu-clouds`, which this package depends on and installs. `createEndlessVolumetricSky` and all that belongs to it are still exported here, and draw the same picture. An app's Vite settings need no change.
+- The volumetric sky is a library of its own now, `webgpu-clouds`, which this package depends on and installs. `createEndlessVolumetricSky` and all that belongs to it are still exported here. The `towers` differ a little from 0.2.0: they lean before the wind to a limit (after an hour they were all slices), and their light and their shadow come from the same cloud as the picture. For both kinds a wind that turns carries the clouds on from where they are, and the sun's disc is drawn sharp. An app's Vite settings need no change.
 - The ready grounds `spruceFloor` and `pineFloor`, and what `floorUnder` makes for conifers, are about half as strong in colour: dry needles are a greyish, dark reddish brown, with more moss under spruces. `rustyNeedles(recipe)` puts the orange of 0.2.0 back.
 - Stones that a ground recipe draws with a picture of rock have its grain along their own length. Until now the grain of every stone in a ground ran one way, which showed in banded rock. The same recipe and seed come out a little otherwise where they have such stones; `grain: "ground"` on a `stones` fall gives them as they were.
 
@@ -15,7 +15,7 @@ Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1
 - `rustyNeedles`.
 - `GroundScans.colorOf`: one look at a layer's colour and height, for what stands in the ground and has some of it on.
 - `createGroundLitter`: `kinds` picks what is strewn, `pebbles` is a new kind, and `rock` gives its colours. Left out, it strews what it did.
-- `createEndlessVolumetricSky({ clouds: "domes" })`: fair-weather clouds with a flat, dark base and a lumpy top, many small ones toward the horizon, and fibres of ice high up. They take fewer texture reads a step than the old ones and no fluid pass, and 5 MB more for the weather map, which is made once at the start. The default is still `"towers"`, the clouds as they were.
+- `createEndlessVolumetricSky({ clouds: "domes" })`: fair-weather clouds with a flat, dark base and a lumpy top, many small ones toward the horizon, and fibres of ice high up. They take fewer texture reads a step than the old ones and no fluid pass, and 5 MB more for the weather map, which is made once at the start. The default is still `"towers"`.
 - `EndlessSkyEnvironment.sunOnClouds` (0 to 1, default 1): how much of the sun still reaches the clouds, for the hour after it has set. Only the domes read it.
 
 ## 0.2.0
