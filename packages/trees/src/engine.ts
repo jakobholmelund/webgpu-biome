@@ -77,7 +77,7 @@ import { type CambiumGrowthOptions } from "./cambium.ts";
 import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS, attachShoots, directionalCanopy } from "./canopy.ts";
 import { drawStars, starSet } from "./cambium/needleStars.ts";
 import { clusterTufts } from "./cambium/tuftAtlas.ts";
-import { drawNeedleSprays } from "./cambium/needleSprays.ts";
+import { drawNeedleSprays, inDaylight } from "./cambium/needleSprays.ts";
 import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
 import { SOUTHERN_MAGNOLIA_COLOURS, SOUTHERN_MAGNOLIA_FLOWER } from "./flowers/description.ts";
 import { FLOWER_DETAILS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_FLOATS, FLOWER_LAYOUT, FLOWER_SHAPES, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, type PackedFlowers, flowerMeshBank, packFlowers, shootEnd } from "./flowers/pack.ts";
@@ -2833,14 +2833,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (twigProtoBank) {
         const lSet = leafSet(sl.leaves);
         const dna = twigProtoBank.speciesDna[i];
-        const lMean = lSet?.meanLinear ?? [0.24, 0.36, 0.12];
         const layer = twigProtoBank.leafLayerOfSpecies[i] ?? 0;
+        const spray = scanned && dna.twigForm === "conifer-comb" ? sl.needleSpray : undefined;
+        const taken = lSet?.meanLinear ?? [0.24, 0.36, 0.12];
+        const lMean = spray ? inDaylight(spray, taken) : taken;
         // (A sheet of single leaves takes the species' colour, as its cards do. A picture of a whole shoot has its twig,
         // its shade and its flowers in its mean, and keeps most of its own.)
         const wholeShoot = sl.spray === "sprays" || sl.spray === "tufts";
         const toneWeight = !wholeShoot ? 1 : setup.instanced ? 0.85 : 0.46;
         speciesData.set([lMean[0], lMean[1], lMean[2], layer], (i * SPECIES_ROWS + 12) * 4);
         speciesData.set([dna.throughTint[0], dna.throughTint[1], dna.throughTint[2], toneWeight], (i * SPECIES_ROWS + 13) * 4);
+        // (Beside how its bark grows: how evenly its sprays are lit.)
+        speciesData[(i * SPECIES_ROWS + 15) * 4 + 1] = spray?.even ?? 0;
         speciesData.set([twigProtoBank.protoOffsets[i * 3], twigProtoBank.protoOffsets[i * 3 + 1], twigProtoBank.protoOffsets[i * 3 + 2], twigProtoBank.speciesBucket[i]], (i * SPECIES_ROWS + 14) * 4);
       }
     });
@@ -7642,11 +7646,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const vol = sampleCambiumVol(uint(T.r3.w.add(0.5)), lightAt, sunW);
       const coreShell = smoothstep(float(0.06), float(0.84), shell);
       const coreAo = mix(float(0.56), float(1.04), coreShell).mul(float(1.0).sub(vol.crownDepth.mul(0.22)));
-      const skyAoV = clamp(mix(tw1.w, vol.volSky, float(0.56)).mul(coreAo), 0.02, 1.0);
+      // (`NeedleSpray.even`: the light of the crown round it changes little from one twig to the next, its own may be three
+      // times its neighbour's, and one that stands up over its foot has half as much again by `clumpShade` below.)
+      const even = T.srow(15).y;
+      const skyAoV = clamp(mix(tw1.w, vol.volSky, even.mul(0.26).add(0.56)).mul(coreAo), 0.02, 1.0);
       const instSunV = clamp(dot(tw3, sunW), float(0.02), float(1.0));
       const baseSunVisV = clamp(mix(instSunV, vol.volSun, float(0.66)), float(0.01), float(1.0));
       const scatterTermV = pow(shell, float(1.25)).mul(0.14).add(vol.volScatter.mul(0.10));
-      const clumpShade = clamp(rotatedM.y.mul(fit.crownUp).mul(2.35).add(0.74), 0.32, 1.14);
+      const clumpShade = mix(clamp(rotatedM.y.mul(fit.crownUp).mul(2.35).add(0.74), 0.32, 1.14), float(0.67), even.mul(0.5));
 
       const varShift = tw2.w.sub(0.5).mul(0.16).add(pv2.z.sub(0.5).mul(0.18));
       const varMul = vec3(float(1).add(varShift.mul(0.45)), float(1).add(varShift.mul(0.85)), float(1).sub(varShift.mul(0.35)));

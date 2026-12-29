@@ -1,5 +1,6 @@
 import type { LeafSet, LeafSprite, NeedleSpray } from "../scans.ts";
 import { Random, hashSeed } from "../random.ts";
+import { linearRgb } from "../variants.ts";
 
 /**
  * A spruce's, a fir's, a hemlock's or a larch's shoots as Cambium's twigs carry them (`ScanLook.needleSpray`), drawn
@@ -88,6 +89,9 @@ const HIDDEN = 0.5;
 /** A needle's half width: at least this much of a texel, so that it is over the cut wherever it falls. */
 const THIN = 0.34;
 
+/** How far its photographs' colours are turned to its needles' own (`NeedleSpray.hue`). The rest is what tells one needle from the next. */
+const TURNED = 0.8;
+
 type P = [number, number];
 interface Shoot {
   pts: P[];
@@ -107,6 +111,15 @@ interface Shoot {
 const SLIM = 0.88;
 
 const lum = (c: ArrayLike<number>, i = 0): number => 0.2126 * c[i] + 0.7152 * c[i + 1] + 0.0722 * c[i + 2];
+/**
+ * A colour (linear) of a species' photographs as daylight shows it, no lighter and no darker. The mean of some turned is
+ * their mean turned: so a sheet's, by which the shader lays the species' colour over it, is `inDaylight` of its photographs'.
+ */
+export function inDaylight(spray: NeedleSpray, c: readonly number[]): number[] {
+  if (!spray.hue) return [...c];
+  const own = linearRgb(spray.hue), light = lum(c) / lum(own);
+  return c.map((v, k) => v + (light * own[k] - v) * TURNED);
+}
 const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
 const at = (s: Shoot, t: number): { p: P; dir: P } => {
   const f = clamp(t, 0, 1) * (s.pts.length - 1), i = Math.min(s.pts.length - 2, Math.floor(f)), k = f - i;
@@ -321,7 +334,9 @@ const boxOf = (set: LeafSet, s: LeafSprite, n: number): [number, number, number,
  * the photographs resampled to `size` texels square; `spanCm` says how long a sprite is laid on a twig of size 1.
  */
 export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: LeafSprite) => number, size: number, albedo: Uint8Array, normal: Uint8Array): { albedo: Uint8Array[]; normal: Uint8Array[] } {
-  const hues = huesOf(albedo), size1 = twigSize(spray), narrow = spray.narrow ?? 1;
+  const taken = huesOf(albedo), day = (c: number[]) => inDaylight(spray, c), size1 = twigSize(spray), narrow = spray.narrow ?? 1;
+  // (Its twigs keep their brown.)
+  const hues: Hues = { dark: day(taken.dark), mid: day(taken.mid), light: day(taken.light), wood: taken.wood, mean: day(taken.mean) };
   const out: { albedo: Uint8Array[]; normal: Uint8Array[] } = { albedo: [], normal: [] };
   const full = Float32Array.from({ length: size * size }, (_, i) => albedo[i * 4 + 3] / 255);
   let photo: Float32Array = full;
@@ -355,7 +370,13 @@ export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: L
   }
   const whole = set.sprites.reduce((sum, s) => sum + shutOf(full, size, boxOf(set, s, size)), 0) / set.sprites.length;
   const thin = spray.rosetteCm ? 1 : clamp(1 - FAR * (whole - OPEN), 0.5, 1);
-  out.albedo.push(...averaged(albedo, size).map((px) => px.map((c, i) => (i % 4 === 3 ? Math.round(c * thin) : c))));
+  for (const mip of averaged(albedo, size)) {
+    for (let i = 0; i < mip.length; i += 4) {
+      if (spray.hue) day([0, 1, 2].map((k) => Math.pow(mip[i + k] / 255, 2.2))).forEach((v, k) => (mip[i + k] = Math.round(255 * Math.pow(clamp(v, 0, 1), 1 / 2.2))));
+      mip[i + 3] = Math.round(mip[i + 3] * thin);
+    }
+    out.albedo.push(mip);
+  }
   out.normal.push(...averaged(normal, size));
   return out;
 }

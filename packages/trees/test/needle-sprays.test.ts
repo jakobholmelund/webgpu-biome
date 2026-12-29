@@ -195,6 +195,26 @@ test("its needles are as light as the photographs', at every mip, and none lies 
   }
 });
 
+test("Norway spruce's needles are its species' cool green at every mip, not the yellow of its photographs, on brown twigs", () => {
+  // (The colours measured on its photographs: needles with a third of the green's blue, and an orange twig.)
+  const { set, spray, photo } = drawn.get("Spruce")!, albedo = photo.albedo.slice();
+  for (const s of set.sprites) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const across = ((x + 0.5) * set.size[0]) / S - s.x, down = ((y + 0.5) * set.size[1]) / S - s.y;
+    if (across < 0 || across > s.w || down < 0 || down > s.h) continue;
+    albedo.set(Math.abs(across - s.base[0]) < 0.07 * s.w ? [156, 108, 41] : [91, 116, 43], (y * S + x) * 4);
+  }
+  const mips = drawNeedleSprays(set, spray, (s) => 100 * combSpan(set, s), S, albedo, photo.normal).albedo.slice(0, 7);
+  const own = new THREE.Color(ALL_SPECIES.find((s) => s.name === "Spruce")!.leafColor).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+  mips.forEach((px, mip) => {
+    const sum = [0, 0, 0];
+    for (let i = 0; i < px.length; i += 4) if (px[i + 3] >= 255 * TWIG_CUT) sum.forEach((_, k) => (sum[k] += px[i + k]));
+    const blue = sum[2] / sum[1], told = `mip ${mip}: ${blue.toFixed(2)} as blue as green, its species ${(own.b / own.g).toFixed(2)}; ${(sum[0] / sum[1]).toFixed(2)} as red`;
+    if (process.env.TELL) console.log(told);
+    // (0.15: its brown twigs are in this, and a fifth of the photographs' own colour. As photographed it was 0.3 off.)
+    assert.ok(Math.abs(blue - own.b / own.g) < 0.15 && sum[0] < sum[1], told);
+  });
+});
+
 test("a sheet is drawn the same every time, down to one texel", () => {
   const { set, spray, photo, now } = drawn.get("Spruce")!;
   const again = drawNeedleSprays(set, spray, (s) => 100 * combSpan(set, s), S, photo.albedo, photo.normal);

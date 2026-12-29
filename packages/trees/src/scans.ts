@@ -106,6 +106,17 @@ export interface NeedleSpray {
    * more to be told apart, from 6 m on, it is a slim pointed brush. As wide as the photographs it was a broad leaf.
    */
   narrow?: number;
+  /**
+   * Its needles' colour in daylight (sRGB), where its photographs were taken in another light: they are turned towards it,
+   * each as light as it was photographed (cambium/needleSprays.ts, `inDaylight`). (Norway spruce's have a third of the blue
+   * of the other spruces' for their green, and an orange twig: its crown was the olive of a hawthorn's.)
+   */
+  hue?: string;
+  /**
+   * How evenly its sprays are lit, 0 to 1: at 1, more by the light of the crown round them and less by their own place in it.
+   * (In Norway spruce's, the deepest and darkest of these crowns, one that stood up alone shone like a leaf.)
+   */
+  even?: number;
 }
 
 /** The realistic look's pictures for a species. */
@@ -335,7 +346,7 @@ export const SCAN_LOOKS: Readonly<Record<string, ScanLook>> = {
   // (Its rough stocking, a few metres, giving way to the smooth mottled stem.)
   // (Its adult leaves 12–30 by 1.7–3 cm (EUCLID): narrower than the picture's.)
   Eucalyptus: { bark: "eucalyptus", barkFoot: "#5e4e3e", upper: { set: "eucalyptusUpper", from: 0.045, to: 0.17 }, leaves: "eucalyptus", leafCm: 24, spray: "hanging", leafWidth: 0.74, leafBend: 0.03, hang: 0.82, perSpray: 14 },
-  Spruce: { bark: "spruce", leaves: "norwaySpruceShoot", leafCm: 26, spray: "sprays", needleSpray: { needleCm: 1.6, lean: 0.8, sideCm: 11, angle: 0.85, crowded: 1, narrow: 0.6 } },
+  Spruce: { bark: "spruce", leaves: "norwaySpruceShoot", leafCm: 26, spray: "sprays", needleSpray: { needleCm: 1.6, lean: 0.8, sideCm: 11, angle: 0.85, crowded: 1, narrow: 0.6, hue: "#535c3f", even: 1 } },
   // (Its grey-brown plates giving way, from about a third of the way up, to copper-orange flakes: the plates
   // its own grey-brown, not the orange its species is known by from afar.)
   "Scots pine": { bark: "pine", barkFoot: "#66594d", upper: { set: "pineFlakes", from: 0.2, to: 0.44, color: "#c86b38" }, leaves: "scotsPineShoot", leafCm: 28, spray: "tufts", needleCm: 6.5, brush: 1.85, tuftPicture: true, tuftShoot: 1.7, tuftFrom: 0.34, tuftFan: 3 },
