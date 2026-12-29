@@ -702,23 +702,29 @@ function outToLeaves(tree: GrownTree, sprays: Pick<TreeGrafts, "count" | "x" | "
   return on;
 }
 
-/** A strand is thinner than this (m, its radius), and is among a clump's leaves within so much of its radius. */
-const STRAND = 0.006, STRAND_IN = 1.1;
+/** A strand is thinner than this (m, its radius), a twig than that, and either is among a clump's leaves within so much of its radius. */
+const STRAND = 0.006, SLIGHT = 0.02, STRAND_IN = 1.1;
 
 /**
- * The strands of a tree that has them (`habit.strands`) from where they leave its clumps, and all they bear: hung with
- * leaves they are a birch's curtain, and where the clumps are its leaves, and not the sprays, a bare thread in the air.
+ * The strands of a tree that has them (`habit.strands`) from where they leave its clumps, and all they bear, and its twigs
+ * from where they leave the last clump on their way: hung with leaves they are a birch's curtain, and where the clumps are
+ * its leaves, and not the sprays, a bare thread in the air.
  */
 function strandsInAir({ skeleton: sk, clumps: cl }: GrownTree): Uint8Array {
-  const out = new Uint8Array(sk.count);
-  for (let i = 1; i < sk.count; i++) {
+  const out = new Uint8Array(sk.count), leads = new Uint8Array(sk.count);
+  for (let i = sk.count - 1; i > 0; i--) {
     const p = sk.parent[i];
-    if (p < 0 || sk.order[i] === 0 || sk.radius[i] >= STRAND) continue;
-    if (out[p]) { out[i] = 1; continue; }
+    if (p < 0) continue;
     const x = (sk.x[i] + sk.x[p]) / 2, y = (sk.y[i] + sk.y[p]) / 2, z = (sk.z[i] + sk.z[p]) / 2;
     let among = false;
     for (let c = 0; c < cl.count && !among; c++) among = Math.hypot(x - cl.x[c], y - cl.y[c], z - cl.z[c]) < STRAND_IN * cl.radius[c];
-    if (!among) out[i] = 1;
+    // (On to leaves by wood that is drawn: a strand in the air leads nowhere.)
+    if (among || (leads[i] && sk.radius[i] >= STRAND)) leads[i] = leads[p] = 1;
+    else leads[i] = 0;
+  }
+  for (let i = 1; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p >= 0 && sk.order[i] > 0 && (out[p] || (sk.radius[i] < SLIGHT && !leads[i]))) out[i] = 1;
   }
   return out;
 }

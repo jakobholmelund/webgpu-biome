@@ -176,7 +176,7 @@ function billow(cl: Clumps, count: number): void {
 }
 
 /** Two clumps make one crown whose middles are nearer than this share of their radii together. */
-const TOUCHES = 0.62;
+export const TOUCHES = 0.74;
 
 /**
  * Clumps with none clear of the crown: a ball of leaves on a stick is a mistake to the eye in a look that draws clumps, where

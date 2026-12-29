@@ -16,6 +16,7 @@ import { type LimbAnswer, limbAnswers, riseAt, STEM, stemAnswer } from "./cambiu
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, fullyWeeps, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
 import { clumpsOfSprays, drawnTogether, fromNearest, inItsShade } from "./cambium/clumps.ts";
+import { clumpsOverCrown } from "./cambium/crownClumps.ts";
 import { lobeCount } from "./lobes.ts";
 import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, onlySprays, withoutLoneLimbs, withoutWires } from "./cambium/ideal.ts";
 import { spraysThatShow } from "./cambium/overlap.ts";
@@ -1514,13 +1515,16 @@ function evenOutline(tree: GrownTree, k: number): GrownTree {
   };
 }
 
+/** How much leaf the clumps of such a tree have beside those it grew with, when it is young and when old: slim, it is closed with less; an old one's crown is wider than they were made for. */
+const LEAFY_YOUNG = 0.85, LEAFY_OLD = 1.2;
+
 /**
- * A tree with its clumps gathered from the sprays it has now, where they stand (`clumpsOfSprays`): for one that is not drawn
+ * A tree with its clumps gathered from the sprays it has now, where they stand (`clumpsOverCrown`): for one that is not drawn
  * to an ideal, but whose crown is laid, thinned and drawn in after its clumps were made. Those it grew with ended short of its
  * top and its outer shoots, and in the drawn looks these stood bare in July.
  */
-function onItsSprays(tree: GrownTree): GrownTree {
-  const clumps = inItsShade(drawnTogether(clumpsOfSprays(tree.cambium!.twigs, tree.skeleton, tree.clumps)));
+function onItsSprays(tree: GrownTree, weeps: number): GrownTree {
+  const clumps = inItsShade(drawnTogether(clumpsOverCrown(tree.cambium!.twigs, tree.skeleton, tree.clumps, LEAFY_YOUNG + (LEAFY_OLD - LEAFY_YOUNG) * Math.min(1, 2 * weeps))));
   return { ...tree, clumps, habit: { ...tree.habit, strands: 1 }, ...(tree.clumpEthylene ? { clumpEthylene: fromNearest(clumps, tree.clumps, tree.clumpEthylene) } : {}) };
 }
 
@@ -1608,7 +1612,8 @@ export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiu
   const lay = (t: GrownTree): GrownTree => ramify(t, dna, seed, drawn || !idealRecipe(dna)), first = lay(tree);
   const laid = first.cambium && dna.weeps !== undefined ? withoutLoneLimbs(tree, first, lay, Boolean(dna.wideCrown) && !fullyWeeps(dna)) : first;
   const whole = overHill(drawn ? laid : fullSprays(laid, dna));
-  return taperStem(dna.weeps !== undefined && whole.cambium ? onItsSprays(whole) : whole, dna);
+  const tapered = taperStem(whole, dna);
+  return dna.weeps !== undefined && tapered.cambium ? onItsSprays(tapered, dna.weeps) : tapered;
 }
 
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */
