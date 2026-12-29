@@ -3,7 +3,7 @@
 // from the time alone, on the graphics card: nothing is kept from one frame to the next.
 
 import * as THREE from "three/webgpu";
-import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, cross, dot, float, floor, fract, length, max, mix, mod, normalize, positionGeometry, pow, screenSize, sin, smoothstep, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, cross, dot, float, floor, fract, length, max, mix, mod, normalize, positionGeometry, pow, screenSize, sin, smoothstep, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import type { lightAtHour } from "./hours.ts";
 import type { Shade } from "./shade.ts";
 
@@ -148,7 +148,12 @@ export function createLife(o: LifeOptions) {
     const edge = smoothstep(0.62, 0.98, varying(positionGeometry.x.abs(), "vWingOut")), n = varying(w.normal, "vWingUp");
     const lit = varying(o.shade.onGround(vec2(here.x, here.z)), "vButterflySun");
     const through = max(dot(n, sun), 0).mul(0.62).add(max(dot(n, sun).negate(), 0).mul(0.45)).add(0.22);
-    m.colorNode = vec4(own.mul(mix(float(1), float(0.34), edge.mul(smoothstep(0.32, 0.34, kind).mul(0.6).add(0.25)))).mul(shadeTint.mul(0.75).add(sunTint.mul(lit).mul(through))), 1);
+    // (Near by a wing is no blank: veins from its root, a dark tip and a spot on the white and the yellow ones, and the body between.)
+    const at = varying(vec2(positionGeometry.x.abs(), positionGeometry.z), "vWingAt"), pale = smoothstep(0.6, 0.62, kind).oneMinus();
+    const vein = smoothstep(0.82, 1, cos(atan(at.y, at.x).mul(13)).abs()).mul(smoothstep(0.15, 0.5, at.length())).mul(0.2);
+    const tip = smoothstep(0.98, 1.16, at.x.add(at.y.mul(0.35))).max(smoothstep(0.06, 0.1, at.sub(vec2(0.62, 0.44)).length()).oneMinus()).mul(pale).mul(0.8);
+    const marks = mix(float(0.12), vein.oneMinus().mul(tip.oneMinus()), smoothstep(0.05, 0.13, at.x));
+    m.colorNode = vec4(own.mul(marks).mul(mix(float(1), float(0.34), edge.mul(smoothstep(0.32, 0.34, kind).mul(0.6).add(0.25)))).mul(shadeTint.mul(0.75).add(sunTint.mul(lit).mul(through))), 1);
     const r = chance(53);
     const mesh = many(wings([[0, 0.42], [0.42, 0.98], [0.98, 0.74], [0.86, 0.16], [0.34, -0.02], [0.72, -0.34], [0.5, -0.86], [0.1, -0.52]], 0.03), seedsOf(34, 53, (i) => { const [x, z] = o.meadow[(i * 11) % o.meadow.length]; return [x, z, r(), r()]; }), m, "butterflies");
     mesh.renderOrder = 1;

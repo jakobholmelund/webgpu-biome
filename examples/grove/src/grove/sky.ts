@@ -2,7 +2,7 @@
 // (webgpu-biome's volumetricSky), given as a colour for any direction, so that the pond has them too.
 
 import * as THREE from "three/webgpu";
-import { abs, agxToneMapping, clamp, dot, exp, float, max, mix, normalize, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
+import { abs, clamp, dot, exp, float, max, mix, normalize, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 import { ATMOS_CONSTANTS, SKY_HDR_GAIN, computeBeerShadowBasis, createEndlessVolumetricSky, sampleSkyViewLutTsl } from "webgpu-biome";
 import type { lightAtHour } from "./hours.ts";
 
@@ -26,12 +26,12 @@ export interface GroveDay {
 type HourLight = ReturnType<typeof lightAtHour>;
 
 export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, day: GroveDay, wind: THREE.Vector3, first: HourLight) {
-  const sky = createEndlessVolumetricSky({ qualitySteps: 64, tidy: 1 });
+  const sky = createEndlessVolumetricSky({ qualitySteps: 64, clouds: "domes" });
   let pictureHeight: number | undefined, steps = 64;
   const update = (seconds: number, light: HourLight) => sky.update(renderer, camera, {
     // (It stays where it is while a walker goes about: a hundred metres are nothing to a cloud.)
     timeS: seconds + day.later, camWorldX: 0, camWorldY: 2, camWorldZ: 0, sunDir: light.skySun, preset: light.preset, formationId: "fair-cumulus",
-    pictureHeight, steps, coverage: day.cover, valleyMist: 0, windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed,
+    pictureHeight, steps, coverage: day.cover, valleyMist: 0, sunOnClouds: THREE.MathUtils.smoothstep(light.degrees, -4.5, 0.5), windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed,
   });
   update(0, first);
 
@@ -61,7 +61,8 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
   const transmission = (xz: Vec2): THREE.Node<"float"> => {
     const at = vec3(xz.x, -ATMOS_CONSTANTS.CLOUD_MID_M, xz.y);
     const uv = vec2(dot(at, across.xyz).mul(across.w).add(0.5), dot(at, along.xyz).mul(along.w).add(0.5));
-    return mix(float(0.1), float(1), exp(shadow.sample(uv).level(float(0)).z.mul(-0.6)));
+    // (A cloud that takes the sun gives back some of it, white and from all over: its shade on a meadow is no dusk.)
+    return mix(float(0.2), float(1), exp(shadow.sample(uv).level(float(0)).z.mul(-0.6)));
   };
   return {
     /** The sky's colour in a direction, ready for the scene: its clouds where the walker's eye sees them, open sky past that. */
@@ -72,7 +73,8 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
       const col = mix(sampleSkyViewLutTsl(open, vec3(d.x, max(d.y, 0.004), d.z)), seen.sample(clamp(uv, 0, 1)).level(float(0)).rgb.mul(SKY_HDR_GAIN), inside);
       // (The sun itself, brighter than the picture holds: what glows between leaves.)
       const face = smoothstep(0.99992, 0.99997, dot(d, toward)).mul(smoothstep(0.5, 0.95, transmission(vec2(0, 0))));
-      const seenAs = agxToneMapping(col, exposure) as unknown as Vec3;
+      // (Only its brightness: the film curve comes once, over the whole picture, in finish.ts. A second one here made every blue a milk.)
+      const seenAs = col.mul(exposure) as unknown as Vec3;
       // A low sun's sky: gold about the sun, rose across from it, and blue overhead.
       const side = dot(normalize(vec2(d.x, d.z).add(1e-4)), normalize(vec2(toward.x, toward.z))).mul(0.5).add(0.5);
       const rim = mix(vec3(1.2, 0.86, 1.22), vec3(1.66, 0.87, 0.36), smoothstep(0.4, 1, side)), top = vec3(0.42, 0.93, 1.95);

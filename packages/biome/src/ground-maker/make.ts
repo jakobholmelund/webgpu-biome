@@ -316,7 +316,7 @@ function* stonesFall(field: GroundField, drop: Dropper, f: StonesFall, pictures:
       if (!at) continue;
       const big = long / m > 30, set = big ? large : small;
       drop.stone(set[Math.floor(rnd() * set.length)], { x: at[0], y: at[1], turn: rnd() * 6.283, long, seed: rnd(), sink: within(rnd, sink), rolls: 7 },
-        { tone: oneOf(rnd, tones, 0.22), tile, tileWide: 0.35, own: f.own ?? 0.85, flecks: f.flecks ?? 0.3, bands: f.bands ?? 0, pits: f.pits, dust: (f.dust ?? 0.35) * (0.5 + rnd()), dustTone, rough: f.rough ?? 0.75 }, as);
+        { tone: oneOf(rnd, tones, 0.22), tile, tileWide: 0.35, tileStill: f.grain === "ground", own: f.own ?? 0.85, flecks: f.flecks ?? 0.3, bands: f.bands ?? 0, pits: f.pits, dust: (f.dust ?? 0.35) * (0.5 + rnd()), dustTone, rough: f.rough ?? 0.75 }, as);
       if (i % BREATH === BREATH - 1) yield far((round + i / sizes.length) / 12);
     }
     // (On stones that lie there already it is a layer laid once: how much still shows through cannot be told from their kind.)

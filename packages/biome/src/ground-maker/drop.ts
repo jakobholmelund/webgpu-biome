@@ -47,6 +47,8 @@ export interface StoneLook {
   /** Its face from a picture, how wide that lies (m) and how much of it shows. */
   tile?: GroundTile; tileWide?: number; own?: number;
   /** Flecks and bands in it: 0 to 1. */
+  /** The picture is read along the ground's own ways instead of the stone's. */
+  tileStill?: boolean;
   flecks: number; bands: number;
   /** Bubbles the gas left in it, as in a cinder: how much of its skin they take (0..1). */
   pits?: number;
@@ -305,7 +307,7 @@ export function createDropper(field: GroundField): Dropper {
       if (high < best) { best = high; x = qx; y = qy; }
     }
     square(x, y, R);
-    const sx = p.seed * 911.7, sy = p.seed * 577.3, tile = look.tile, tileStep = tile ? tile.n / (look.tileWide ?? 0.3) : 0, own = tile ? look.own ?? 0.8 : 0, tiny = R / m < 5, pits = tiny ? 0 : look.pits ?? 0, chip = Math.min(0.005, R * 0.09) * own;
+    const sx = p.seed * 911.7, sy = p.seed * 577.3, tile = look.tile, tileStep = tile ? tile.n / (look.tileWide ?? 0.3) : 0, own = tile ? look.own ?? 0.8 : 0, tiny = R / m < 5, pits = tiny ? 0 : look.pits ?? 0, chip = Math.min(0.005, R * 0.09) * own, tc = look.tileStill ? 1 : co, ts = look.tileStill ? 0 : si;
     for (let j = 0, o = 0; j < bh; j++) {
       const dy = (y0 + j + 0.5) * m - y;
       for (let i = 0; i < bw; i++, o++) {
@@ -319,9 +321,10 @@ export function createDropper(field: GroundField): Dropper {
         t /= w; b /= w;
         let k = 1, r = look.tone[0], g = look.tone[1], bl = look.tone[2], ex = 0, ey = 0, out = 0;
         if (tile) {
-          const at = (wrapped(Math.floor(dy * tileStep + sy), tile.n) * tile.n + wrapped(Math.floor(dx * tileStep + sx), tile.n)), li = lightOf(tile.rgb[at * 3], tile.rgb[at * 3 + 1], tile.rgb[at * 3 + 2]) / tile.light, f = own;
+          // (The rock's picture lies as the stone lies: read along the ground's own ways, the beds of all of them ran one way, like sawn wood.)
+          const at = (wrapped(Math.floor((dy * tc - dx * ts) * tileStep + sy), tile.n) * tile.n + wrapped(Math.floor((dx * tc + dy * ts) * tileStep + sx), tile.n)), li = lightOf(tile.rgb[at * 3], tile.rgb[at * 3 + 1], tile.rgb[at * 3 + 2]) / tile.light, f = own;
           r *= 1 + (tile.rgb[at * 3] / tile.mean[0] - 1) * f; g *= 1 + (tile.rgb[at * 3 + 1] / tile.mean[1] - 1) * f; bl *= 1 + (tile.rgb[at * 3 + 2] / tile.mean[2] - 1) * f;
-          ex = tile.lean[at * 2] * f; ey = tile.lean[at * 2 + 1] * f; out = (Math.cbrt(li) - 1) * chip;
+          const lu = tile.lean[at * 2] * f, lv = tile.lean[at * 2 + 1] * f; ex = lu * tc - lv * ts; ey = lu * ts + lv * tc; out = (Math.cbrt(li) - 1) * chip;
         }
         if (!tiny) {
           if (look.flecks > 0) k *= 1 + look.flecks * 0.7 * speckAt(dx * 900 + sx, dy * 900 + sy) * Math.min(1, 0.0025 / m);

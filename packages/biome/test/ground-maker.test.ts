@@ -132,9 +132,9 @@ test("a photograph becomes a ground that tiles, its light evened out", () => {
 });
 
 // Each ready ground in eight digits: its mean colour, and how its height spreads.
-const LIKENESS = "7a613425 6e543524 b87b2c2a a98f372c 8c77372b 4e441d2f 78523120 6755291b 7862352d 9a733d2a b2956e1d 5f692431 6069232b 503e1a29 815b402d 5c43262c 77614936 5d4a382f a38b6e39 5a483349 a58b5b30 75713f2d 7376352d 716b5b35 827b7039 8b5a412c 6d6f4f2d dbd6cb33 40393226 aa5b3434 938d862b 928a7f2f 99846b28 807a7428 5f62682e 4f403b2e a7815f2d d0b08033 917f5b22 39363720 af9f7929 6f61273e 64573648 a8a1932d c0bdbb29 dfe1e32a";
+const LIKENESS = "7a613425 6e543524 b87b2c2a a98f372c 8c77372b 4e441d2f 69573b2c 6258341c 7862352d 9a733d2a b2956e1d 5f692431 6069232b 503e1a29 815b402d 5c43262c 77614936 5d4a382f a38b6e39 5a483349 a58b5b30 75713f2d 7376352d 716b5b35 827b7039 8b5a412c 6d6f4f2d dbd6cb33 40393226 aa5b3434 938e862d 928b7f2f 9a856c28 807a7429 5f62672e 4f403b2e a7815f2c d0b08033 917f5b22 39363720 af9f7929 6f61273e 64573648 a8a1932d c0bdbb29 dfe1e32a";
 test("the maker makes the grounds it made when the lab's places had theirs baked", () => {
-  assert.equal(MADE_BY, 1);
+  assert.equal(MADE_BY, 2);
   const byte = (v: number) => Math.round(v).toString(16).padStart(2, "0");
   const now = recipes.map((r) => {
     const g = make(r, 64), P = 64 * 64, mean = (of: (i: number) => number) => { let sum = 0; for (let i = 0; i < P; i++) sum += of(i); return sum / P; }, middle = mean((i) => g.height[i]);

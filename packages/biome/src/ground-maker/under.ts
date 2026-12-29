@@ -2,6 +2,7 @@
 // own length, its cones and nuts, its bark if it sheds it, on the soil it likes, with the moss its shade lets grow.
 
 import { type TreeSpecies, scanLookOf } from "webgpu-trees";
+import { CONE } from "./recipes.ts";
 import type { BitsFall, GroundBed, GroundFall, GroundRecipe, Span } from "./recipe.ts";
 
 type Few = readonly [sheet: "cones" | "nuts" | "bark", pick: readonly number[], long: Span, many: number, more?: Partial<BitsFall>];
@@ -15,10 +16,10 @@ interface Sheds {
   soil?: "loam" | "sand" | "peat" | "red";
   moss?: number;
 }
-const RUST = ["#7d5230", "#93653d", "#684224", "#a5784c"] as const, STRAW = ["#a58c5e", "#8c744b", "#b9a274", "#766142"] as const;
+const NEEDLES = ["#6a503a", "#7d6248", "#573f2e", "#907558"] as const, RUST = ["#7d5230", "#93653d", "#684224", "#a5784c"] as const, STRAW = ["#a58c5e", "#8c744b", "#b9a274", "#766142"] as const;
 const acorns = (from: number, to: number): Few => ["nuts", [0, 1, 2], [from, to], 11];
 const keys: Few = ["nuts", [8], [0.03, 0.045], 14, { high: 0.25 }], flakes: Few = ["bark", [0, 1, 2], [0.012, 0.045], 24, { high: 0.12, as: "wood" }];
-const cones = (pick: readonly number[], from: number, to: number, many: number, more?: Partial<BitsFall>): Few => ["cones", pick, [from, to], many, { relief: 1.4, sink: [0.1, 0.25], ...more }];
+const cones = (pick: readonly number[], from: number, to: number, many: number, more?: Partial<BitsFall>): Few => ["cones", pick, [from, to], many, { relief: 1.4, sink: [0.1, 0.25], tint: CONE, ...more }];
 
 const SHEDS: Readonly<Record<string, Sheds>> = {
   Oak: { few: [acorns(0.022, 0.034)], moss: 0.14 },
@@ -88,8 +89,8 @@ export function floorUnder(trees: string | TreeSpecies | readonly (string | Tree
     const pine = look.spray === "tufts" && look.needleCm;
     const needles = sheds.needles ?? (pine ? ([[(look.needleCm! / 100) * 0.8, (look.needleCm! / 100) * 1.15], 0.0011 + look.needleCm! * 4e-5, look.needlesPerFascicle ?? 2] as const) : undefined);
     if (needles) {
-      const [long, wide, bunch] = needles, tones = sheds.tones ?? RUST, k = pine ? 1.3 : 1;
-      old.push({ fall: "needles", deep: 1.7 * k * part * deep, long, wide, bunch, tones: RUST.map((c) => c), drift: 0.35 });
+      const [long, wide, bunch] = needles, tones = sheds.tones ?? NEEDLES, k = pine ? 1.3 : 1;
+      old.push({ fall: "needles", deep: 1.7 * k * part * deep, long, wide, bunch, tones: NEEDLES, drift: 0.35 });
       young.push({ fall: "needles", deep: (0.15 + 0.6 * fresh) * k * part * deep, long, wide, bunch, tones });
       if (long[1] < 0.08) last.push({ fall: "needles", deep: 0.05 * k * part, long, wide, bunch, tones });
       twiggy += 12 * part; needled = true;
@@ -118,3 +119,6 @@ export function floorUnder(trees: string | TreeSpecies | readonly (string | Tree
     ],
   };
 }
+
+/** A floor with its needles as orange as rust, which is how every floor of needles was made up to 0.2: `rustyNeedles(floorUnder("Spruce"))`. */
+export const rustyNeedles = (recipe: GroundRecipe): GroundRecipe => ({ ...recipe, falls: recipe.falls.map((f) => (f.fall === "needles" ? { ...f, tones: RUST } : f)) });

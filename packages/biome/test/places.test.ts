@@ -14,6 +14,7 @@ import { SHAPES as JUNGLE_SHAPES, SPECIES as JUNGLE_SPECIES } from "../lab/place
 import { SHAPES as LAKE_SHAPES } from "../lab/places/lakeWood.ts";
 import { plant as plantLake, raiseLand } from "../lab/places/lake.ts";
 import { createMesas } from "../lab/places/mesas.ts";
+import { crested } from "../lab/places/mountains.ts";
 import { createVines } from "../lab/places/vines.ts";
 
 const places = await Promise.all(Object.entries(PLACES).map(async ([id, p]) => ({ id, name: p.name, ...(await p.load()) })));
@@ -68,6 +69,24 @@ test("the lake's mountains: every river runs down to the edge, the highest summi
     assert.ok(step < 2.2, `a step of ${step.toFixed(2)} m at ${a.toFixed(2)}, ${r}`);
   }
   assert.deepEqual(raiseLand().range.heights, h);
+});
+
+test("a crest made whole is the same mountain: from the lake its line against the sky moves by less than a degree or so, and nothing low is touched", () => {
+  const { range } = raiseLand(), { n, cell, x0, z0, heights: h } = range, now = crested(range), was = new Float32Array(720).fill(-1), is = was.slice();
+  let moved = 0;
+  for (let k = 0; k < n * n; k++) {
+    const x = x0 + (k % n) * cell, z = z0 + Math.floor(k / n) * cell, r = Math.hypot(x, z);
+    assert.ok(Number.isFinite(now[k]) && (h[k] > 0.38 * range.top - 1 || now[k] === h[k]), `${x}, ${z}`);
+    if (now[k] !== h[k]) moved++;
+    if (r < 426 || r > 1390) continue;
+    // (The eye at the lake's own opening.)
+    const d = Math.hypot(x - 9, z - 19), a = (Math.round((Math.atan2(x - 9, 19 - z) / Math.PI) * 360) + 720) % 720;
+    was[a] = Math.max(was[a], (Math.atan2(h[k] - 3, d) * 180) / Math.PI);
+    is[a] = Math.max(is[a], (Math.atan2(now[k] - 3, d) * 180) / Math.PI);
+  }
+  const off = was.map((v, a) => Math.abs(v - is[a]));
+  assert.ok(moved > 1000, `${moved} points`);
+  assert.ok(Math.max(...off) < 1.4 && off.reduce((a, v) => a + v, 0) / 720 < 0.25, `${Math.max(...off).toFixed(2)} degrees`);
 });
 
 test("the lake's trees and the jungle's stand on dry land, clear of the views, each of a shape there is", () => {

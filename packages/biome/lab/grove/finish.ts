@@ -13,7 +13,7 @@ type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
 
-/** The film's curve (Narkowicz' fit of ACES) before it: deep shade, a long shoulder. How bright it is exposed. */
+/** The film's curve (Narkowicz' fit of ACES, its foot a little higher, or a shaded meadow would be a black one) before it: deep shade, a long shoulder. How bright it is exposed. */
 const EXPOSURE = 0.96;
 /** A light hand: a little more depth in the shade and warmth in the sun. */
 const GRADE: LookGrade = { shadow: [-0.008, -0.004, 0.008], light: [0.014, 0.006, -0.012], contrast: 0.04, saturation: 1.02 };
@@ -60,6 +60,9 @@ export function createFinish(renderer: THREE.WebGPURenderer, o: FinishOptions) {
     // Light goes mostly on ahead when haze scatters it: looking at the sun, the air is bright.
     const g = 0.74, ahead = float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g * g).sub(toward.mul(2 * g)), 0.02), 1.5));
     const phase = min(ahead.mul(0.8).add(0.045), 0.62).toConst();
+    // (Toward the sun the haze is its gold. To the side and away from it what is seen there has been thrown about, the sky's with it: all
+    // of the sun's own colour there made brown smoke of every distance.)
+    const beam = mix(vec3(0.93, 1, 1.1).mul(dot(sunTint, vec3(0.3, 0.5, 0.2))), sunTint, smoothstep(0, 0.85, toward)).toConst();
     const out = vec3(0).toVar(), left = float(1).toVar(), before = float(0).toVar();
     const jitter = interleavedGradientNoise(screenCoordinate.add(stir)).toConst();
     If(beams.add(mist).greaterThan(0.004), () => {
@@ -73,7 +76,7 @@ export function createFinish(renderer: THREE.WebGPURenderer, o: FinishOptions) {
         const bank = exp(max(p.y, 0).div(mix(float(0.45), float(1.5), drift)).negate()).mul(smoothstep(0.3, 0.75, drift.mul(0.6).add(curl.mul(0.45))).mul(0.9).add(0.1)).mul(float(1).sub(smoothstep(26, 78, length(vec2(p.x, p.z.add(4))))));
         const fog = bank.mul(0.055).mul(mist).toConst(), thick = haze.add(fog).toConst();
         const lit = o.shade.inAir(p).toConst();
-        const here = sunTint.mul(lit).mul(phase.mul(thick).mul(5.2)).add(shadeTint.mul(fog.mul(0.9)));
+        const here = beam.mul(lit).mul(phase.mul(thick).mul(5.2)).add(shadeTint.mul(fog.mul(0.9).add(haze.mul(0.12))));
         const through = exp(thick.mul(ds).negate()).toConst();
         out.addAssign(here.mul(ds).mul(left));
         left.mulAssign(mix(float(1), through, 0.9));
@@ -118,11 +121,14 @@ export function createFinish(renderer: THREE.WebGPURenderer, o: FinishOptions) {
     // (What the sun is on keeps most of its light: only the sky's is shut out.)
     const full1 = dot(base, vec3(0.25, 0.62, 0.13)), closed = dark.div(all).mul(corners).mul(mix(float(0.92), float(0.45), smoothstep(0.12, 0.7, full1)));
     const day = base.mul(float(1).sub(closed)).mul(a.a).add(air3).toConst(), much = dot(day, vec3(0.25, 0.62, 0.13)).toConst();
-    // (In the dark an eye sees shapes and little colour, and that bluish. What glows keeps its own.)
-    const night = much.mul(vec3(0.8, 0.95, 1.3)), dim = dusk.mul(0.72).mul(float(1).sub(smoothstep(0.16, 0.6, much)));
+    // (In the dark an eye sees shapes and little colour, and that bluish. What glows keeps its own: the sky, and here below only what is
+    // brighter than the hour can make a white thing, or a daisy would be a lamp. It is no brighter than that either.)
+    const white = dot(sunTint.add(shadeTint), vec3(0.25, 0.62, 0.13)), up = away.greaterThan(SKY);
+    const night = much.mul(vec3(0.8, 0.95, 1.3)), dim = dusk.mul(0.72).mul(float(1).sub(smoothstep(select(up, float(0.16), white.mul(1.6)), select(up, float(0.6), white.mul(5)), much)));
+    const less = mix(float(1), float(1).div(max(much.div(white).sub(0.12), 0).mul(2.4).add(1)), dusk.mul(float(1).sub(smoothstep(white.mul(1.6), white.mul(5), much))).mul(select(up, float(0), float(1))));
     // (One stray dot a thousand times too bright, among far leaves or on the water, would be a flash across the picture once
     // the halo has spread it. Only the sky, which has the sun in it, may be brighter than a glint.)
-    return vec4(min(mix(day, night, dim).mul(gain), select(away.lessThan(SKY), float(8), float(80))), 1);
+    return vec4(min(mix(day, night, dim).mul(less).mul(gain), select(away.lessThan(SKY), float(8), float(80))), 1);
   })();
   const whole = rtt(lit, null, null, { type: THREE.HalfFloatType, depthBuffer: false });
   const again = createRebuild(renderer, whole as unknown as THREE.TextureNode, depth as unknown as THREE.TextureNode), picture = again.picture;
@@ -139,7 +145,7 @@ export function createFinish(renderer: THREE.WebGPURenderer, o: FinishOptions) {
     const c = shown().add(glow.at(uv())), from = uv().sub(0.5);
     // A little less light at the corners, and a grain too fine to see, which keeps a dusk sky from showing steps.
     const edge = float(1).sub(smoothstep(0.32, 0.86, length(from.mul(vec2(1.12, 1)))).mul(0.16));
-    const x = c.mul(EXPOSURE).mul(edge), film = clamp(x.mul(x.mul(2.51).add(0.03)).div(x.mul(x.mul(2.43).add(0.59)).add(0.14)), 0, 1);
+    const x = c.mul(EXPOSURE).mul(edge), film = clamp(x.mul(x.mul(2.51).add(0.055)).div(x.mul(x.mul(2.43).add(0.59)).add(0.14)), 0, 1);
     return vec4(finishTsl(film, GRADE).add(interleavedGradientNoise(screenCoordinate.add(vec2(5, 11))).sub(0.5).div(255)), 1);
   })());
   pipeline.outputColorTransform = false;

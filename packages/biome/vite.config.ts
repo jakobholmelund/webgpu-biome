@@ -6,6 +6,7 @@ import { studioBridge } from "../../tooling/studio/bridge.ts";
 import { createBridgeState } from "./lab/bridge-state.ts";
 import { PLACE_PAGES, SITE, placePage, plain, scanRows, sitePage, spareScans } from "./tools/site-pages.ts";
 import { starterZip } from "./tools/starter-zip.ts";
+import { steerLink } from "./tools/steer-link.ts";
 
 /**
  * Biome Studio MCP dev bridge: lets the unified MCP server push biome/climate/camera updates
@@ -54,7 +55,8 @@ const MADE: readonly { files: readonly string[]; by: string; without: string; sh
   { files: ["grove/jungle.ctrees"], by: "node tools/cook-grove.mjs --place jungle", without: "the jungle cannot open", shut: true },
   { files: ["grove/lake.ctrees"], by: "node tools/cook-grove.mjs --place lake", without: "the lake cannot open", shut: true },
   { files: CARDS.tree.map(({ id }) => `grove/studio/${id.replace(/\W+/g, "_")}.ctrees`), by: "node tools/cook-grove.mjs --place studio", without: "the studio grows these trees itself, which takes longer" },
-  { files: ["desert", "jungle", "lake"].map((p) => `grove/${p}.grounds`), by: "node --import ./test/dedupe-three.mjs tools/cook-grounds.mjs", without: "these places make their grounds as they open, which takes longer" },
+  { files: ["beech", "larch", "heath", "wet"].map((p) => `grove/${p}.ctrees`), by: "node tools/cook-grove.mjs --place woods", without: "a made place in other woods cannot open", shut: true },
+  { files: ["desert", "jungle", "lake", "beech", "larch", "heath", "wet"].map((p) => `grove/${p}.grounds`), by: "node --import ./test/dedupe-three.mjs tools/cook-grounds.mjs", without: "these places make their grounds as they open, which takes longer" },
 ];
 function madeFiles(): Plugin {
   const pieces = new Map<string, Buffer>();
@@ -170,7 +172,7 @@ function siteFiles(): Plugin {
 // on build. `--mode site` builds the pages alone, as they are to lie on the web, into dist-site/.
 export default defineConfig(({ mode }) => ({
   base: mode === "site" ? "/" : "./",
-  plugins: [biomeStudioBridge(), madeFiles(), pageParts(), wholePages(), ...(mode === "site" ? [siteFiles()] : [])],
+  plugins: [biomeStudioBridge(), steerLink(), madeFiles(), pageParts(), wholePages(), ...(mode === "site" ? [siteFiles()] : [])],
   // (What a file taken home was made with: lab/made-with.ts.)
   define: { __VERSIONS__: JSON.stringify(Object.fromEntries(["biome", "trees", "flora", "rocks"].map((p) => [p, JSON.parse(readFileSync(page(`../${p}/package.json`), "utf8")).version]))) },
   resolve: {

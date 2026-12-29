@@ -5,6 +5,7 @@
 
 import * as THREE from "three/webgpu";
 import { initWebGpuRenderer, pipelinesOf } from "webgpu-stage";
+import { workDone } from "./answered.ts";
 import { didNotCome } from "./came.ts";
 import { createFinish } from "./grove/finish.ts";
 import { clockFace, dateFace, lightAtHour } from "./grove/hours.ts";
@@ -14,9 +15,12 @@ import { type GroveDay, createGroveSky } from "./grove/sky.ts";
 import { createTake } from "./grove/take.ts";
 import { placeAt } from "./links.ts";
 import { PLACES } from "./places/index.ts";
+import type { openPlace } from "./places/made/bench.ts";
 import { type PlaceName, placeAsked } from "./places/names.ts";
 import { MissingFile, arrived } from "./places/pack.ts";
 import { type Why, shut } from "./shut.ts";
+import { mountCard } from "./steer/card.ts";
+import { createDesk } from "./steer/desk.ts";
 
 const EYE = 1.68;
 const query = new URLSearchParams(location.search);
@@ -30,18 +34,21 @@ const stop = (why: Why, fault: unknown): never => {
   shut(why, { note: import.meta.env.DEV && fault instanceof MissingFile ? fault.make : undefined });
   throw fault;
 };
-const place = await PLACES[placeName].load().catch((fault) => stop("fetch", fault)), { heightAt } = place;
-document.title = `${PLACES[placeName].name} · Biome Graphics`;
+/** A place made from a number (`?seed=7`, places/made/), or one of those with a name. */
+const made = query.has("seed"), opened: { valley?: ReturnType<typeof openPlace> } = {}, asked = made ? { name: "A mountain valley", megabytes: 18, load: async () => { const { openPlace } = await import("./places/made/bench.ts"); return (opened.valley = openPlace(query)).place; } } : PLACES[placeName];
+const place = await asked.load().catch((fault) => stop("fetch", fault));
+document.title = `${asked.name} · Biome Graphics`;
 canvas.setAttribute("aria-label", place.says);
 const places = document.querySelector<HTMLSelectElement>("#place")!;
-for (const [id, { name }] of Object.entries(PLACES)) places.add(new Option(name, id, false, id === placeName));
+for (const [id, { name }] of Object.entries(PLACES)) places.add(new Option(name, id, false, !made && id === placeName));
+if (made) places.add(new Option(asked.name, "", false, true), 0);
 places.addEventListener("change", () => {
   const to = new URL(placeAt(places.value as PlaceName), location.href);
   if (query.has("quality")) to.searchParams.set("quality", query.get("quality")!);
   location.href = to.href;
 });
 // (Come back to by the browser's Back button, the page is as it was left: with the place gone to in its list.)
-addEventListener("pageshow", () => { places.value = placeName; });
+addEventListener("pageshow", () => { places.value = made ? "" : placeName; });
 const [FIRST, LAST] = place.day, [YEAR_FIRST, YEAR_LAST] = place.year ?? [place.opens.date, place.opens.date];
 const DAY: GroveDay = { cover: Number(query.get("cover") ?? place.clouds.cover), seed: Number(query.get("sky") ?? place.clouds.seed), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? place.opens.clock))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? place.opens.date))), later: 0 };
 const lightNow = () => lightAtHour(DAY.clock, DAY.date, place.where);
@@ -53,7 +60,7 @@ const report = { ready: false, frames: 0, errors: [] as string[], counts: {} as 
 const what = new Text("Opening"), far = Object.assign(document.createElement("span"), { ariaHidden: "true" });
 let come = 0, lost = false;
 say.replaceChildren(what, far);
-const ALL = PLACES[placeName].megabytes;
+const ALL = asked.megabytes;
 // (A dev server has the files uncut, and the code in pieces: what comes there is another number.)
 const sayFar = () => { if (!import.meta.env.DEV) far.textContent = `, ${Math.min(ALL, Math.round((come + arrived.bytes) / 1e6))} of ${ALL} MB`; };
 const telling = (step: string) => { what.data = step; sayFar(); report.steps[step] ??= Math.round(performance.now()); };
@@ -81,8 +88,10 @@ const finish = createFinish(renderer, { scene: grove.scene, camera, shade: grove
 
 // ---- Walking ----
 let yaw = 0, pitch = 0;
+/** Frames are drawn for a picture or a change of the place (at the end) and not by the browser's clock; and the walker is held where they were put for it. */
+let driven = 0, posed = false;
 const at = new THREE.Vector2(), step = new THREE.Vector2();
-const asked = Number(query.get("view"));
+const viewAsked = Number(query.get("view"));
 /** Stands at one of the place's views, or at [x, z, towards x, towards z, degrees up]. `cut: false` is a step of a walk: the picture goes on from the last. */
 const stand = (n: number | readonly number[], cut = true) => {
   const [x, z, tx, tz, up] = typeof n === "number" ? place.views[(n - 1 + place.views.length) % place.views.length] : n;
@@ -91,7 +100,7 @@ const stand = (n: number | readonly number[], cut = true) => {
   pitch = (up * Math.PI) / 180;
   if (cut) finish.jumped();
 };
-stand(asked || 1);
+stand(viewAsked || 1);
 Object.assign(report, { stand, at, turn: (by: number) => { yaw += by; } });
 const off = new Set((query.get("off") ?? "").split(","));
 Object.assign(report, { off, day: DAY, grove, renderer });
@@ -152,7 +161,7 @@ canvas.addEventListener("pointerup", (e) => {
 });
 canvas.addEventListener("pointercancel", letGo);
 canvas.addEventListener("pointermove", (e) => {
-  if (held[0] !== e.pointerId) return;
+  if (held[0] !== e.pointerId || posed) return;
   yaw += e.movementX * 0.0026;
   pitch = Math.min(1.3, Math.max(-1.2, pitch + e.movementY * 0.0026));
 });
@@ -170,7 +179,7 @@ const walk = (dt: number) => {
     if (d < t.r && d > 1e-4) at.set(t.x + ((at.x - t.x) / d) * t.r, t.z + ((at.y - t.z) / d) * t.r);
   }
   // (Round a boulder, over what is no higher than a step.)
-  if (grove.stones) at.fromArray(grove.stones.push(at.x, at.y, 0.3, heightAt(at.x, at.y), 0.35));
+  if (grove.stones) at.fromArray(grove.stones.push(at.x, at.y, 0.3, place.heightAt(at.x, at.y), 0.35));
   // (A block at the water's edge may push a walker into the water, where no step would be allowed any more.)
   if (!place.dry(at.x, at.y) && place.dry(wasX, wasZ)) at.set(wasX, wasZ);
 };
@@ -237,13 +246,13 @@ setTimeout(() => { if (still) uncover(); }, 45000);
 let late = false;
 
 const begun = performance.now();
-let last = begun, ground = heightAt(at.x, at.y);
+let last = begun, ground = place.heightAt(at.x, at.y);
 const draw = (now: number) => {
   if (!innerWidth || !innerHeight) return;
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)), seconds = (now - begun) / 1000;
   last = now;
-  walk(dt);
-  const y = heightAt(at.x, at.y);
+  if (!posed) walk(dt);
+  const y = place.heightAt(at.x, at.y);
   ground = Math.abs(y - ground) > 2 ? y : ground + (y - ground) * (1 - Math.exp(-12 * dt));
   camera.position.set(at.x, ground + EYE + report.rise, at.y);
   camera.rotation.set(pitch, yaw, 0, "YXZ");
@@ -275,7 +284,7 @@ const draw = (now: number) => {
 let free = 0, first: number[] | null = [];
 const FIRST_PICTURES = 24;
 const tick = (now: number) => {
-  if (lost || !innerWidth || !innerHeight || !pace.due(now)) return;
+  if (lost || driven || !innerWidth || !innerHeight || !pace.due(now)) return;
   draw(now);
   const from = performance.now();
   void device.queue.onSubmittedWorkDone().then(() => {
@@ -293,6 +302,49 @@ const tick = (now: number) => {
 };
 Object.assign(report, { draw, begun });
 renderer.setAnimationLoop(tick);
+
+// ---- A made place can be worked on by the visitor's own AI app (places/made/bench.ts, steer/) ----
+if (opened.valley) {
+  /** No longer than this for a picture (ms): a page just opened may still be waiting for its programs. */
+  const PATIENCE = 30000;
+  // (Between two of the browser's frames three.js would take several for one and the same, and leave out what it does once in each.)
+  const { nodeFrame } = (renderer as unknown as { _nodes: { nodeFrame: { update(): void } } })._nodes, frame = () => { nodeFrame.update(); draw(performance.now()); };
+  const { bench, took, land } = opened.valley.bench({
+    place: opened.valley.place, grove, canvas, day: DAY,
+    where: () => ({ x: at.x, z: at.y, yaw, pitch }),
+    put(to) { at.set(to.x, to.z); step.set(0, 0); ({ yaw, pitch } = to); ground = place.heightAt(at.x, at.y); finish.jumped(); },
+    frame,
+    async frames(many, held = false) {
+      const from = performance.now(), was = posed;
+      driven++;
+      posed ||= held;
+      try {
+        for (let n = 0; n < many; n = whole ? n + 1 : 0) {
+          if (lost || !innerWidth || !innerHeight || performance.now() - from > PATIENCE) return false;
+          frame();
+          await workDone(device);
+        }
+        return true;
+      } finally { driven--; posed = was; }
+    },
+    changed() { showHour(); showDate(); report.counts = grove.counts; },
+    saying(what) { if (what) say.textContent = what; say.parentElement!.classList.toggle("gone", !what); },
+  }), desk = createDesk(bench, () => sessionStorage);
+  report.steps.laid = land.took;
+  Object.assign(window, { __desk: desk });
+  // (The hour and the day that the person moves are steps as well: an app does not go back past them, and they can be taken back.)
+  let was: ReturnType<typeof bench.state> | null = null;
+  const moving = () => { was ??= bench.state(); }, moved = (why: string) => { const before = was; was = null; const after = bench.state(); if (before && JSON.stringify(before.hand) !== JSON.stringify(after.hand)) desk.did(why, { ...after, hand: before.hand }); };
+  for (const [input, why] of [[slider, "The hour"], [year, "The day of the year"]] as const) {
+    for (const begin of ["input", "keydown"]) input.addEventListener(begin, moving, { capture: true });
+    // (Its own keys move the hour's without a `change`.)
+    for (const end of ["change", "keyup"]) input.addEventListener(end, () => moved(why));
+  }
+  play.addEventListener("click", moving, { capture: true });
+  play.addEventListener("click", () => { if (!passing) moved("The day let pass"); });
+  Object.assign(report, { took, land, garden: opened.valley.garden });
+  mountCard(desk, { corner: "top right", away: [18, 74] });
+}
 
 addEventListener("pagehide", (e) => {
   if (e.persisted) return;

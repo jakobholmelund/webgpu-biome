@@ -24,6 +24,8 @@ export interface Where {
   turn: number;
   /** What its ground and its air make of the light: the sun's and the shade's colour, how much a beam shows, how much mist lies (each beside the grove's own). */
   sun?: Rgb; shade?: Rgb; beams?: number; mist?: number;
+  /** Its mist lies as thick in the evening as in the morning. */
+  still?: boolean;
   /** How far an eye closes to a high sun there, where the ground itself is bright: what is left of the picture's brightness at noon (1). */
   eye?: number;
   /** What a day of its year does to it (`seasonOn`, a northern wood's). */
@@ -59,15 +61,15 @@ export interface Light {
 
 /** By the sun's height in degrees. The row at 22 is the grove's own evening. */
 const ROWS: readonly (readonly [number, Light])[] = [
-  [-8, { sun: [0, 0, 0], shade: [0.115, 0.158, 0.262], gain: 1.62, sky: 1.25, hue: 0.95, dusk: 1, beams: 0, mist: 0.5, sparks: 1 }],
-  [-4, { sun: [0, 0, 0], shade: [0.158, 0.2, 0.312], gain: 1.42, sky: 1.9, hue: 0.9, dusk: 0.85, beams: 0, mist: 0.6, sparks: 1 }],
-  [-0.8, { sun: [0, 0, 0], shade: [0.212, 0.24, 0.352], gain: 1.27, sky: 2.8, hue: 0.8, dusk: 0.5, beams: 0, mist: 0.72, sparks: 0.65 }],
-  [1, { sun: [0.495, 0.176, 0.061], shade: [0.228, 0.257, 0.369], gain: 1.22, sky: 3.2, hue: 0.72, dusk: 0.36, beams: 0.7, mist: 0.78, sparks: 0.35 }],
-  [4, { sun: [1.38, 0.672, 0.276], shade: [0.31, 0.347, 0.471], gain: 1.12, sky: 3, hue: 0.62, dusk: 0.2, beams: 1, mist: 0.85, sparks: 0 }],
-  [10, { sun: [1.95, 1.274, 0.663], shade: [0.407, 0.46, 0.592], gain: 1.04, sky: 2.35, hue: 0.42, dusk: 0.06, beams: 0.85, mist: 0.5, sparks: 0 }],
-  [22, { sun: [1.95, 1.612, 1.196], shade: [0.468, 0.537, 0.636], gain: 1, sky: 1.7, hue: 0, dusk: 0, beams: 0.4, mist: 0.08, sparks: 0 }],
-  [40, { sun: [2.08, 1.898, 1.612], shade: [0.485, 0.551, 0.646], gain: 1.06, sky: 1.65, hue: 0, dusk: 0, beams: 0.22, mist: 0, sparks: 0 }],
-  [60, { sun: [2.158, 2.028, 1.794], shade: [0.494, 0.56, 0.653], gain: 1.08, sky: 1.6, hue: 0, dusk: 0, beams: 0.16, mist: 0, sparks: 0 }],
+  [-8, { sun: [0, 0, 0], shade: [0.115, 0.158, 0.262], gain: 1.62, sky: 1.9, hue: 0.95, dusk: 1, beams: 0, mist: 0.5, sparks: 1 }],
+  [-4, { sun: [0, 0, 0], shade: [0.158, 0.2, 0.312], gain: 1.42, sky: 2.1, hue: 0.9, dusk: 0.85, beams: 0, mist: 0.6, sparks: 1 }],
+  [-0.8, { sun: [0, 0, 0], shade: [0.212, 0.24, 0.352], gain: 1.27, sky: 2.4, hue: 0.8, dusk: 0.5, beams: 0, mist: 0.72, sparks: 0.65 }],
+  [1, { sun: [0.495, 0.176, 0.061], shade: [0.268, 0.3, 0.418], gain: 1.3, sky: 2.42, hue: 0.72, dusk: 0.36, beams: 0.7, mist: 0.78, sparks: 0.35 }],
+  [4, { sun: [1.38, 0.672, 0.276], shade: [0.38, 0.422, 0.548], gain: 1.24, sky: 2.3, hue: 0.62, dusk: 0.2, beams: 1, mist: 0.85, sparks: 0 }],
+  [10, { sun: [1.95, 1.274, 0.663], shade: [0.478, 0.534, 0.65], gain: 1.13, sky: 2.25, hue: 0.42, dusk: 0.06, beams: 0.85, mist: 0.5, sparks: 0 }],
+  [22, { sun: [1.95, 1.612, 1.196], shade: [0.468, 0.537, 0.636], gain: 1, sky: 2.3, hue: 0, dusk: 0, beams: 0.4, mist: 0.08, sparks: 0 }],
+  [40, { sun: [2.08, 1.898, 1.612], shade: [0.485, 0.551, 0.646], gain: 1.06, sky: 2.2, hue: 0, dusk: 0, beams: 0.22, mist: 0, sparks: 0 }],
+  [60, { sun: [2.158, 2.028, 1.794], shade: [0.494, 0.56, 0.653], gain: 1.08, sky: 2.2, hue: 0, dusk: 0, beams: 0.16, mist: 0, sparks: 0 }],
 ];
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -100,7 +102,7 @@ export function lightAtHour(clock: number, date = SUMMER, where: Where = GROVE):
   const light = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, between(v, b[k as keyof Light], t)])) as unknown as Light;
   // (A morning has more mist than an evening and hardly a firefly. Through noon the one becomes the other.)
   light.sparks *= between(0.15, 1, eve);
-  light.mist = between(Math.min(1, light.mist * (1.15 + 0.5 * season.turned) + 0.12 * season.turned), light.mist * (0.3 + 0.7 * season.turned), eve);
+  light.mist = between(Math.min(1, light.mist * (1.15 + 0.5 * season.turned) + 0.12 * season.turned), light.mist * (0.3 + 0.7 * season.turned), where.still ? 0 : eve);
   const by = (c: Rgb, k?: Rgb): Rgb => (k ? [c[0] * k[0], c[1] * k[1], c[2] * k[2]] : c);
   light.sun = by(light.sun, where.sun);
   light.shade = by(light.shade, where.shade);

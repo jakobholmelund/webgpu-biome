@@ -48,8 +48,8 @@ export async function fetchMade(pieces: readonly string[]): Promise<Uint8Array<A
 export class MissingFile extends Error {
   readonly make: string;
   constructor(path: string) {
-    const place = path.match(/grove\/(jungle|lake)\.ctrees$/)?.[1];
-    const make = `node tools/cook-grove.mjs${place ? ` --place ${place}` : ""}`;
+    const place = path.match(/grove\/(\w+)\.ctrees$/)?.[1];
+    const make = `node tools/cook-grove.mjs${place && place !== "trees" ? ` --place ${place}` : ""}`;
     super(`${path} did not come. If it has not been made yet: ${make}`);
     this.make = make;
   }

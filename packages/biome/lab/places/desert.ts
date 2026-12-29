@@ -165,6 +165,11 @@ export const DESERT_LAND: PlaceOf = {
     return mix(mix(vec3(0.86, 0.8, 0.76), vec3(1.12, 1.1, 1.06), far.r.mul(0.6).add(mid.g.mul(0.4))), vec3(0.3, 0.52, 0.34), bushes) as unknown as THREE.Node<"vec3">;
   },
   stones: { assets: Object.values(R), half: SIDE / 2 - 12, lay: layStones, moss: 0, lichen: 0.15 },
+  // (What has broken off the red rock, thickest under it, and along the banks where the last flood left it; dry sticks with it.)
+  litter: { kinds: ["pebbles", "twigs"], rock: [[0.19, 0.075, 0.042], [0.44, 0.23, 0.125]], lies: ({ field, marks, small, wide }) => {
+    const drift = small.r.mul(0.7).add(wide.b.mul(0.7)), dry = float(1).sub(smoothstep(0.1, 0.5, marks.y)), bank = smoothstep(-2.4, -0.4, field.g).mul(float(1).sub(smoothstep(-0.2, 1, field.g)));
+    return { pebbles: max(smoothstep(0.1, 0.7, marks.x).mul(0.6), max(bank.mul(0.5), float(0.16))).mul(drift).mul(dry), twigs: bank.mul(0.22).add(0.03).mul(drift).mul(dry) };
+  } },
   plants: {
     species: PLANTS, half: 150, most: 26000, seed: 12, posts: { saguaro: 0.24, yucca: 0.12 },
     rules: (site) => {
@@ -194,7 +199,7 @@ export const DESERT: Place = {
   opens: { clock: 18.45, date: 130 },
   day: [5.2, 20.6],
   year: [40, 340],
-  clouds: { cover: 0.5, seed: 269 },
+  clouds: { cover: 0.5, seed: 12 },
   wind: new THREE.Vector3(0.8, -0.6, 2.2),
   views: [[4, 26, -4, -30, 1], [-20, 4, -40, -18, 6], [6, -8, -2, -60, 4], [27, 26, 46, 37, 4], [-25, 8, 6, -60, -3], [10, 60, 30, 0, 3]],
   heightAt,

@@ -676,10 +676,7 @@ fn bakeDetail3D(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
-export const BAKE_WEATHER_2D_WGSL = /* wgsl */ `
-@group(0) @binding(0) var weatherOut: texture_storage_2d<rgba8unorm, write>;
-
-fn hash2Tile(p: vec2<i32>, period: i32) -> f32 {
+const HASH_2D_WGSL = /* wgsl */ `fn hash2Tile(p: vec2<i32>, period: i32) -> f32 {
   let q = ((p % vec2<i32>(period)) + vec2<i32>(period)) % vec2<i32>(period);
   var n = u32(q.x) * 374761393u + u32(q.y) * 668265263u + u32(period) * 1597334677u;
   n = (n ^ (n >> 13u)) * 1274126177u;
@@ -695,7 +692,12 @@ fn hash2Vec(p: vec2<i32>, period: i32) -> vec2<f32> {
   let ry = f32((n ^ (n >> 16u)) & 0xffffu) / 65535.0;
   return vec2<f32>(rx, ry);
 }
+`;
 
+export const BAKE_WEATHER_2D_WGSL = /* wgsl */ `
+@group(0) @binding(0) var weatherOut: texture_storage_2d<rgba8unorm, write>;
+
+${HASH_2D_WGSL}
 fn tileNoise2D(uv: vec2<f32>, period: f32) -> f32 {
   let p = uv * period;
   let ip = vec2<i32>(floor(p));
@@ -760,6 +762,191 @@ fn bakeWeather2D(@builtin(global_invocation_id) id: vec3<u32>) {
   let towerPeaks = tileWorley2D(fract(warpedUv + vec2<f32>(0.52, 0.14)), 4.0);
   let typeField = clamp((towerCluster * 0.54 + towerPeaks * 0.50 - 0.04) * mix(0.4, 1.15, deckMask), 0.0, 1.0);
   textureStore(weatherOut, id.xy, vec4<f32>(covField, typeField, wx, wy));
+}
+`;
+
+/**
+ * The weather of `clouds: "domes"`: a map of hills, on which a cloud stands wherever the land is over the day's level. So a cloud has a
+ * middle and a rim, small ones stand among large ones, and its height follows from how far inside it one is.
+ */
+export const BAKE_DOMES_2D_WGSL = /* wgsl */ `
+@group(0) @binding(0) var weatherOut: texture_storage_2d<rgba16float, write>;
+
+${HASH_2D_WGSL}
+fn slopes(uv: vec2<f32>, period: f32) -> f32 {
+  let p = uv * period;
+  let ip = vec2<i32>(floor(p));
+  let fp = fract(p);
+  let u = fp * fp * fp * (fp * (fp * 6.0 - 15.0) + 10.0);
+  var sum = 0.0;
+  for (var dy = 0; dy <= 1; dy++) {
+    for (var dx = 0; dx <= 1; dx++) {
+      let a = hash2Tile(ip + vec2<i32>(dx, dy), i32(period)) * 6.28318530718;
+      let w = select(1.0 - u.x, u.x, dx == 1) * select(1.0 - u.y, u.y, dy == 1);
+      sum += dot(vec2<f32>(cos(a), sin(a)), fp - vec2<f32>(f32(dx), f32(dy))) * w;
+    }
+  }
+  return sum;
+}
+
+/** Round hills, one to a square and each its own size: 1 on the top of one, 0 from its foot on. */
+fn hills(uv: vec2<f32>, period: f32) -> f32 {
+  let p = uv * period;
+  let ip = vec2<i32>(floor(p));
+  var best = 0.0;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let cell = ip + vec2<i32>(dx, dy);
+      let wide = 0.35 + 0.6 * hash2Tile(cell + vec2<i32>(5, 3), i32(period));
+      let off = (vec2<f32>(cell) + 0.15 + 0.7 * hash2Vec(cell, i32(period)) - p) / wide;
+      let near = max(0.0, 1.0 - dot(off, off));
+      best = 1.0 - (1.0 - best) * (1.0 - near * near);
+    }
+  }
+  return best;
+}
+
+/** r: the hills. g: how high the air carries a cloud there. b: the broad land alone, as high as r on the whole. a: fine fibres, for the thin cloud high up. */
+@compute @workgroup_size(8, 8, 1)
+fn bakeDomes2D(@builtin(global_invocation_id) id: vec3<u32>) {
+  let dims = textureDimensions(weatherOut);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(dims);
+  let at = uv + vec2<f32>(slopes(uv, 9.0), slopes(uv + vec2<f32>(0.31, 0.62), 9.0)) * 0.03;
+  let broad = 0.26 + 0.5 * slopes(at, 3.0) + 0.30 * hills(at, 6.0);
+  let land = broad + 0.22 * hills(at, 13.0) + 0.22 * slopes(at, 12.0) + 0.14 * slopes(at, 25.0) + 0.12 * hills(at, 29.0);
+  let carries = 0.5 + 0.9 * slopes(uv, 5.0) + 0.5 * slopes(uv, 11.0);
+  let bent = uv + vec2<f32>(slopes(uv, 6.0), slopes(uv + vec2<f32>(0.4, 0.1), 6.0)) * 0.05;
+  let fibre = 0.5 + 0.7 * slopes(bent, 10.0) + 0.5 * slopes(bent, 23.0) + 0.36 * slopes(bent, 47.0) + 0.25 * slopes(bent, 97.0);
+  textureStore(weatherOut, id.xy, clamp(vec4<f32>(land, carries, broad + 0.151, fibre), vec4<f32>(0.0), vec4<f32>(1.0)));
+}
+`;
+
+/**
+ * A hill that is steeper than it is wide would be a tower or a horn on a cloud, or a cone all by itself. So what stands out of the land
+ * within some 350 m to each side is taken down: less of it the higher it is, so that every top stays round and none is cut flat. Once,
+ * before the dips are filled.
+ */
+export const ROUND_DOMES_2D_WGSL = /* wgsl */ `
+@group(0) @binding(0) var roundOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(1) var before: texture_2d<f32>;
+@group(0) @binding(2) var land: texture_2d<f32>;
+
+/** The lowest of a texel's neighbours, or the highest: those at the corners a little less, for a round reach. */
+fn around(id: vec2<u32>, sign: f32) -> vec4<f32> {
+  let dims = vec2<i32>(textureDimensions(before));
+  let own = textureLoad(before, vec2<i32>(id), 0);
+  var most = -9.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) { most = max(most, sign * textureLoad(before, (vec2<i32>(id) + vec2<i32>(x, y) + dims) % dims, 0).r - select(0.0, 0.006, x != 0 && y != 0)); }
+  }
+  return vec4<f32>(sign * most, own.gba);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn lower(@builtin(global_invocation_id) id: vec3<u32>) { textureStore(roundOut, id.xy, around(id.xy, -1.0)); }
+
+@compute @workgroup_size(8, 8, 1)
+fn widen(@builtin(global_invocation_id) id: vec3<u32>) { textureStore(roundOut, id.xy, around(id.xy, 1.0)); }
+
+@compute @workgroup_size(8, 8, 1)
+fn cap(@builtin(global_invocation_id) id: vec3<u32>) {
+  let own = textureLoad(land, vec2<i32>(id.xy), 0);
+  let out = max(own.r - textureLoad(before, vec2<i32>(id.xy), 0).r, 0.0);
+  textureStore(roundOut, id.xy, vec4<f32>(own.r - out + out / (1.0 + out * 45.0), own.gba));
+}
+`;
+
+/**
+ * Hills that stand in a ring would be a cloud with a hole in it. So every closed dip in the land is filled, once, after the land is made:
+ * all of it is raised by 0.12 and let down again from wherever there is a way out, a texel a turn. What has none stays filled up to its
+ * lowest rim, or by 0.12 where it is deeper than that; every hill and every valley stands as it stood.
+ */
+export const FILL_DOMES_2D_WGSL = /* wgsl */ `
+@group(0) @binding(0) var filledOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(1) var land: texture_2d<f32>;
+@group(0) @binding(2) var before: texture_2d<f32>;
+
+@compute @workgroup_size(8, 8, 1)
+fn raise(@builtin(global_invocation_id) id: vec3<u32>) {
+  textureStore(filledOut, id.xy, textureLoad(land, vec2<i32>(id.xy), 0) + vec4<f32>(0.12, 0.0, 0.0, 0.0));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
+  let dims = vec2<i32>(textureDimensions(land));
+  let own = textureLoad(land, vec2<i32>(id.xy), 0);
+  var least = 9.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) { least = min(least, textureLoad(before, (vec2<i32>(id.xy) + vec2<i32>(x, y) + dims) % dims, 0).r); }
+  }
+  textureStore(filledOut, id.xy, vec4<f32>(max(own.r, least), own.gba));
+}
+`;
+
+/**
+ * The body of the clouds of `clouds: "domes"`, once for everything that asks for it: the picture, the sun's way through them and the
+ * shadow they throw on the land. All of it in metres over the clouds' base. Needs uni, extra, weatherTex, shapeTex and linWrapSampler.
+ */
+const DOMES_WGSL = /* wgsl */ `
+/** The weather over a place. x: how far inside a cloud it stands (under 0: beside it), y: how high the air carries it, z: a slow noise. */
+fn airAt(xz: vec2<f32>) -> vec3<f32> {
+  let boil = uni.u[13].w;
+  let uvA = (xz + extra.e[14].zw + uni.u[14].xy * 55.0 + uni.u[13].xy * uni.u[13].z) * 0.000038;
+  let a = textureSampleLevel(weatherTex, linWrapSampler, uvA, 0.0);
+  let b = textureSampleLevel(weatherTex, linWrapSampler, uvA * 1.44 + vec2<f32>(0.37 + boil * 0.016, 0.11 - boil * 0.012), 0.0);
+  // (From the second only its broad land: two fine ones over each other would leave gaps between them, whatever each is by itself.)
+  let cover = uni.u[11].x;
+  // (A sky that closes is a low lid: the more of it is cloud, the less of it is a tower.)
+  let lift = smoothstep(0.2, 0.9, a.g * 0.7 + b.g * 0.3);
+  let level = 0.79 - 0.41 * cover - 0.2 * smoothstep(0.64, 0.86, cover);
+  // (High only where the broad land carries it. One small hill that stood up by itself was a column with a skirt: smoke, not weather.)
+  let broad = smoothstep(-0.06, 0.16, a.b * 0.7 + b.b * 0.3 - level);
+  let reach = mix(700.0, 2300.0, lift * lift * broad) * mix(0.72, 1.0, broad) * mix(1.0, 0.55, smoothstep(0.55, 0.8, cover));
+  return vec3<f32>(a.r * 0.7 + b.b * 0.3 - level, reach, b.b);
+}
+
+/** How high a cloud stands so far inside its rim: steep at the rim, round on top. */
+fn domeTop(inside: f32, reach: f32) -> f32 {
+  // (A small one is wider than it is high.)
+  return reach * mix(0.45, 1.0, smoothstep(0.02, 0.16, inside)) * select(1.0 - exp(-5.5 * inside), 5.5 * inside, inside < 0.0);
+}
+
+/** Metres to the cloud's skin before it has any lumps, over 0 inside. (The way up to the top is longer than the way out where it is steep.) */
+fn domeDepth(high: f32, air: vec3<f32>) -> f32 {
+  let steep = air.y * 5.5 * exp(-5.5 * max(air.x, 0.0)) / 3600.0;
+  return (domeTop(air.x, air.y) - high) / sqrt(1.0 + steep * steep);
+}
+
+/** How far its lumps stand out and its folds go in, metres: a small cloud has small ones. */
+fn domeLumps(air: vec3<f32>) -> f32 { return 330.0 * smoothstep(-0.02, 0.23, air.x); }
+
+/** Where a point stands in the noises: they go with the wind, the tops a little faster. */
+fn noisePlace(pos: vec3<f32>, high: f32) -> vec3<f32> {
+  return pos + vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w) + vec3<f32>(uni.u[14].x, 0.0, uni.u[14].y) * 32.0
+    + vec3<f32>(uni.u[13].x, 0.0, uni.u[13].y) * (uni.u[13].z * (1.0 + high * 0.00005));
+}
+
+/** x: metres inside the cloud's skin; y: its lumps there, 1 on a lump, 0 in a fold. */
+fn domeBody(at: vec3<f32>, depth: f32, air: vec3<f32>) -> vec2<f32> {
+  let s = textureSampleLevel(shapeTex, linWrapSampler, at * 0.00022 + vec3<f32>(0.0, -uni.u[13].w * 0.22, 0.0), 0.0);
+  let lumps = clamp((mix(s.b, s.g, smoothstep(0.03, 0.2, air.x)) * 0.8 + s.a * 0.2 - 0.24) * 2.1, 0.0, 1.0);
+  // (A fold never goes through to the base, or there would be a hole in the cloud.)
+  // (And a lump that stands out farther than it is fast would be a speck beside it: past a third of its height there is less and less of it.)
+  let most = domeLumps(air);
+  // (Measured as depth is, across the skin and not straight up: on a steep flank that is far less than its height.)
+  let floor0 = domeDepth(0.0, vec3<f32>(max(air.x, 0.0), air.yz));
+  let out = max((lumps * 1.75 - 0.85) * most, -0.6 * floor0) - max(-depth - 0.3 * most, 0.0) * 2.0;
+  return vec2<f32>(depth + out, lumps);
+}
+
+/** How much of a cloud there is at all so near its rim. (A hill that only just comes up through the level would be a speck.) */
+fn domeThere(air: vec3<f32>) -> f32 { let much = smoothstep(0.015, 0.12, air.x); return much * much; }
+
+/** The flat base: the air's level at which water comes out, almost the same everywhere. */
+fn domeFoot(high: f32, air: vec3<f32>, lumps: f32) -> f32 {
+  let level = air.z * 50.0 + (1.0 - lumps) * 90.0;
+  return smoothstep(level, level + 50.0, high);
 }
 `;
 
@@ -1108,36 +1295,7 @@ fn advectPlumes3D(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
-export const BEER_SHADOW_MAP_WGSL = /* wgsl */ `
-struct Uniforms { u: array<vec4<f32>, 16>, };
-struct ExtraUniforms { e: array<vec4<f32>, 20>, };
-
-@group(0) @binding(0) var<uniform> uni: Uniforms;
-@group(0) @binding(1) var<uniform> extra: ExtraUniforms;
-@group(0) @binding(2) var shapeTex: texture_3d<f32>;
-@group(0) @binding(3) var fluidTex: texture_3d<f32>;
-@group(0) @binding(4) var weatherTex: texture_2d<f32>;
-@group(0) @binding(5) var linWrapSampler: sampler;
-@group(0) @binding(6) var bsmOut: texture_storage_2d<rgba16float, write>;
-
-const R_EARTH: f32 = 6371000.0;
-const CLOUD_BOT: f32 = 1800.0;
-const CLOUD_TOP: f32 = 5400.0;
-
-fn remap(val: f32, lo: f32, hi: f32, outLo: f32, outHi: f32) -> f32 {
-  return clamp(outLo + ((val - lo) / max(hi - lo, 1e-4)) * (outHi - outLo), outLo, outHi);
-}
-
-fn intersectShell(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
-  let b = dot(ro, rd);
-  let c = dot(ro, ro) - radius * radius;
-  let disc = b * b - c;
-  if (disc < 0.0) { return vec2<f32>(-1.0, -1.0); }
-  let sq = sqrt(max(disc, 0.0));
-  return vec2<f32>(-b - sq, -b + sq);
-}
-
-fn heightGradient(h: f32, cloudType: f32, anvilSpread: f32) -> f32 {
+const TOWERS_SHADOW_WGSL = /* wgsl */ `fn heightGradient(h: f32, cloudType: f32, anvilSpread: f32) -> f32 {
   let stratus = smoothstep(0.015, 0.11, h) * (1.0 - smoothstep(0.28, 0.50, h));
   let cumulus = smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.58, 0.88, h));
   let towerTop = mix(0.94, 1.0, anvilSpread);
@@ -1190,6 +1348,49 @@ fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
   let cloud = remap(baseShape, 1.0 - weather.x * 0.90, 1.0, 0.0, 1.0);
   return clamp(cloud * uni.u[11].z * 0.78, 0.0, 1.0);
 }
+`;
+
+const DOMES_SHADOW_WGSL = /* wgsl */ `${DOMES_WGSL}
+fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
+  let high = length(pos) - R_EARTH - CLOUD_BOT;
+  let air = airAt(pos.xz);
+  let depth = domeDepth(high, air);
+  if (high <= 0.0 || depth <= -0.55 * domeLumps(air)) { return -1.0; }
+  let body = domeBody(noisePlace(pos, high), depth, air);
+  return smoothstep(0.0, 170.0, body.x) * domeFoot(high, air, body.y) * domeThere(air) * uni.u[11].z * 0.78;
+}
+`;
+
+const beerShadowMapWgsl = (body: string) => /* wgsl */ `
+struct Uniforms { u: array<vec4<f32>, 16>, };
+struct ExtraUniforms { e: array<vec4<f32>, 20>, };
+
+@group(0) @binding(0) var<uniform> uni: Uniforms;
+@group(0) @binding(1) var<uniform> extra: ExtraUniforms;
+@group(0) @binding(2) var shapeTex: texture_3d<f32>;
+@group(0) @binding(3) var fluidTex: texture_3d<f32>;
+@group(0) @binding(4) var weatherTex: texture_2d<f32>;
+@group(0) @binding(5) var linWrapSampler: sampler;
+@group(0) @binding(6) var bsmOut: texture_storage_2d<rgba16float, write>;
+
+const R_EARTH: f32 = 6371000.0;
+const CLOUD_BOT: f32 = 1800.0;
+const CLOUD_TOP: f32 = 5400.0;
+
+fn remap(val: f32, lo: f32, hi: f32, outLo: f32, outHi: f32) -> f32 {
+  return clamp(outLo + ((val - lo) / max(hi - lo, 1e-4)) * (outHi - outLo), outLo, outHi);
+}
+
+fn intersectShell(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
+  let b = dot(ro, rd);
+  let c = dot(ro, ro) - radius * radius;
+  let disc = b * b - c;
+  if (disc < 0.0) { return vec2<f32>(-1.0, -1.0); }
+  let sq = sqrt(max(disc, 0.0));
+  return vec2<f32>(-b - sq, -b + sq);
+}
+
+${body}
 
 @compute @workgroup_size(8, 8, 1)
 fn bakeBeerShadowMap(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -1253,6 +1454,10 @@ fn bakeBeerShadowMap(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
+export const BEER_SHADOW_MAP_WGSL = beerShadowMapWgsl(TOWERS_SHADOW_WGSL);
+/** The same for `clouds: "domes"`. */
+export const DOMES_SHADOW_MAP_WGSL = beerShadowMapWgsl(DOMES_SHADOW_WGSL);
+
 export const FILTER_BEER_SHADOW_WGSL = /* wgsl */ `
 @group(0) @binding(0) var bsmIn: texture_2d<f32>;
 @group(0) @binding(1) var bsmOut: texture_storage_2d<rgba16float, write>;
@@ -1290,100 +1495,14 @@ fn filterBeerShadowMap(@builtin(global_invocation_id) id: vec3<u32>) {
 `;
 
 /** Quarter-res 2x2 Bayer checkerboard volumetric cloud + atmosphere raymarcher (7 textures, 0 storage). */
-export const CLOUD_RAYMARCH_WGSL = /* wgsl */ `
-struct Uniforms { u: array<vec4<f32>, 16>, };
-struct ExtraUniforms { e: array<vec4<f32>, 20>, };
+/** What the march needs of a kind of cloud: its body, its walk along the ray, how fast the air takes it, and the thin cloud over it. */
+interface CloudForm { body: string; top: string; haze: string; walk: string; veil: string; disc: string }
 
-@group(0) @binding(0) var<uniform> uni: Uniforms;
-@group(0) @binding(1) var<uniform> extra: ExtraUniforms;
-@group(0) @binding(2) var shapeTex: texture_3d<f32>;
-@group(0) @binding(3) var detailTex: texture_3d<f32>;
-@group(0) @binding(4) var fluidTex: texture_3d<f32>;
-@group(0) @binding(5) var weatherTex: texture_2d<f32>;
-@group(0) @binding(6) var transLutTex: texture_2d<f32>;
-@group(0) @binding(7) var skyViewLutTex: texture_2d<f32>;
-@group(0) @binding(8) var beerShadowTex: texture_2d<f32>;
-@group(0) @binding(9) var linWrapSampler: sampler;
-@group(0) @binding(10) var linClampSampler: sampler;
-@group(0) @binding(11) var skyViewSampler: sampler;
-
-struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
-
-@vertex
-fn vsMain(@builtin(vertex_index) vid: u32) -> VSOut {
-  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-  var o: VSOut;
-  o.pos = vec4<f32>(p[vid], 0.0, 1.0);
-  o.uv = vec2<f32>(p[vid].x * 0.5 + 0.5, 0.5 - p[vid].y * 0.5);
-  return o;
-}
-
-const PI: f32 = 3.14159265359;
-const R_EARTH: f32 = 6371000.0;
-const RG_KM: f32 = 6371.0;
-const RT_KM: f32 = 6471.0;
-const CLOUD_BOT: f32 = 1800.0;
-const CLOUD_TOP: f32 = 5400.0;
-
-fn remap(val: f32, lo: f32, hi: f32, outLo: f32, outHi: f32) -> f32 {
-  return clamp(outLo + ((val - lo) / max(hi - lo, 1e-4)) * (outHi - outLo), outLo, outHi);
-}
-
-fn ignNoise(pix: vec2<f32>, frameIdx: f32) -> f32 {
-  let m = vec2<f32>(pix.x + frameIdx * 5.588238, pix.y + frameIdx * 5.588238);
-  return fract(52.9829189 * fract(dot(m, vec2<f32>(0.06711056, 0.00583715))));
-}
-
-fn transmittanceUV(rKm: f32, mu: f32) -> vec2<f32> {
-  let r = clamp(rKm, RG_KM, RT_KM);
-  let m = clamp(mu, -1.0, 1.0);
-  let H = sqrt(max(0.0, RT_KM * RT_KM - RG_KM * RG_KM));
-  let rho = sqrt(max(0.0, r * r - RG_KM * RG_KM));
-  let disc = r * r * (m * m - 1.0) + RT_KM * RT_KM;
-  let d = max(0.0, -r * m + sqrt(max(0.0, disc)));
-  return vec2<f32>(clamp((d - (RT_KM - r)) / max(rho + H - (RT_KM - r), 1e-5), 0.0, 1.0), clamp(rho / max(H, 1e-5), 0.0, 1.0));
-}
-
-fn skyViewUV(rd: vec3<f32>) -> vec2<f32> {
-  let elev = asin(clamp(rd.y, -1.0, 1.0));
-  let azim = atan2(rd.x, rd.z);
-  let u = fract(azim / (2.0 * PI) + 0.5);
-  let signE = select(-1.0, 1.0, elev >= 0.0);
-  let vRaw = 0.5 + 0.5 * signE * sqrt(max(0.0, abs(elev) / (PI * 0.5)));
-  let skyH = max(f32(textureDimensions(skyViewLutTex).y), 2.0);
-  let v = clamp((vRaw * (skyH - 1.0) + 0.5) / skyH, 0.5 / skyH, (skyH - 0.5) / skyH);
-  return vec2<f32>(u, v);
-}
-
-fn hgDrainePhase(cosTheta: f32, gScale: f32) -> f32 {
-  let c = clamp(cosTheta, -1.0, 1.0);
-  let gHG = clamp(0.86 * gScale, 0.0, 0.92);
-  let gD = clamp(0.575 * gScale, 0.0, 0.88);
-  let alphaD = mix(0.25, 4.2, clamp(gScale, 0.0, 1.0));
-  let dHG = max(1e-5, 1.0 + gHG * gHG - 2.0 * gHG * c);
-  let pHG = ((1.0 - gHG * gHG) / (4.0 * PI)) / pow(dHG, 1.5);
-  let dD = max(1e-5, 1.0 + gD * gD - 2.0 * gD * c);
-  let normD = 1.0 + alphaD * ((1.0 + 2.0 * gD * gD) / 3.0);
-  let pD = (((1.0 - gD * gD) / (4.0 * PI)) / pow(dD, 1.5)) * ((1.0 + alphaD * c * c) / max(1e-5, normD));
-  return mix(pHG, pD, 0.48);
-}
-
-fn hgPhaseNorm(cosTheta: f32, g: f32) -> f32 {
-  let c = clamp(cosTheta, -1.0, 1.0);
-  let g2 = g * g;
-  return (1.0 - g2) / pow(max(1e-4, 1.0 + g2 - 2.0 * g * c), 1.5);
-}
-
-fn intersectShell(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
-  let b = dot(ro, rd);
-  let c = dot(ro, ro) - radius * radius;
-  let disc = b * b - c;
-  if (disc < 0.0) { return vec2<f32>(-1.0, -1.0); }
-  let sq = sqrt(max(disc, 0.0));
-  return vec2<f32>(-b - sq, -b + sq);
-}
-
-fn heightGradient(h: f32, cloudType: f32, anvilSpread: f32) -> f32 {
+const TOWERS_FORM: CloudForm = {
+  top: "CLOUD_TOP",
+  haze: "0.000046",
+  disc: "",
+  body: /* wgsl */ `fn heightGradient(h: f32, cloudType: f32, anvilSpread: f32) -> f32 {
   let stratus = smoothstep(0.015, 0.11, h) * (1.0 - smoothstep(0.28, 0.50, h));
   let cumulus = smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.58, 0.88, h));
   let tower = smoothstep(0.02, 0.10, h) * (1.0 - smoothstep(0.76, mix(0.94, 1.0, anvilSpread), h));
@@ -1487,6 +1606,305 @@ fn sampleCloudDensity(pos: vec3<f32>, detailMode: i32) -> f32 {
   let baseSharp = smoothstep((1.0 - lowWorley) * 0.045, (1.0 - lowWorley) * 0.045 + 0.022, h);
   return clamp(cloud * baseSharp * densityScale * (1.0 - bankEdge * 0.6), 0.0, 1.0);
 }
+`,
+  walk: /* wgsl */ `    for (var s = 0; s < 128; s++) {
+      if (s >= maxSteps || dist > tEnd || transmittance < 0.025) { break; }
+      let stepNow = clamp((zenithFine + max(0.0, dist - 2200.0) * 0.013), 18.0, 760.0);
+      let farFade = pow(1.0 - smoothstep(24000.0, 66000.0, dist), 2.5);
+      if (farFade <= 0.001) { break; }
+      let p = ro + rd * dist;
+      if (fineSteps <= 0) {
+        if (!inCloudEnvelope(p)) {
+          dist += stepNow * 2.2;
+          continue;
+        }
+        dist = max(tStart, dist - stepNow * 1.1);
+        fineSteps = 4;
+        continue;
+      }
+      let useDetail = select(0, 1, dist < 24000.0 && transmittance > 0.18);
+      let d = sampleCloudDensity(p, useDetail) * farFade;
+      if (d > 0.002) {
+        fineSteps = 3;
+        var tau = 0.0;
+        var sd = 38.0;
+        for (var ls = 0; ls < 3; ls++) {
+          tau += sampleCloudShadowDensity(p + sunDir * sd) * sd * 0.052;
+          sd *= 2.6;
+        }
+        let h = clamp((length(p) - R_EARTH - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
+        let directScatter = p0 * exp(-tau) + 0.52 * p1 * exp(-tau * 0.34);
+        let sunRad = solarSpectrum * tSunGround * sunIllum * (directScatter + 0.07 * exp(-tau * 0.22)) * 0.27;
+        let warmRimBoost = 1.0 + 0.38 * lowSun;
+        let skyAmb = mix(horizSkyCol * 0.4 + zenithSkyCol, zenithSkyCol * 1.7, smoothstep(0.08, 0.72, h)) * uni.u[9].w * 1.35;
+        let apricotBounce = mix(uni.u[10].xyz, vec3<f32>(1.68, 0.92, 0.44), 0.48)
+          * (lowSun * (1.0 - smoothstep(0.02, 0.56, h)) * (0.34 + 0.48 * exp(-tau * 0.55)));
+        let rad = sunRad * warmRimBoost + skyAmb + apricotBounce;
+        let ext = d * 0.085;
+        let stepTrans = exp(-ext * stepNow);
+        let stepInt = (rad - rad * stepTrans) / max(ext, 1e-5);
+        accumLight += transmittance * stepInt * ext;
+        let w = transmittance * (1.0 - stepTrans);
+        weightedDist += dist * w;
+        weightSum += w;
+        transmittance *= stepTrans;
+      } else {
+        fineSteps = fineSteps - 1;
+      }
+      dist += stepNow;
+    }
+`,
+  veil: /* wgsl */ `  // Zero-extra-binding high-altitude wispy cirrus veil (~9.2 km AGL) reusing weatherTex
+  var cirrusHdr = vec3<f32>(0.0);
+  var cirrusTrans = 1.0;
+  if (rd.y > 0.025) {
+    let tCirrus = 9200.0 / max(rd.y, 0.025);
+    if (tCirrus < 140000.0) {
+      let cPosXZ = ro.xz + rd.xz * tCirrus + extra.e[14].zw + uni.u[13].xy * (uni.u[13].z * 1.8);
+      let cUv1 = cPosXZ * 0.000018;
+      let cUv2 = cPosXZ * 0.000047 + vec2<f32>(0.37, -0.21);
+      let cw1 = textureSampleLevel(weatherTex, linWrapSampler, cUv1, 0.0);
+      let cw2 = textureSampleLevel(weatherTex, linWrapSampler, cUv2, 0.0);
+      let streakUv = cUv1 * vec2<f32>(2.4, 0.58) + (cw1.ba - 0.5) * 0.35;
+      let cwStreak = textureSampleLevel(weatherTex, linWrapSampler, streakUv, 0.0);
+      let cirrusRaw = cwStreak.r * 0.55 + cw2.g * 0.45;
+      let cirrusCov = clamp(0.28 + uni.u[11].x * 0.48, 0.0, 0.85);
+      let cirrusMask = smoothstep(0.76 - cirrusCov * 0.36, 0.96 - cirrusCov * 0.14, cirrusRaw);
+      let cHorizFade = smoothstep(0.025, 0.14, rd.y) * (1.0 - smoothstep(65000.0, 140000.0, tCirrus));
+      let cDensity = cirrusMask * cHorizFade * 0.52 * effTrans;
+      if (cDensity > 0.003) {
+        let cScatter = solarSpectrum * tSunGround * (0.42 + 0.58 * p0 * 1.4) + horizSkyCol * 0.28;
+        cirrusHdr = cScatter * cDensity * 0.82;
+        cirrusTrans = 1.0 - cDensity * 0.62;
+      }
+    }
+  }
+`,
+};
+
+const DOMES_FORM: CloudForm = {
+  top: "CLOUD_BOT + 2700.0",
+  haze: "0.00002",
+  // (The sky's own sun is held over the horizon after it has set. Its face is not to be seen there.)
+  disc: " * smoothstep(0.86, 0.97, 1.0 - uni.u[15].z)",
+  body: /* wgsl */ `${DOMES_WGSL}
+/** How much of the sun's light is taken on its way in to a point: near by the weather is the same, so it is asked for once more only, far out. */
+fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
+  var tau = 0.0;
+  for (var i = 0; i < 3; i++) {
+    let way = array<f32, 3>(45.0, 150.0, 460.0)[i];
+    let q = p + sunDir * way;
+    let high = length(q) - R_EARTH - CLOUD_BOT;
+    var here = air;
+    if (i == 2) { here = airAt(q.xz); }
+    let depth = domeDepth(high, here);
+    if (high > 0.0 && depth > -0.55 * domeLumps(here)) {
+      tau += smoothstep(0.0, 110.0, domeBody(noisePlace(q, high), depth, here).x) * array<f32, 3>(90.0, 170.0, 520.0)[i];
+    }
+  }
+  return tau * 0.052 * uni.u[11].z;
+}
+`,
+  walk: /* wgsl */ `    let sunLeft = 1.0 - uni.u[15].z;
+    var lastSkin = -1000.0;
+    var lastDist = dist;
+    for (var s = 0; s < 128; s++) {
+      if (s >= maxSteps || dist > tEnd || transmittance < 0.025) { break; }
+      let farFade = 1.0 - smoothstep(38000.0, 66000.0, dist);
+      if (farFade <= 0.001) { break; }
+      // How far it is to the skin is known everywhere: long strides through open air, short ones where a cloud begins.
+      let stride = clamp(zenithFine + max(0.0, dist - 2200.0) * 0.013, 18.0, 760.0);
+      let p = ro + rd * dist;
+      let high = length(p) - R_EARTH - CLOUD_BOT;
+      let air = airAt(p.xz);
+      let depth = domeDepth(high, air);
+      let stick = 0.55 * domeLumps(air);
+      if (high <= 0.0 || depth <= -stick) {
+        lastSkin = min(depth, -1.0);
+        lastDist = dist;
+        dist += clamp(-depth - stick, stride * 0.9, stride * 3.0) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
+        continue;
+      }
+      let at = noisePlace(p, high);
+      let body = domeBody(at, depth, air);
+      var skin = body.x;
+      var folds = body.y;
+      var foot = high;
+      // The small lumps are only for the skin: deep inside they would change nothing, and far off they are finer than the picture.
+      if ((abs(skin) < 130.0 || (skin > 0.0 && high < 240.0)) && dist < 26000.0) {
+        let boil = vec3<f32>(0.0, -uni.u[13].w * 0.65, 0.0);
+        let a = textureSampleLevel(detailTex, linWrapSampler, at * 0.00145 + boil, 0.0);
+        let small = a.r * 0.6 + a.g * 0.28 + a.b * 0.12 - 0.5;
+        // (Round lumps above, and the same turned inside out for the torn shreds of the lower rim.)
+        let torn = 1.0 - smoothstep(60.0, 420.0, high);
+        folds += small * 1.6;
+        foot += small * 80.0;
+        // (At a thin rim they would come loose as drops.)
+        let holds = mix(0.35, 1.0, smoothstep(0.03, 0.12, air.x));
+        skin += mix(small * 200.0, -small * 300.0, torn) * holds * (1.0 - smoothstep(16000.0, 26000.0, dist));
+        if (dist < 14000.0) {
+          let b = textureSampleLevel(detailTex, linWrapSampler, at * 0.0047 + boil * 2.0, 0.0);
+          let least = (b.r * 0.7 + b.g * 0.3 - 0.5) * (1.0 - smoothstep(8000.0, 14000.0, dist));
+          skin += mix(80.0, -130.0, torn) * least * holds;
+          foot += least * 60.0;
+          folds += least * 0.7;
+        }
+      }
+      // Where a stride has gone in through the skin, go back to it: else the strides show on a wall as steps.
+      if (lastSkin < 0.0 && skin > 25.0) {
+        dist = mix(lastDist, dist, lastSkin / (lastSkin - skin)) + 20.0 * jitter;
+        lastSkin = 1.0;
+        continue;
+      }
+      lastSkin = skin;
+      lastDist = dist;
+      // (A near one has a crisp edge; far off, one finer than a step would flicker. And what stands far out of the body is thin.)
+      let edge = clamp(dist * 0.009, 16.0, 60.0) + 0.6 * max(-depth, 0.0);
+      let d = smoothstep(0.0, mix(edge * 3.6, edge, smoothstep(80.0, 600.0, high)), skin) * domeFoot(foot, air, body.y) * uni.u[11].z * farFade * domeThere(air);
+      let stepNow = stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, min(abs(skin), high))) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
+      if (d > 0.002) {
+        let tau = domeShade(p, sunDir, air) + 0.9 * (1.0 - smoothstep(0.2, 0.75, folds));
+        let top = domeTop(air.x, air.y);
+        let over = max(top - high, 0.0);
+        let directScatter = p0 * exp(-tau) + 0.52 * p1 * exp(-tau * 0.34);
+        let sunRad = solarSpectrum * tSunGround * sunIllum * sunLeft * (directScatter + 0.07 * exp(-tau * 0.22)) * 0.095;
+        let warmRimBoost = 1.0 + 0.38 * lowSun;
+        // The sky's light is shut out by the cloud above, and by the lumps on either side of a fold. What still comes through has been
+        // thrown about so often that it is grey, and holds some of the sun's: much where it is thin, so that a base is bright at its rims
+        // and dark in the middle, and no ceiling of one grey.
+        let shut = exp(-over / 320.0);
+        // (Under it only the broad lumps show, as soft bands of light and dark: the small ones were a quilt.)
+        let under = 1.0 - smoothstep(60.0, 420.0, high);
+        let fold = mix(mix(0.5, 1.0, smoothstep(0.1, 0.85, folds)), 0.72 + 0.4 * smoothstep(0.1, 0.9, body.y), under);
+        let blue = mix(horizSkyCol * 0.4 + zenithSkyCol, zenithSkyCol * 1.7, smoothstep(0.0, 1.0, high / max(top, 1.0))) * uni.u[9].w * 1.35;
+        // (Its skin too has thrown much of it about: with all of its blue, the shaded side of a white cloud is a stain.)
+        let sky = mix(vec3<f32>(dot(blue, vec3<f32>(0.25, 0.6, 0.15))), blue, 0.6);
+        let grey = dot(sky, vec3<f32>(0.25, 0.6, 0.15)) * vec3<f32>(0.94, 1.0, 1.08) * 0.36 + solarSpectrum * tSunGround * sunIllum * sunLeft * (0.0034 + 0.024 / (1.0 + over / 130.0));
+        let skyAmb = mix(grey, sky, 0.75 * shut) * fold;
+        let apricotBounce = mix(uni.u[10].xyz, vec3<f32>(1.68, 0.92, 0.44), 0.48)
+          * (lowSun * sunLeft * (1.0 - smoothstep(70.0, 2000.0, high)) * (0.34 + 0.48 * exp(-tau * 0.55)) * 0.18);
+        let rad = sunRad * warmRimBoost + skyAmb + apricotBounce;
+        let stepTrans = exp(-d * 0.085 * stepNow);
+        accumLight += transmittance * rad * (1.0 - stepTrans);
+        let w = transmittance * (1.0 - stepTrans);
+        weightedDist += dist * w;
+        weightSum += w;
+        transmittance *= stepTrans;
+      }
+      dist += stepNow;
+    }`,
+  // Thin cloud of ice, 9 km up: fibres drawn out long by the wind there, in fields with open sky between them.
+  veil: /* wgsl */ `  var cirrusHdr = vec3<f32>(0.0);
+  var cirrusTrans = 1.0;
+  if (rd.y > 0.03) {
+    let far = 9200.0 / rd.y;
+    let place = (ro.xz + rd.xz * far + extra.e[14].zw + uni.u[14].xy * 90.0 + uni.u[13].xy * (uni.u[13].z * 1.8)) * 0.00001;
+    let along = uni.u[13].xy;
+    let field = textureSampleLevel(weatherTex, linWrapSampler, place * 1.3, 0.0);
+    let turned = vec2<f32>(dot(place, along), dot(place, vec2<f32>(-along.y, along.x)));
+    let bent = turned + (field.bb - 0.5) * vec2<f32>(0.05, 0.07);
+    let fibre = textureSampleLevel(weatherTex, linWrapSampler, bent * vec2<f32>(0.7, 5.0), 0.0).a * 0.62
+      + textureSampleLevel(weatherTex, linWrapSampler, bent * vec2<f32>(1.3, 11.0) + 0.3, 0.0).a * 0.38;
+    let patches = smoothstep(0.46, 0.86, field.b * 0.6 + field.a * 0.4 + 0.06);
+    let thin = patches * smoothstep(0.36, 0.86, fibre) * smoothstep(0.03, 0.2, rd.y) * 0.42 * effTrans;
+    cirrusHdr = (solarSpectrum * tSunGround * (1.0 - uni.u[15].z) * (0.42 + 0.58 * p0 * 1.4) + horizSkyCol * 1.5) * thin * 0.2;
+    cirrusTrans = 1.0 - thin * 0.62;
+  }`,
+};
+const cloudRaymarchWgsl = (form: CloudForm) => /* wgsl */ `
+struct Uniforms { u: array<vec4<f32>, 16>, };
+struct ExtraUniforms { e: array<vec4<f32>, 20>, };
+
+@group(0) @binding(0) var<uniform> uni: Uniforms;
+@group(0) @binding(1) var<uniform> extra: ExtraUniforms;
+@group(0) @binding(2) var shapeTex: texture_3d<f32>;
+@group(0) @binding(3) var detailTex: texture_3d<f32>;
+@group(0) @binding(4) var fluidTex: texture_3d<f32>;
+@group(0) @binding(5) var weatherTex: texture_2d<f32>;
+@group(0) @binding(6) var transLutTex: texture_2d<f32>;
+@group(0) @binding(7) var skyViewLutTex: texture_2d<f32>;
+@group(0) @binding(8) var beerShadowTex: texture_2d<f32>;
+@group(0) @binding(9) var linWrapSampler: sampler;
+@group(0) @binding(10) var linClampSampler: sampler;
+@group(0) @binding(11) var skyViewSampler: sampler;
+
+struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
+
+@vertex
+fn vsMain(@builtin(vertex_index) vid: u32) -> VSOut {
+  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: VSOut;
+  o.pos = vec4<f32>(p[vid], 0.0, 1.0);
+  o.uv = vec2<f32>(p[vid].x * 0.5 + 0.5, 0.5 - p[vid].y * 0.5);
+  return o;
+}
+
+const PI: f32 = 3.14159265359;
+const R_EARTH: f32 = 6371000.0;
+const RG_KM: f32 = 6371.0;
+const RT_KM: f32 = 6471.0;
+const CLOUD_BOT: f32 = 1800.0;
+const CLOUD_TOP: f32 = 5400.0;
+
+fn remap(val: f32, lo: f32, hi: f32, outLo: f32, outHi: f32) -> f32 {
+  return clamp(outLo + ((val - lo) / max(hi - lo, 1e-4)) * (outHi - outLo), outLo, outHi);
+}
+
+fn ignNoise(pix: vec2<f32>, frameIdx: f32) -> f32 {
+  let m = vec2<f32>(pix.x + frameIdx * 5.588238, pix.y + frameIdx * 5.588238);
+  return fract(52.9829189 * fract(dot(m, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+fn transmittanceUV(rKm: f32, mu: f32) -> vec2<f32> {
+  let r = clamp(rKm, RG_KM, RT_KM);
+  let m = clamp(mu, -1.0, 1.0);
+  let H = sqrt(max(0.0, RT_KM * RT_KM - RG_KM * RG_KM));
+  let rho = sqrt(max(0.0, r * r - RG_KM * RG_KM));
+  let disc = r * r * (m * m - 1.0) + RT_KM * RT_KM;
+  let d = max(0.0, -r * m + sqrt(max(0.0, disc)));
+  return vec2<f32>(clamp((d - (RT_KM - r)) / max(rho + H - (RT_KM - r), 1e-5), 0.0, 1.0), clamp(rho / max(H, 1e-5), 0.0, 1.0));
+}
+
+fn skyViewUV(rd: vec3<f32>) -> vec2<f32> {
+  let elev = asin(clamp(rd.y, -1.0, 1.0));
+  let azim = atan2(rd.x, rd.z);
+  let u = fract(azim / (2.0 * PI) + 0.5);
+  let signE = select(-1.0, 1.0, elev >= 0.0);
+  let vRaw = 0.5 + 0.5 * signE * sqrt(max(0.0, abs(elev) / (PI * 0.5)));
+  let skyH = max(f32(textureDimensions(skyViewLutTex).y), 2.0);
+  let v = clamp((vRaw * (skyH - 1.0) + 0.5) / skyH, 0.5 / skyH, (skyH - 0.5) / skyH);
+  return vec2<f32>(u, v);
+}
+
+fn hgDrainePhase(cosTheta: f32, gScale: f32) -> f32 {
+  let c = clamp(cosTheta, -1.0, 1.0);
+  let gHG = clamp(0.86 * gScale, 0.0, 0.92);
+  let gD = clamp(0.575 * gScale, 0.0, 0.88);
+  let alphaD = mix(0.25, 4.2, clamp(gScale, 0.0, 1.0));
+  let dHG = max(1e-5, 1.0 + gHG * gHG - 2.0 * gHG * c);
+  let pHG = ((1.0 - gHG * gHG) / (4.0 * PI)) / pow(dHG, 1.5);
+  let dD = max(1e-5, 1.0 + gD * gD - 2.0 * gD * c);
+  let normD = 1.0 + alphaD * ((1.0 + 2.0 * gD * gD) / 3.0);
+  let pD = (((1.0 - gD * gD) / (4.0 * PI)) / pow(dD, 1.5)) * ((1.0 + alphaD * c * c) / max(1e-5, normD));
+  return mix(pHG, pD, 0.48);
+}
+
+fn hgPhaseNorm(cosTheta: f32, g: f32) -> f32 {
+  let c = clamp(cosTheta, -1.0, 1.0);
+  let g2 = g * g;
+  return (1.0 - g2) / pow(max(1e-4, 1.0 + g2 - 2.0 * g * c), 1.5);
+}
+
+fn intersectShell(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
+  let b = dot(ro, rd);
+  let c = dot(ro, ro) - radius * radius;
+  let disc = b * b - c;
+  if (disc < 0.0) { return vec2<f32>(-1.0, -1.0); }
+  let sq = sqrt(max(disc, 0.0));
+  return vec2<f32>(-b - sq, -b + sq);
+}
+
+${form.body}
 
 fn computeSunDisc(rd: vec3<f32>) -> vec3<f32> {
   let sunDir = uni.u[7].xyz;
@@ -1536,7 +1954,7 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let rd = normalize(forward + right * (ndc.x * aspect * tanHalfFov) + up * (ndc.y * tanHalfFov));
   let skyRd = normalize(vec3<f32>(rd.x, max(rd.y, 0.004), rd.z));
   let skyCol = max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(skyRd), 0.0).rgb, vec3<f32>(0.0));
-  let sunDisc = computeSunDisc(rd);
+  let sunDisc = computeSunDisc(rd)${form.disc};
 
   if (rd.y <= 0.012) {
     return vec4<f32>(skyCol + sunDisc, 1.0);
@@ -1545,7 +1963,7 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   let obsAltM = extra.e[13].w;
   let ro = vec3<f32>(0.0, R_EARTH + obsAltM, 0.0);
   let hitBot = intersectShell(ro, rd, R_EARTH + CLOUD_BOT);
-  let hitTop = intersectShell(ro, rd, R_EARTH + CLOUD_TOP);
+  let hitTop = intersectShell(ro, rd, R_EARTH + ${form.top});
   let tStart = max(0.0, hitBot.y);
   let tEnd = min(68000.0, max(tStart + 1.0, hitTop.y));
 
@@ -1569,90 +1987,25 @@ fn fsMain(in: VSOut) -> @location(0) vec4<f32> {
   var fineSteps: i32 = 0;
 
   if (tEnd > tStart + 1.0 && tStart <= 66000.0) {
-    for (var s = 0; s < 128; s++) {
-      if (s >= maxSteps || dist > tEnd || transmittance < 0.025) { break; }
-      let stepNow = clamp((zenithFine + max(0.0, dist - 2200.0) * 0.013), 18.0, 760.0);
-      let farFade = pow(1.0 - smoothstep(24000.0, 66000.0, dist), 2.5);
-      if (farFade <= 0.001) { break; }
-      let p = ro + rd * dist;
-      if (fineSteps <= 0) {
-        if (!inCloudEnvelope(p)) {
-          dist += stepNow * 2.2;
-          continue;
-        }
-        dist = max(tStart, dist - stepNow * 1.1);
-        fineSteps = 4;
-        continue;
-      }
-      let useDetail = select(0, 1, dist < 24000.0 && transmittance > 0.18);
-      let d = sampleCloudDensity(p, useDetail) * farFade;
-      if (d > 0.002) {
-        fineSteps = 3;
-        var tau = 0.0;
-        var sd = 38.0;
-        for (var ls = 0; ls < 3; ls++) {
-          tau += sampleCloudShadowDensity(p + sunDir * sd) * sd * 0.052;
-          sd *= 2.6;
-        }
-        let h = clamp((length(p) - R_EARTH - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
-        let directScatter = p0 * exp(-tau) + 0.52 * p1 * exp(-tau * 0.34);
-        let sunRad = solarSpectrum * tSunGround * sunIllum * (directScatter + 0.07 * exp(-tau * 0.22)) * 0.27;
-        let warmRimBoost = 1.0 + 0.38 * lowSun;
-        let skyAmb = mix(horizSkyCol * 0.4 + zenithSkyCol, zenithSkyCol * 1.7, smoothstep(0.08, 0.72, h)) * uni.u[9].w * 1.35;
-        let apricotBounce = mix(uni.u[10].xyz, vec3<f32>(1.68, 0.92, 0.44), 0.48)
-          * (lowSun * (1.0 - smoothstep(0.02, 0.56, h)) * (0.34 + 0.48 * exp(-tau * 0.55)));
-        let rad = sunRad * warmRimBoost + skyAmb + apricotBounce;
-        let ext = d * 0.085;
-        let stepTrans = exp(-ext * stepNow);
-        let stepInt = (rad - rad * stepTrans) / max(ext, 1e-5);
-        accumLight += transmittance * stepInt * ext;
-        let w = transmittance * (1.0 - stepTrans);
-        weightedDist += dist * w;
-        weightSum += w;
-        transmittance *= stepTrans;
-      } else {
-        fineSteps = fineSteps - 1;
-      }
-      dist += stepNow;
-    }
+${form.walk}
   }
 
   let avgDist = select(tStart, weightedDist / max(weightSum, 1e-4), weightSum > 1e-4);
   let horizVis = smoothstep(0.012, 0.068, rd.y);
   let effTrans = mix(1.0, transmittance, horizVis);
-  let aerialTrans = exp(-avgDist * 0.000046);
+  let aerialTrans = exp(-avgDist * ${form.haze});
   let cloudLit = mix(skyCol * (1.0 - effTrans), accumLight * horizVis, aerialTrans);
 
-  // Zero-extra-binding high-altitude wispy cirrus veil (~9.2 km AGL) reusing weatherTex
-  var cirrusHdr = vec3<f32>(0.0);
-  var cirrusTrans = 1.0;
-  if (rd.y > 0.025) {
-    let tCirrus = 9200.0 / max(rd.y, 0.025);
-    if (tCirrus < 140000.0) {
-      let cPosXZ = ro.xz + rd.xz * tCirrus + extra.e[14].zw + uni.u[13].xy * (uni.u[13].z * 1.8);
-      let cUv1 = cPosXZ * 0.000018;
-      let cUv2 = cPosXZ * 0.000047 + vec2<f32>(0.37, -0.21);
-      let cw1 = textureSampleLevel(weatherTex, linWrapSampler, cUv1, 0.0);
-      let cw2 = textureSampleLevel(weatherTex, linWrapSampler, cUv2, 0.0);
-      let streakUv = cUv1 * vec2<f32>(2.4, 0.58) + (cw1.ba - 0.5) * 0.35;
-      let cwStreak = textureSampleLevel(weatherTex, linWrapSampler, streakUv, 0.0);
-      let cirrusRaw = cwStreak.r * 0.55 + cw2.g * 0.45;
-      let cirrusCov = clamp(0.28 + uni.u[11].x * 0.48, 0.0, 0.85);
-      let cirrusMask = smoothstep(0.76 - cirrusCov * 0.36, 0.96 - cirrusCov * 0.14, cirrusRaw);
-      let cHorizFade = smoothstep(0.025, 0.14, rd.y) * (1.0 - smoothstep(65000.0, 140000.0, tCirrus));
-      let cDensity = cirrusMask * cHorizFade * 0.52 * effTrans;
-      if (cDensity > 0.003) {
-        let cScatter = solarSpectrum * tSunGround * (0.42 + 0.58 * p0 * 1.4) + horizSkyCol * 0.28;
-        cirrusHdr = cScatter * cDensity * 0.82;
-        cirrusTrans = 1.0 - cDensity * 0.62;
-      }
-    }
-  }
+${form.veil}
 
   let finalHdr = (skyCol * effTrans + sunDisc * effTrans + cloudLit) * cirrusTrans + cirrusHdr;
   return vec4<f32>(max(finalHdr, vec3<f32>(0.0)), effTrans * cirrusTrans);
 }
 `;
+
+export const CLOUD_RAYMARCH_WGSL = cloudRaymarchWgsl(TOWERS_FORM);
+/** The same for `clouds: "domes"`. */
+export const DOMES_RAYMARCH_WGSL = cloudRaymarchWgsl(DOMES_FORM);
 
 export const TEMPORAL_RESOLVE_WGSL = /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
@@ -1765,6 +2118,8 @@ export interface VolumetricSkyUpdateEnv {
   pictureHeight?: number;
   /** Steps along a ray through the clouds, in place of the `qualitySteps` it was made with. */
   steps?: number;
+  /** How much of the sun still reaches the clouds, 1 (default) to 0: after it has set (`clouds: "domes"`). */
+  sunOnClouds?: number;
 }
 
 export interface VolumetricSkyReflectionState {
@@ -1824,7 +2179,9 @@ type BackendAccess = {
  * Create the WebGPU Tripmosphere volumetric sky & cloud system composited seamlessly
  * into `THREE.WebGPURenderer` via `THREE.ExternalTexture`.
  */
-export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** Wears away the small lumps between the banks, 0 (default: all of them stay) to 1. */ tidy?: number } = {}): EndlessVolumetricSky {
+export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** Wears away the small lumps between the banks, 0 (default: all of them stay) to 1. */ tidy?: number;
+  /** "towers" (default): banks cut out of a slab of noise, tall and quick. "domes": fair-weather clouds with a flat base and a round top, large and small, that change slowly. */ clouds?: "towers" | "domes" } = {}): EndlessVolumetricSky {
+  const domes = opts.clouds === "domes";
   const placeholderHdr = new THREE.DataTexture(new Uint16Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   placeholderHdr.minFilter = THREE.NearestFilter;
   placeholderHdr.magFilter = THREE.NearestFilter;
@@ -1947,12 +2304,12 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
 
     try {
       const shapeMod = dev.createShaderModule({ code: BAKE_NOISE_3D_WGSL });
-      const weatherMod = dev.createShaderModule({ code: BAKE_WEATHER_2D_WGSL });
+      const weatherMod = dev.createShaderModule({ code: domes ? BAKE_DOMES_2D_WGSL : BAKE_WEATHER_2D_WGSL });
       const atmosMod = dev.createShaderModule({ code: ATMOS_LUT_WGSL });
       const fluidMod = dev.createShaderModule({ code: FLUID_PLUME_3D_WGSL });
-      const bsmMod = dev.createShaderModule({ code: BEER_SHADOW_MAP_WGSL });
+      const bsmMod = dev.createShaderModule({ code: domes ? DOMES_SHADOW_MAP_WGSL : BEER_SHADOW_MAP_WGSL });
       const bsmFilterMod = dev.createShaderModule({ code: FILTER_BEER_SHADOW_WGSL });
-      const rayMod = dev.createShaderModule({ code: CLOUD_RAYMARCH_WGSL });
+      const rayMod = dev.createShaderModule({ code: domes ? DOMES_RAYMARCH_WGSL : CLOUD_RAYMARCH_WGSL });
       const taaMod = dev.createShaderModule({ code: TEMPORAL_RESOLVE_WGSL });
 
       uniformBuf = dev.createBuffer({ label: "esky-uni", size: 256, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST });
@@ -1965,7 +2322,9 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
 
       shapeTex = dev.createTexture({ label: "esky-shape", size: [128, 128, 128], dimension: "3d", format: "rgba8unorm", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
       detailTex = dev.createTexture({ label: "esky-detail", size: [64, 64, 64], dimension: "3d", format: "rgba8unorm", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
-      weatherTex = dev.createTexture({ label: "esky-weather", size: [512, 512], format: "rgba8unorm", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING });
+      // (A hill of 0.25 is a whole cloud: in 256 steps its flanks would be terraces.)
+      const weatherFormat = domes ? "rgba16float" : "rgba8unorm";
+      weatherTex = dev.createTexture({ label: "esky-weather", size: [512, 512], format: weatherFormat, usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING | (domes ? GPU_TEX.COPY_DST : 0) });
       fluidTex = [
         dev.createTexture({ label: "esky-fluid-0", size: [64, 64, 64], dimension: "3d", format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING }),
         dev.createTexture({ label: "esky-fluid-1", size: [64, 64, 64], dimension: "3d", format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING }),
@@ -2009,9 +2368,9 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
       const detailPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [bakeBgl] }), compute: { module: shapeMod, entryPoint: "bakeDetail3D" } });
 
       const wBgl = dev.createBindGroupLayout({
-        entries: [{ binding: 0, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: "rgba8unorm", viewDimension: "2d" } }],
+        entries: [{ binding: 0, visibility: GPU_STAGE.COMPUTE, storageTexture: { access: "write-only", format: weatherFormat, viewDimension: "2d" } }],
       });
-      const wPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [wBgl] }), compute: { module: weatherMod, entryPoint: "bakeWeather2D" } });
+      const wPipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [wBgl] }), compute: { module: weatherMod, entryPoint: domes ? "bakeDomes2D" : "bakeWeather2D" } });
 
       const fInitBgl = dev.createBindGroupLayout({
         entries: [
@@ -2041,6 +2400,39 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
         p.setBindGroup(0, bg);
         p.dispatchWorkgroups(64, 64, 1);
         p.end();
+      }
+      if (domes) {
+        // (Once. After 50 turns nothing moves any more.)
+        const filled = [0, 1].map((i) => dev.createTexture({ label: `esky-weather-filled-${i}`, size: [512, 512], format: weatherFormat, usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING | GPU_TEX.COPY_SRC }));
+        textures.push(...filled);
+        const views = filled.map((t) => t.createView());
+        {
+          const module = dev.createShaderModule({ code: ROUND_DOMES_2D_WGSL }), [lower, widen, cap] = ["lower", "widen", "cap"].map((entryPoint) => dev.createComputePipeline({ layout: "auto", compute: { module, entryPoint } }));
+          const p = enc.beginComputePass(), turns = 7;
+          for (let turn = 0; turn < turns * 2; turn++) {
+            const pipe = turn < turns ? lower : widen;
+            p.setPipeline(pipe);
+            p.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: views[turn % 2] }, { binding: 1, resource: turn ? views[1 - (turn % 2)] : weatherView }] }));
+            p.dispatchWorkgroups(64, 64, 1);
+          }
+          p.setPipeline(cap);
+          p.setBindGroup(0, dev.createBindGroup({ layout: cap.getBindGroupLayout(0), entries: [{ binding: 0, resource: views[0] }, { binding: 1, resource: views[1] }, { binding: 2, resource: weatherView }] }));
+          p.dispatchWorkgroups(64, 64, 1);
+          p.end();
+          enc.copyTextureToTexture({ texture: filled[0] }, { texture: weatherTex }, [512, 512]);
+        }
+        const module = dev.createShaderModule({ code: FILL_DOMES_2D_WGSL });
+        const raise = dev.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "raise" } }), settle = dev.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "settle" } });
+        const up = dev.createBindGroup({ layout: raise.getBindGroupLayout(0), entries: [{ binding: 0, resource: views[0] }, { binding: 1, resource: weatherView }] });
+        const down = [0, 1].map((i) => dev.createBindGroup({ layout: settle.getBindGroupLayout(0), entries: [{ binding: 0, resource: views[1 - i] }, { binding: 1, resource: weatherView }, { binding: 2, resource: views[i] }] }));
+        const p = enc.beginComputePass();
+        p.setPipeline(raise);
+        p.setBindGroup(0, up);
+        p.dispatchWorkgroups(64, 64, 1);
+        p.setPipeline(settle);
+        for (let turn = 0; turn < 50; turn++) { p.setBindGroup(0, down[turn % 2]); p.dispatchWorkgroups(64, 64, 1); }
+        p.end();
+        enc.copyTextureToTexture({ texture: filled[0] }, { texture: weatherTex }, [512, 512]);
       }
       for (let i = 0; i < 2; i++) {
         const bg = dev.createBindGroup({
@@ -2375,7 +2767,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
       const windDirX = Math.cos(windAng);
       const windDirZ = Math.sin(windAng);
       const windDist = t * 14;
-      const boilPhase = t * 0.038;
+      const boilPhase = t * (domes ? 0.0045 : 0.038);
       const seed = env.seed ?? 255;
 
       uniF32[0] = dw;
@@ -2443,7 +2835,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
       uniF32[59] = env.steps ?? qualitySteps;
       uniF32[60] = preset.isNight ? 1 : 0;
       uniF32[61] = opts.tidy ?? 0;
-      uniF32[62] = 0;
+      uniF32[62] = 1 - clampRange(env.sunOnClouds ?? 1, 0, 1);
       uniF32[63] = 0.85;
 
       const [bayerX, bayerY] = getBayerOffset2x2(frameIndex);
@@ -2520,7 +2912,7 @@ export function createEndlessVolumetricSky(opts: { qualitySteps?: number; /** We
       }
 
       // Rolling-slice 64^3 fluid thermal plumes + BSM
-      if (fluidAdvectPipe) {
+      if (fluidAdvectPipe && !domes) {
         const fp = enc.beginComputePass();
         fp.setPipeline(fluidAdvectPipe);
         fp.setBindGroup(0, fluidAdvectBgs[fluidReadIdx]);

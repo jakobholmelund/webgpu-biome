@@ -2,7 +2,7 @@
 // side, and is laid into what the frames before it saw, where that still fits.
 
 import * as THREE from "three/webgpu";
-import { Fn, abs, clamp, exp, float, floor, int, ivec2, length, max, min, mix, select, sqrt, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, abs, clamp, exp, float, floor, int, ivec2, length, max, min, mix, select, smoothstep, sqrt, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -11,6 +11,11 @@ type Vec4 = THREE.Node<"vec4">;
 
 /** How many frames' worth is kept: more is finer and steadier while nothing moves, less leaves no trail behind what does. */
 const KEPT = 14, KEPT_MOVING = 6;
+/**
+ * The same within a few strides of the eye, where a blade in the wind goes a dot or more a frame and nothing says where it
+ * went: from `CLOSE[0]` metres all of it, and none past `CLOSE[1]`. Only where the picture is not what it was: a stone keeps all it had.
+ */
+const KEPT_CLOSE = 2.5, CLOSE = [3, 11] as const;
 
 const halton = (i: number, base: number) => { let f = 1, r = 0; for (let n = i; n > 0; n = Math.floor(n / base)) { f /= base; r += f * (n % base); } return r; };
 /** Where in its dot frame `i` looks, from -0.5 to 0.5 each way: spread evenly over as many frames as it takes to see every dot of the full picture some eight times. */
@@ -71,9 +76,12 @@ export function createRebuild(renderer: THREE.WebGPURenderer, colour: THREE.Text
     const there = from.x.greaterThan(0).and(from.x.lessThan(1)).and(from.y.greaterThan(0)).and(from.y.lessThan(1)).and(anew.lessThan(0.5));
     const old = before(from), was = tame(old.rgb as unknown as Vec3).toConst();
     // (What no dot about here looks like any more, because a leaf has swung away, is brought back to what they do look like.)
-    const room = spread.mul(mix(float(1.7), float(1.15), clamp(moved.mul(0.5), 0, 1))).add(0.004).toConst(), away = was.sub(middle).toConst();
+    // (Near the eye less is let by. `q.w` over `p.w`: how far off it is, in metres before the eye.)
+    const close = float(1).sub(smoothstep(CLOSE[0], CLOSE[1], q.w.div(p.w))).toConst();
+    const room = spread.mul(mix(mix(float(1.7), float(1.15), clamp(moved.mul(0.5), 0, 1)), float(0.95), close)).add(0.004).toConst(), away = was.sub(middle).toConst();
     const over = max(abs(away.x).div(room.x), max(abs(away.y).div(room.y), abs(away.z).div(room.z))).toConst(), held = middle.add(away.div(max(over, 1)));
-    const most = mix(float(KEPT), float(KEPT_MOVING), clamp(moved.mul(0.25), 0, 1));
+    const other = abs(was.x.sub(now.x)).div(spread.x.add(0.012));
+    const most = mix(mix(float(KEPT), float(KEPT_MOVING), clamp(moved.mul(0.25), 0, 1)), float(KEPT_CLOSE), close.mul(smoothstep(0.25, 0.85, other)));
     const had = select(there, min(old.a, most).mul(mix(float(1), float(0.6), clamp(over.sub(1), 0, 1))), float(0)).toConst(), sure = max(fit, 0.02), total = had.add(sure).toConst();
     return vec4(untame(mix(held, now, sure.div(total))), total);
   });

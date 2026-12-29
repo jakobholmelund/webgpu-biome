@@ -23,13 +23,39 @@
       #grow { width: 100%; margin: 6px 0 2px; }
       #credit { font-size: 12px; margin-top: 14px; }
       .card { background-size: cover; }
+      /* (The card of the person's AI app stands under this pane, and the pane makes room for it as it opens: steer/card.ts.) */
+      body:has(.steer) #change { max-height: calc(100% - 64px - var(--steer-high, 44px)); }
+      .steer .steer-panel { max-height: min(440px, 46vh); }
+      #mend { width: 100%; margin: 6px 0 2px; }
+      #keep { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+      #keep input { min-height: 44px; box-sizing: border-box; min-width: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: #0000; color: var(--ink); font: inherit; }
+      #keep input:focus-visible { outline: 3px solid var(--lit); outline-offset: 1px; }
+      #kept { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+      #kept li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; }
+      #kept .button { display: grid; place-content: center; padding: 0 12px; font-size: 13px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; }
+      #kept .button:first-child { place-content: center start; }
+      #chosen { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
+      #chosen path { fill: none; stroke: var(--lit); stroke-width: 3; stroke-linecap: round; opacity: 0.85; }
+      #limb { position: fixed; z-index: 2; width: 236px; box-sizing: border-box; padding: 12px 14px 14px; border-radius: 16px; background: var(--pane); backdrop-filter: blur(12px); }
+      #limb small { display: block; color: var(--soft); font-size: 13px; margin-bottom: 10px; }
+      #limb .pair + div { margin-top: 8px; }
       #light .check { min-height: 38px; }
       #light .check input { width: 20px; }
+      @media (max-width: 1080px) { body:has(.steer) #change { max-height: none; } #chosen { position: absolute; z-index: 1; height: 46vh; height: 46svh; } }
     </style>
     <!-- late -->
   </head>
   <body>
     <canvas id="view" aria-label="The thing from near by. Drag to walk round it, scroll to come closer, drag with the right button to move along."></canvas>
+    <svg id="chosen" aria-hidden="true" hidden><path /></svg>
+    <section id="limb" aria-label="The chosen limb" hidden>
+      <b></b><small></small>
+      <div class="pair"><button class="button" type="button">Cut it</button><button class="button" type="button" aria-expanded="false">Bend it</button></div>
+      <div hidden>
+        <label class="row">Up or down <output></output><input type="range" step="1" aria-label="Up or down" /></label>
+        <label class="row">Round the trunk <output></output><input type="range" step="1" aria-label="Round the trunk" /></label>
+      </div>
+    </section>
     <div id="foot">
       <fieldset id="kinds" class="pick" aria-label="What is shown"></fieldset>
       <div id="light">
