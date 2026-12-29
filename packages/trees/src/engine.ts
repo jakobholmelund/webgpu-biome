@@ -69,6 +69,7 @@ import {
 } from "./cooked.ts";
 import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
+import { BARK_FAR_SHARE, barkFar, barkFarRow } from "./barkFar.ts";
 import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
 import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS, SPRAY_COLS, drawCloseOrgans, drawSprayRow, flowerOf, needleOf, needledCards, pineMip } from "./sprays.ts";
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
@@ -83,6 +84,7 @@ import { FLOWER_DETAILS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_FLOATS, FLOWER_
 import { type FlowerForm, farFlower, flowerRoom } from "./flowers/shoots.ts";
 import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
 import { cornersOfPieces, thickWood } from "./cambium/farWood.ts";
+import { STROKE_LENGTHS, strokeHeights, trunkStray, trunkStrokeLight } from "./strokeLight.ts";
 import { fewShoots, sparseShoots } from "./cambium/sparse.ts";
 import { type SeasonalGrowthOptions } from "./seasonal/types.ts";
 import { speciesSggxParams } from "./sggx.ts";
@@ -180,6 +182,12 @@ const TWIG_WOOD_COVER = 0.6;
 const TWIG_WOOD_FADE = [0.03, 0.08] as const;
 /** How much of the light on a branch its bark's hollows leave (the mean over its grain): on a shoot's twigs, whose grain is not drawn. */
 const TWIG_BARK_SHADE = 0.86;
+/** How much lighter wood is written into a far tree's card than it is, less twice its leaves' gloss (0.1 to 0.23): so it comes out nearest to the near wood, trunks and limbs. */
+const CARD_WOOD = 1.4;
+/** What a card's trunk has its bark's shade (`barkShade`) written down as a share of: a little over the most there is. */
+const TRUNK_SHADE_FULL = 1.1;
+/** What the drawn furrows of the realistic look's plain bark come to all round a stem (0.85 to 1.05 of its colour). */
+const FURROWS_MEAN = 0.94;
 /**
  * The width (pixels) under which a spray's twigs begin to drop out, whole, as they shrink with distance: at half of it
  * half of them are drawn. A twig a tenth of a pixel across darkens what it crosses by a tenth, and drawn a pixel wide
@@ -2747,7 +2755,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
     }
     const b = impBounds[i];
-    variantData.set([g.height, g.crownBase, g.crownRadius, grownTrunkR, starts[i] * TOTAL_LISTS, counts[i], v.species, lobes[i]?.length ?? 0, b.cx, b.cy, b.cz, b.radius], i * 12);
+    variantData.set([g.height, g.crownBase, g.crownRadius, grownTrunkR, starts[i] * TOTAL_LISTS, counts[i], v.species, lobes[i]?.length ?? (real && grown[i].cambium ? trunkStray(grown[i].skeleton, g.crownBase) : 0), b.cx, b.cy, b.cz, b.radius], i * 12);
     const rigCount = boneRigs[i].count;
     const wr = windRigs[i];
     variantData.set([rigVec4Cursor, rigCount, wr.omegaTrunk, wr.dragTrunk], (V1 * 3 + i) * 4);
@@ -2788,7 +2796,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const lower = barkIds.indexOf(sl.bark);
       const upper = up ? barkIds.indexOf(up.set) : -1;
       speciesData.set([Math.max(0, lower), upper >= 0 ? upper : Math.max(0, lower), up && upper >= 0 ? up.from : 9, up && upper >= 0 ? up.to : 10, leafRowOf.get(i) ?? 0, sl.barkScale ?? 1, up?.scale ?? 1, upperColorCode(sl), foot?.r ?? 0, foot?.g ?? 0, foot?.b ?? 0, foot ? 1 : 0], (i * SPECIES_ROWS + 4) * 4);
-      speciesData.set([sl.barkGrow ?? 1, 0, 0, 0], (i * SPECIES_ROWS + 15) * 4);
+      // (And what its two barks come to some way off: `barkAfar`.)
+      speciesData.set([sl.barkGrow ?? 1, ...barkFarRow(barkIds[Math.max(0, lower)], barkIds[upper >= 0 ? upper : Math.max(0, lower)])], (i * SPECIES_ROWS + 15) * 4);
       const ph = evalTreeSpeciesPhenology(s, bloomAt.leafDay);
       const bark = linear(s.barkColor);
       // (Its thin branches' own colour, and the radius they have it to: none, their bark's. The twigs of its shoots, on
@@ -2844,16 +2853,63 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   lobes.forEach((list, v) => list.slice(0, MAX_LOBES).forEach((l, i) => lobeData.set([l.x, l.y, l.z, l.radius], (v * MAX_LOBES + i) * 4)));
   const lobeAttr = new THREE.StorageBufferAttribute(lobeData, 4);
   const lobesR = storage(lobeAttr, "vec4", lobeData.length / 4).toReadOnly();
-  // (Each bark layer: its mean colour (linear) and its tile's width across the wood (m); its tile's length.)
+  // (Each bark layer: its mean colour (linear) and its tile's width across the wood (m); its tile's length, and its
+  // colour some way off.)
   const layerData = new Float32Array(Math.max(1, barkIds.length) * 8);
   barkIds.forEach((id, i) => {
     const b = barkSet(id)!;
-    layerData.set([...b.meanLinear, b.tileCm[0] / 100, b.tileCm[1] / 100, 0, 0, 0], i * 8);
+    layerData.set([...b.meanLinear, b.tileCm[0] / 100, b.tileCm[1] / 100, ...barkFar(b).slice(0, 3)], i * 8);
   });
   const layerAttr = new THREE.StorageBufferAttribute(layerData, 4);
   const layersR = storage(layerAttr, "vec4", layerData.length / 4).toReadOnly();
+  /** 1 once the photographs' bark is on the graphics card. */
+  const uBarkOn = uniform(0);
   /** Whether the wood past the near tier wears the pictures' bark (`TreesOptions.midBark`). */
   const plainPhotoBark = Boolean(options.midBark) && scanned && isCambium;
+  /**
+   * Whether the wood past the near tier is given the colour and the light the near wood comes to: Cambium's, in the
+   * realistic look, where that is the photographs' and is lit dot by dot (`shadeScannedWood`). It had the species' own
+   * colour for the photograph's and a light of its own, and a white birch turned a plain grey-brown as it was handed
+   * over, a spruce a third as light and an Aleppo pine twice. (A palm's keeps what it had.)
+   */
+  const barkMatched = real && scanned && isCambium && grown.some((g) => !g.palm);
+  /** `now`, and for a palm among such trees what it had, `was`. (Weighed, not chosen: three writes out all that the two sides of a choice share twice.) */
+  const orPalm = <N extends "float" | "vec3" | "vec4">(palm: () => Float, was: () => THREE.Node<N>, now: THREE.Node<N>): THREE.Node<N> => {
+    if (!grown.some((g) => g.palm)) return now;
+    const share = step(float(0.5), palm()), of = (n: THREE.Node<N>, by: Float) => (n as unknown as Vec3).mul(by);
+    return of(was(), share).add(of(now, float(1).sub(share))) as unknown as THREE.Node<N>;
+  };
+  /** Whether a far tree's card lights its bare trunk as wood: where it has its crown's own box of light, and near wood the hull's. */
+  const trunkCards = barkMatched && activeCambiumTwigs && !setup.instanced;
+  /** A colour packed in one number (`upperColorCode`), linear. */
+  const unpacked = (code: Float): Vec3 => {
+    const c = max(code.sub(1), float(0));
+    return pow(vec3(floor(c.div(65536)), mod(floor(c.div(256)), float(256)), mod(c, float(256))).div(255), vec3(2.2));
+  };
+  /**
+   * What the near wood's bark comes to where a dot holds more of it than a crack or a plate, `up` a share of its tree's
+   * height, `paled` its species' own colour there: its colour as `shadeScannedWood` lays it, and the height its lit parts
+   * stand at (`barkShade`). `row`: its species' rows; `given`: how much of it is the upper of its two barks, where that is
+   * asked dot by dot (`barkTongue`). Until the photographs come it is what the near wood is without them.
+   */
+  const barkAfar = (row: (k: number) => Vec4, up: Float, paled: Vec3, given?: Float): { colour: Vec3; height: Float } => {
+    const S4 = row(4), S6 = row(6), S15 = row(15), code = row(5).w;
+    const upper = smoothstep(S4.z, S4.w, up).toConst();
+    // (The two barks meet in tongues: low in the band there is less of the upper than its share of the way, high in it more.)
+    const share = given ?? smoothstep(float(0), float(1), upper).toConst();
+    const foot = select(S6.w.greaterThan(0.5), mix(S6.xyz, mix(S6.xyz, paled, float(0.45)), upper), paled);
+    const own = mix(foot, select(code.greaterThan(0.5), unpacked(code), paled), share).toConst();
+    const both = vec2(floor(S15.w.div(4096)), mod(S15.w, float(4096))).toConst();
+    const high = floor(both.div(64)).toConst(), left = both.sub(high.mul(64)).div(63).mul(BARK_FAR_SHARE[1]).add(BARK_FAR_SHARE[0]).toConst();
+    const photo = mix(unpacked(S15.y), unpacked(S15.z), share);
+    const laid = mix(photo, own.mul(mix(left.x, left.y, share)), mix(float(0.26), float(0.32), share));
+    return { colour: mix(own, laid, uBarkOn), height: mix(float(0.6), mix(high.x, high.y, share).div(63), uBarkOn) };
+  };
+  /** Whether a tree of the set has two barks: then its plain wood is given both colours, and each dot takes its own. */
+  const twoBarks = barkMatched && grown.some((g, v) => !g.palm && looks[plan.variants[v].species]?.upper);
+  /** How much of the sky's light is left on bark between its ridges, its lit parts at this height: `old` 0 on a young twig, 1 on wood 5 cm thick or more. */
+  const barkShade = (height: Float, old: Float): Float =>
+    mix(float(0.68), float(1), height).mul(mix(float(1), mix(float(0.46), float(1.08), height), old.mul(uBarkOn)));
   /**
    * The bark's colour in the impostors, too small for its photograph: Cambium's wood keeps the photograph's own,
    * with a share of the species' laid over it, as near to (`retoned`).
@@ -3117,6 +3173,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     woodArgs.array.set([r.indexCount, 0, r.firstIndex, r.baseVertex, 0], (FOOT_FAR_LIST * V + v) * 5);
   });
   const strokeArgs = makeArgs(strokeSets);
+  // (Matched to the near wood, a trunk's stroke is several, one over the other: `lengthsOfStrokes`.)
+  if (barkMatched) for (let i = 0; i < strokeArgs.array.length; i += 5) {
+    strokeArgs.array[i] *= STROKE_LENGTHS;
+    strokeArgs.array[i + 2] *= STROKE_LENGTHS;
+    strokeArgs.array[i + 3] *= (STROKE_LENGTHS + 1) / 2;
+  }
   const sheetArgs = makeArgs(sheetSets);
   const frondArgs = makeArgs(frondSets);
   const impArgs = new THREE.IndirectStorageBufferAttribute(new Uint32Array([6, 0, 0, 0, 0]), 5);
@@ -4912,6 +4974,54 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const crownThin = (C: Crown, depth: Float, own: Float): Float => mix(sqrt(C.sunIn), pow(C.sunIn, float(0.75)).mul(float(1).sub(depth.mul(0.6))).mul(own.add(0.5)), uThrough.z);
 
   /**
+   * How much of a dot of plain wood is the upper of its two barks, `along` the band they meet in (0 to 1), at a `place` in its
+   * tree: in the tongues the near wood has them in (`shadeScannedWood`). A birch's black foot runs up one side of it higher
+   * than the other, and given the mean of both barks a tree came out half as light again as it was, or a fourth darker.
+   */
+  const barkTongue = (place: Vec3, along: Float): Float => {
+    const round = atan(place.y, place.x), high = place.z;
+    // (Narrower than a dot or two, its streaks are left to their mean: an edge between the two as wide as they reach, and no
+    // wider, or white ran down into a birch's foot from above.)
+    const px = length(fwidth(place.xy)).div(max(length(place.xy), float(0.01))), seen = float(1).sub(smoothstep(float(0.05), float(0.18), px));
+    const streaks = sin(round.mul(17).add(sin(high.mul(2.4).add(round.mul(4))).mul(2.1))).mul(0.22).add(sin(round.mul(37).sub(high.mul(1.7))).mul(0.11)).mul(seen);
+    const tongue = sin(high.mul(4.1).add(round.mul(5))).mul(0.18).add(sin(high.mul(11.3).sub(round.mul(9))).mul(0.13)).add(streaks).add(0.5);
+    const edge = mix(float(0.33), px.mul(0.9).add(0.04), seen);
+    return smoothstep(edge.negate(), edge, smoothstep(float(0), float(1), along).sub(tongue));
+  };
+
+  /**
+   * A far trunk's stroke as its near wood comes to (`barkAfar`), at one of its corners: lit there, `up` a share of the
+   * tree. Its corners are metres apart, and a birch's black foot ends between two of them: so each hands on the colour of
+   * the foot and of the top, and how far it is from the one to the other (`foot.w`).
+   */
+  const barkStroke = (T: TreeRows, up: Float, at: Vec3, n: Vec3, C: Crown): { foot: Vec4; top: Vec3 } => {
+    // (Its species' rows come with its corners (`tellStrokes`): a dozen a tree, where every row would be read again.)
+    const told = attribute<"vec4">("aTrunkSky", "vec4"), S1 = T.srow(1), S4 = vec4(0, 0, told.y, told.z);
+    const row = (k: number): Vec4 =>
+      k === 4 ? S4 : k === 5 ? vec4(0, 0, 0, told.w) : k === 6 ? attribute<"vec4">("aTrunkFoot", "vec4") : vec4(0, attribute<"vec3">("aTrunkFar", "vec3"));
+    const two = S4.z.lessThan(1);
+    const from = select(two, S4.z, float(0.05)), to = select(two, S4.w, float(0.5));
+    // (Darker at its foot, in its own shade, as all wood is.)
+    const foot = mix(float(0.82), float(1), smoothstep(float(0), float(1.1), at.y.sub(T.r0.y)));
+    const seen = mix(float(0.36), float(1), C.sky).mul(foot);
+    const sunT = dirToTree(T, uSun);
+    const sunBox = dot(attribute<"vec4">("aTrunkSun", "vec4"), cbSunWeightsNode(normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z))));
+    const sky = uShadeTint.mul(underCrown(seen)).mul(seen).mul(told.x);
+    const lit = clamp(C.cloud.mul(C.sunIn), float(0), float(1));
+    const rest = mix(uShadeTint, uSunTint, float(0.42).mul(lit)).mul(mix(float(0.06), float(0.16), lit)).add(uSunTint.mul(sunOn(C, n, float(0.2))).mul(sunBox)).mul(foot);
+    // (And the sheen all round a trunk, which is a third of what it has where it is brightest: `nearLight`.)
+    const eye = normalize(cameraPosition.sub(at)), half = normalize(uSun.add(eye)), level = max(length(half.xz), float(1e-4));
+    const sheen = pow(level, float(14)).mul(max(dot(half.xz.div(level), normalize(eye.xz.add(vec2(1e-4, 0)))), float(0))).mul(0.045 / 3).mul(uBarkOn).mul(sunBox).mul(C.sunIn).mul(C.cloud).mul(foot);
+    const ofBark = (h: Float): Vec3 => {
+      const own = mix(S1.xyz, vec3(0.42, 0.4, 0.35), S1.w.mul(smoothstep(float(0.05), float(0.5), h)).mul(0.7));
+      const far = barkAfar(row, h, own);
+      const lay = far.colour.mul(sky.mul(barkShade(far.height, float(1))).add(rest)).mul(float(1).sub(uWeather.x.mul(0.3)));
+      return intoAir(lay.mul(barkTone(T)).add(uSunTint.mul(sheen)), at);
+    };
+    return { foot: vec4(ofBark(from), up.sub(from).div(max(to.sub(from), float(0.01)))), top: ofBark(to) };
+  };
+
+  /**
    * The dabs of a tier: its leaves, or (`stroke`) the far tier's one upright stroke for each trunk; `card`, the
    * realistic look's leaf cards; `sheet`, a conifer's boughs as sheets lying along them (geometry.ts
    * `sheetPieces`): each vertex where it is, the sheet's top and underside lit and drawn each as itself.
@@ -4967,6 +5077,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     let sheetCols: { top: Vec3; under: Vec3 } | null = null;
     /** 1 on a pine's card (its needles' outline kept soft: `PINE_SOFT`), else 0. */
     let pineCard: Float | null = null;
+    let strokeBark: ReturnType<typeof barkStroke> | null = null;
     /** Whether this is a pine's photographed cushion or canopy card (a near big card, a mid card or a far dab), whose warmth its texels keep. */
     let photoBig: Float | null = null;
     /** A flowering species' card (`ScanLook.flowers`): its flowers' colour over its leaves' (linear), and whether it has any; and the air's own light here. */
@@ -5517,9 +5628,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const side = normalize(cross(vec3(0, 1, 0), toEye).add(vec3(1e-4, 0, 0)));
       position = axis.add(side.mul(aDab.x.mul(aNormal.x).mul(fit.wood)));
       const n = normalize(side.mul(aDab.x).add(normalize(vec3(toEye.x, 0, toEye.z).add(vec3(0, 0, 1e-4))).mul(0.4)));
-      const C = crownAt(T, position, n, aDab.y.mul(0.5).add(0.5));
-      const bark = T.srow(1);
-      colour = intoAir(bark.xyz.mul(barkTone(T)).mul(mix(uShadeTint.mul(C.sky), uSunTint, sunOn(C, n, float(0.3)))), position);
+      const bark = T.srow(1), seed = aDab.y.mul(0.5).add(0.5);
+      const flat = (C: Crown): Vec3 => intoAir(bark.xyz.mul(barkTone(T)).mul(mix(uShadeTint.mul(C.sky), uSunTint, sunOn(C, n, float(0.3)))), position);
+      if (barkMatched) {
+        // (Its two sides lit so that they come to what a round trunk does: 34 degrees off the eye. At the other looks' 68
+        // they had half of a sun that stands behind the eye, and too much of one from the side.)
+        const turned = normalize(side.mul(aDab.x).add(normalize(vec3(toEye.x, 0, toEye.z).add(vec3(0, 0, 1e-4))).mul(1.5)));
+        // (In the light its bark has, half its trunk's width nearer the eye than its axis: a stout oak's, a good deal more sun.)
+        const front = axis.add(turned.mul(aNormal.x.mul(fit.wood)));
+        // (A palm's among them where it had it: the crown is asked once, for the one or the other.)
+        const palm = () => T.srow(7).w, C = crownAt(T, orPalm(palm, () => position, front), orPalm(palm, () => n, turned), seed);
+        const own = barkStroke(T, fit.point(vec3(0, yVar, 0)).y.div(max(T.r1.x, float(0.01))), position, turned, C);
+        strokeBark = { foot: orPalm(palm, () => vec4(flat(C), 0), own.foot), top: orPalm(palm, () => flat(C), own.top) };
+      } else colour = flat(crownAt(T, position, n, seed));
     }
     m.positionNode = hoisted(T, position, early);
     if (hasBakedPines && !stroke) {
@@ -5767,6 +5888,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           return vec4(base, mark.a);
         })();
       }
+    } else if (strokeBark) {
+      const vFoot = varying(strokeBark.foot, "vTreeCol"), vTop = varying(strokeBark.top, "vTreeTop");
+      m.colorNode = Fn(() => {
+        handOver(vShares);
+        // (Its two barks as their mean, not in tongues: a stroke is straight where its trunk is not, and they fell elsewhere.)
+        return vec4(mix(vFoot.xyz, vTop, smoothstep(float(0), float(1), smoothstep(float(0), float(1), vFoot.w))), 1);
+      })();
     } else {
       const vCol = varying(colour, "vTreeCol");
       m.colorNode = Fn(() => {
@@ -5940,7 +6068,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const placeholder = (): THREE.DataArrayTexture => barkLayers(new Uint8Array([128, 128, 255, 255]), 1, 1);
   let barkAlbedo = placeholder();
   let barkNormal = placeholder();
-  const uBarkOn = uniform(0);
   const barkNodes: { node: ReturnType<typeof texture>; normal: boolean }[] = [];
   const barkTex = (tex: THREE.DataArrayTexture, uv: Vec2, layer: THREE.Node<"int">, gradients?: [Vec2, Vec2]): Vec4 => {
     const n = texture(tex, uv);
@@ -6189,11 +6316,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    * way the surface faces round its stem (two cosines), the bark's radius and how far along; `vOf`: the species and the
    * tree's number, how far up the tree, how much of a trunk it is, its trunk's radius.
    */
-  const barkGrain = (vRound: Vec4, vOf: Vec4): Vec3 => {
+  const barkGrain = (vRound: Vec4, vOf: Vec4, upper?: Float): Vec3 => {
     const kind = floor(vOf.x.add(0.001)), seed = vOf.x.sub(kind).mul(2);
     const sp = uint(kind).mul(SPECIES_ROWS);
     const S4 = speciesR.element(sp.add(4)), S5 = speciesR.element(sp.add(5));
-    const up = step(float(0.5), smoothstep(S4.z, S4.w, vOf.y));
+    const up = step(float(0.5), upper ?? smoothstep(S4.z, S4.w, vOf.y));
     const layer = mix(S4.x, S4.y, up), li = int(layer);
     const L0 = layersR.element(uint(layer).mul(2)), L1 = layersR.element(uint(layer).mul(2).add(1));
     const tile = vec2(L0.w, L1.x).mul(mix(S5.y, S5.z, up)).mul(barkSteps(speciesR.element(sp.add(15)).x, vRound.z, vOf.w).main);
@@ -6206,10 +6333,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const a = side(r.mul(cw).mul(sign(cu)).div(tile.x)), b = side(r.mul(cu).mul(sign(cw)).negate().div(tile.x));
     const wa = pow(abs(cu), float(4)), wb = pow(abs(cw), float(4));
     const photo = mix(b, a, wa.div(max(wa.add(wb), float(1e-4))));
+    const old = smoothstep(float(0.006), float(0.055), r), bright = pow(max(photo, vec3(0)), vec3(2.2));
     // (Close to, old bark's relief darkens it by about a fifth and its cracks more: that is laid in here, where it has none.)
-    const old = smoothstep(float(0.006), float(0.055), r);
-    const share = pow(max(photo, vec3(0)), vec3(2.2)).div(max(L0.xyz, vec3(0.02)));
-    return mix(vec3(1), pow(share, vec3(mix(float(1), float(1.55), old))).mul(mix(float(1), float(0.88), old)), uBarkOn);
+    const darkened = (): Vec3 => pow(bright.div(max(L0.xyz, vec3(0.02))), vec3(mix(float(1), float(1.55), old))).mul(mix(float(1), float(0.88), old));
+    // (Where the wood under it has that darkening already (`barkMatched`), only the cracks' part, as a stretch about the
+    // colour the photograph has some way off: its mean stays what the wood under it is.)
+    const stretched = (): Vec3 => max(mix(vec3(1), bright.div(max(L1.yzw, vec3(0.01))), mix(float(1), float(1.55), old)), vec3(0.05));
+    return mix(vec3(1), barkMatched ? orPalm(() => speciesR.element(sp.add(7)).w, darkened, stretched()) : darkened(), uBarkOn);
   };
 
   /** The patches moss grows in, of no pattern: large ones broken by small ones, in the tree's own space (`place`: across twice, then up). */
@@ -6222,10 +6352,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   };
 
   /** Shared fragment shader for procedural/furrowed bark (`trees-wood-*` and non-scanned `trees-roots`). `grain`: the photographs' in place of its furrows. */
-  // (`mossAt`: where the moss is, in the near wood's own patches, in place of the furrows' pattern: its share and its tone.)
-  const shadeBasicWood = (vCol: Vec3, vMoss: Vec4, vLichen: Vec4, vBark: Vec3, vPalm: Vec4, vShares: Vec2 | null, grain: (() => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null) =>
+  // (`mossAt`: where the moss is, in the near wood's own patches, in place of the furrows' pattern: its share and its tone. `upperBark`: the upper of its two barks as `vCol` is the lower, and its share.)
+  const shadeBasicWood = (vCol: Vec3, vMoss: Vec4, vLichen: Vec4, vBark: Vec3, vPalm: Vec4, vShares: Vec2 | null, grain: ((upper?: Float) => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null, matched = false, upperBark: { colour: Vec3; share: () => Float } | null = null) =>
     Fn(() => {
       if (vShares) handOver(vShares);
+      const upper = upperBark ? upperBark.share().toConst() : null;
+      const barkHere = upperBark && upper ? mix(vCol, upperBark.colour, upper) : vCol;
       const round = atan(vBark.y, vBark.x);
       const ridge = sin(round.mul(9).add(sin(vBark.z.mul(1.7).add(round.mul(2))).mul(1.4)));
       const lattice = sin(round.mul(11).add(vBark.z.mul(9))).mul(sin(round.mul(11).sub(vBark.z.mul(9))));
@@ -6238,14 +6370,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const fine = float(1).sub(smoothstep(float(0.25), float(0.8), ringsPx)).mul(select(ringed, smoothstep(float(0.06), float(0.2), ringsPx).mul(0.6), float(1)));
       const barkMix = clamp(uStyle3.z, float(0), float(1));
       const furrows = select(vPalm.x.greaterThan(0.5), mix(float(1), palmPattern, max(uStyle3.z, float(0.55)).mul(fine)), mix(float(1), float(real ? 0.85 : 0.68).add(smoothstep(float(-0.4), float(0.7), ridge).mul(real ? 0.20 : 0.42)), barkMix));
+      // (Beside wood that is as light as the photograph's, their mean is 1: `barkMatched`.)
+      const drawn = matched ? select(vPalm.x.greaterThan(0.5), furrows, furrows.div(mix(float(1), float(FURROWS_MEAN), barkMix))) : furrows;
       const patch = sin(round.mul(7).add(vBark.z.mul(4.3))).mul(sin(round.mul(4).sub(vBark.z.mul(6.1)))).mul(0.22).add(sin(vBark.z.mul(19.7).add(round.mul(23))).mul(sin(round.mul(31).sub(vBark.z.mul(27.1)))).mul(0.16)).add(0.5);
       const inFurrow = float(1).sub(smoothstep(float(-0.4), float(0.7), ridge));
       const where = patch.mul(0.6).add(inFurrow.mul(0.4));
       const realMix = smoothstep(float(1).sub(vMoss.w), float(1.18).sub(vMoss.w), where);
-      const bark = grain ? grain().toConst() : null, spots = bark && mossAt ? mossAt(bark).toConst() : null;
-      const cover = spots ? spots.x : clamp(mix(smoothstep(float(0.4), float(0.5), vMoss.w), realMix, barkMix), float(0), float(1));
-      const moss = vMoss.xyz.mul(spots ? spots.y : mix(float(1), patch.mul(0.5).add(0.75), barkMix));
-      const woodAndMoss = mix(vCol.mul(bark ?? furrows), moss, cover);
+      const bark = grain ? grain(upper ?? undefined).toConst() : null, spots = mossAt ? mossAt(bark ?? vec3(1)).toConst() : null;
+      const ownCover = () => clamp(mix(smoothstep(float(0.4), float(0.5), vMoss.w), realMix, barkMix), float(0), float(1)), ownTone = () => mix(float(1), patch.mul(0.5).add(0.75), barkMix);
+      const palmsOwn = matched && !bark && grown.some((g) => g.palm), palm = vPalm.x.greaterThan(0.5);
+      const cover = spots ? (palmsOwn ? select(palm, ownCover(), spots.x) : spots.x) : ownCover();
+      const moss = vMoss.xyz.mul(spots ? (palmsOwn ? select(palm, ownTone(), spots.y) : spots.y) : ownTone());
+      const woodAndMoss = mix(barkHere.mul(bark ?? drawn), moss, cover);
       const lichenPatch = sin(round.mul(11).add(vBark.z.mul(7.3))).mul(cos(round.mul(5).sub(vBark.z.mul(9.1)))).mul(0.28).add(sin(vBark.z.mul(29).add(round.mul(37))).mul(0.22)).add(0.5);
       const lichenHere = smoothstep(float(1.02).sub(vLichen.w.mul(0.7)), float(1.16).sub(vLichen.w.mul(0.7)), lichenPatch).mul(smoothstep(float(0.0), float(0.75), ridge)).mul(float(1).sub(cover));
       return vec4(mix(woodAndMoss, vLichen.xyz, lichenHere.mul(0.75)), 1);
@@ -6458,6 +6594,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // are close to: a Scots pine's copper does not turn grey-brown when it passes from near to mid, nor a birch's
     // black foot white.)
     let barkCol: Vec3 = mix(bark.xyz, vec3(0.42, 0.4, 0.35), pale.mul(0.7));
+    /** Lit and coloured as the near wood comes to (`barkMatched`), and how high its bark's lit parts stand. */
+    const matched = barkMatched && t > 0;
+    let barkHigh: Float = float(0.6);
+    /** The upper of its two barks, where each dot has its own: `barkCol` and `barkHigh` are then the lower's. */
+    let upperOf: { colour: Vec3; height: Float } | null = null;
+    const paled = barkCol;
     if (real) {
       const S4w = T.srow(4);
       const code = T.srow(5).w;
@@ -6474,7 +6616,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       barkCol = select(code.greaterThan(0.5), mix(footOrBark, pow(max(vec3(r, g, b), vec3(0)).div(255), vec3(2.2)), along), footOrBark);
       if (plainPhotoBark && t > 0) barkCol = farBark(S4w, along, barkCol);
     }
-    const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment, barkCol), twig.mul(TWIG_FULL)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
+    if (matched) {
+      const was = barkCol, afar = (share?: Float) => barkAfar(T.srow, surface.y.div(max(T.r1.x, float(0.01))), paled, share);
+      const far = afar(twoBarks ? float(0) : undefined);
+      barkCol = orPalm(() => T.srow(7).w, () => was, far.colour);
+      barkHigh = far.height;
+      if (twoBarks) {
+        const upper = afar(float(1));
+        upperOf = { colour: orPalm(() => T.srow(7).w, () => was, upper.colour), height: upper.height };
+      }
+    }
+    const albedoOf = (bark: Vec3): Vec3 =>
+      mix(mix(mix(bark, twigBarkColor(twigPigment, bark), twig.mul(TWIG_FULL)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(barkTone(T)).mul(float(0.9).add(aWood.z.mul(0.2)));
+    const albedo = albedoOf(barkCol);
     const low = float(1).sub(smoothstep(float(0.1), float(1.6), aboveGround));
     const grooveOld = smoothstep(float(0.99), float(0.91), length(aRadial.xyz)).mul(low).mul(float(1).sub(ribbon));
     const grooveStump = float(1).sub(stumpWave).mul(0.6).mul(low).mul(fadeB).mul(float(1).sub(ribbon));
@@ -6501,11 +6655,44 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           return sampleCambiumVol(uint(T.r3.w.add(0.5)), positionGeometry.add(aRadial.xyz.mul(aRadial.w)), cbSunWeightsNode(normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z))));
         })()
       : null;
-    const boxSky = ownBox ? mix(float(1), branchSky(ownBox.volSky, ownBox.crownDepth), ownBox.hasVol).mul(TWIG_BARK_SHADE) : float(plain ? 0.74 : 1);
+    const inBox = ownBox ? mix(float(1), branchSky(ownBox.volSky, ownBox.crownDepth), ownBox.hasVol) : null;
     const boxSun = ownBox ? ownWoodSun(ownBox) : float(1);
-    const light = mix(uShadeTint.mul(underCrown(woodSky)).mul(woodSky).mul(boxSky), uSunTint, sunOn(C, nWorld, float(0.24)).mul(woodSunFar).mul(boxSun)).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
-    const barkSnow = smoothstep(float(0.35), float(0.82), nWorld.y).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
-    const col = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
+    const mixedLight = (): Vec3 => mix(uShadeTint.mul(underCrown(woodSky)).mul(woodSky).mul(inBox ? inBox.mul(TWIG_BARK_SHADE) : float(plain ? 0.74 : 1)), uSunTint, sunOn(C, nWorld, float(0.24)).mul(woodSunFar).mul(boxSun)).mul(foot).add(groundBounceBase).mul(float(1).sub(uWeather.x.mul(0.26)));
+    // (The near wood's light, term for term, with its relief's part at its mean. The sun is added to the sky's light: laid over
+    // it, it left out of the lit side what the sky gives, a tenth of its light and more. The sky is kept out of the bark's
+    // cracks as far as that bark has them, a birch's hardly and a spruce's by a third, where one share did for all.)
+    const nearLight = (high: Float): { light: Vec3; sheen: Vec3 } => {
+      const sun = sunOn(C, nWorld, float(0.2)).mul(woodSunFar).mul(boxSun);
+      const seen = woodSky.mul(foot);
+      const lit = clamp(C.cloud.mul(C.sunIn).mul(world.woodSun ? woodSunFar.sub(0.22).div(0.78) : float(1)), float(0), float(1));
+      const bounce = mix(uShadeTint, uSunTint, float(0.42).mul(lit)).mul(mix(float(0.06), float(0.16), lit).add(clamp(nWorld.y.negate(), float(0), float(1)).mul(0.10))).mul(foot);
+      const old = smoothstep(float(0.006), float(0.055), rEff);
+      const sky = uShadeTint.mul(underCrown(seen)).mul(seen).mul(inBox ?? float(1)).mul(barkShade(high, old));
+      const half = normalize(uSun.add(normalize(cameraPosition.sub(at))));
+      // (Its sheen is the sun's own colour however dark the bark is: a tenth of what a black alder's trunk shows.)
+      const sheen = pow(max(dot(nWorld, half), float(0)), float(14)).mul(0.045).mul(uBarkOn).mul(woodSunFar).mul(boxSun).mul(C.sunIn).mul(C.cloud).mul(foot);
+      return { light: sky.add(bounce).add(uSunTint.mul(foot).mul(sun)).mul(float(1).sub(uWeather.x.mul(0.3))), sheen: uSunTint.mul(sheen) };
+    };
+    const own = matched ? nearLight(barkHigh) : null;
+    const light = own ? orPalm(() => T.srow(7).w, mixedLight, own.light) : mixedLight();
+    // (A ribbon's snow lies along its upper side alone, close to: worked out at its two edges, it lay half way down it. So
+    // it has the mean of five places across it: a limb as round as the near wood draws it, a twig as flat.)
+    const snowAcross = (): Float => {
+      const sideUp = dirToWorld(T, side).y, eyeUp = dirToWorld(T, eyeT).y;
+      const lies = [-0.8, -0.4, 0, 0.4, 0.8].map((x) => {
+        const front = mix(float(Math.sqrt(1 - x * x)), float(1), twig);
+        return smoothstep(float(0.35), float(0.82), sideUp.mul(x).add(eyeUp.mul(front)).div(sqrt(front.mul(front).add(x * x))));
+      });
+      return lies.reduce((sum, one) => sum.add(one)).div(lies.length);
+    };
+    const snowLies = smoothstep(float(0.35), float(0.82), nWorld.y);
+    const barkSnow = (matched && ribbons ? mix(snowLies, snowAcross(), orPalm(() => T.srow(7).w, () => float(0), ribbon)) : snowLies).mul(uWeather.y).mul(float(1).sub(twig.mul(0.45))).mul(0.85);
+    const litBark = mix(albedo, vec3(0.88, 0.91, 0.96), barkSnow).mul(light);
+    const sheen = own ? orPalm(() => T.srow(7).w, () => vec3(0), own.sheen) : null;
+    const col = sheen ? litBark.add(sheen) : litBark;
+    const colUpper = upperOf && sheen
+      ? mix(albedoOf(upperOf.colour), vec3(0.88, 0.91, 0.96), barkSnow).mul(orPalm(() => T.srow(7).w, mixedLight, nearLight(upperOf.height).light)).add(sheen)
+      : null;
     // (Moss: where the wood faces up and holds the wet, on a limb's top; low on the trunk, and in the grooves
     // between its buttresses, where its surface swells less than round (aRadial shorter than 1); more on its
     // side away from the sun. None on twigs. As much as the style and the species' bark take.)
@@ -6668,31 +6855,44 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const vLichen = varying(vec4(intoAir(vec3(0.28, 0.32, 0.25).mul(light), at), lichenAmt), "vWoodLichen");
       const vBark = varying(vec3(facing.x, facing.z, aWood.x), "vWoodBark");
       const vPalm = varying(vec4(T.srow(7).w, special, boots, T.r1.w.mul(fit.trunkUp.add(1)).mul(0.5)), "vWoodPalm");
-      let grain: (() => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null;
+      let grain: ((upper?: Float) => Vec3) | null = null, mossAt: ((bark: Vec3) => Vec2) | null = null;
+      let upperBark: { colour: Vec3; share: () => Float } | null = null;
+      const barkRadius = () => rEff.mul(keepThin).mul(mix(select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1)), clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), stumpRegion));
+      const stillAt = moved.add(radial.mul(rVar.mul(keepThin)));
+      // (Where in its tree a dot is, by which the near wood lays its two barks and its moss; and in one number its tree's own, in steps of 1024, and how much of a trunk it is.)
+      const vWhere = matched ? varying(vec4(stillAt.x, stillAt.z, stillAt.y, floor(clamp(T.r2.w, float(0.01), float(0.99)).mul(1024)).add(trunkBark(barkRadius(), T.r1.w).mul(0.98))), "vWoodWhere") : null;
+      const mossBy = (place: Vec3, seed: () => Float, onTrunk: () => Float) => (bark: Vec3): Vec2 => {
+        const got = vec2(0, 1).toVar();
+        If(vMoss.w.greaterThan(0.01), () => {
+          const { patch, fine, tongues } = mossPatches(place, seed());
+          const amount = vMoss.w.mul(float(1).sub(tongues.mul(0.75).mul(onTrunk())));
+          // (Its cracks are its dark places: they hold the wet.)
+          const height = clamp(dot(bark, vec3(1 / 3)).mul(0.55), 0, 1);
+          got.assign(vec2(smoothstep(float(1).sub(amount), float(1.18).sub(amount), patch.mul(0.5).add(float(1).sub(height).mul(0.5))), fine.mul(0.7).add(0.65)));
+        });
+        return got;
+      };
+      if (vWhere) mossAt = mossBy(vWhere.xyz, () => floor(vWhere.w).div(1024), () => fract(vWhere.w).div(0.98));
+      if (colUpper && vWhere) {
+        const S4 = T.srow(4), along = stillAt.y.div(max(T.r1.x, float(0.01))).sub(S4.z).div(max(S4.w.sub(S4.z), float(1e-3)));
+        const vUpper = varying(vec4(intoAir(colUpper, at), along), "vWoodUpper");
+        upperBark = { colour: vUpper.xyz, share: () => barkTongue(vWhere.xyz, clamp(vUpper.w, 0, 1)) };
+      }
       if (plainPhotoBark && t === 1) {
         const toW = (v: Vec3): Vec3 => normalize(dirToWorld(T, normalize(fit.radial(v))));
         const d = toW(rotVec(aAxis)), u0 = toW(rotVec(attribute<"vec3">("aFrame", "vec3"))), u = normalize(u0.sub(d.mul(dot(u0, d))));
-        const share = select(aWood.w.greaterThan(0.001).and(aWood.w.lessThan(1.001)), aWood.w, float(1));
-        const rBark = rEff.mul(keepThin).mul(mix(share, clamp(T.r1.w.div(max(rEff, float(1e-4))), float(0.2), float(1)), stumpRegion));
-        const vRound = varying(vec4(dot(radialDirWorld, u), dot(radialDirWorld, cross(d, u)), rBark, aWood.x.mul(fit.trunkUp)), "vWoodRound");
+        const rBark = barkRadius();
+        // (A ribbon wrapped by the way it faces, as close to (`vWoodR`). Both its sides point straight across it: laid by that it wore
+        // the photograph taken from the side it stands edge-on to, with no width on it, drawn out into rings.)
+        const faces = ribbons ? normalize(mix(radialDirWorld, nWorld, ribbon)) : radialDirWorld;
+        const vRound = varying(vec4(dot(faces, u), dot(faces, cross(d, u)), rBark, aWood.x.mul(fit.trunkUp)), "vWoodRound");
         const vOf = varying(vec4(T.vrow1.z.add(clamp(T.r2.w, float(0.01), float(0.99)).mul(0.5)), surface.y.div(max(T.r1.x, float(0.01))), trunkBark(rBark, T.r1.w), T.r1.w), "vWoodOf");
         // (Not on a twig, which is one colour close to as well, nor where a leaf base or a dead stub has its own.)
         const vOwn = varying(float(1).sub(twig.mul(0.85)).mul(float(1).sub(special)).mul(float(1).sub(deadStub)), "vWoodOwn");
-        grain = () => mix(vec3(1), barkGrain(vRound, vOf), vOwn);
-        const stillAt = moved.add(radial.mul(rVar.mul(keepThin))), vPlace = varying(vec3(stillAt.x, stillAt.z, stillAt.y), "vWoodPlainPlace");
-        mossAt = (bark) => {
-          const got = vec2(0, 1).toVar();
-          If(vMoss.w.greaterThan(0.01), () => {
-            const { patch, fine, tongues } = mossPatches(vPlace, vOf.x.sub(floor(vOf.x.add(0.001))).mul(2));
-            const amount = vMoss.w.mul(float(1).sub(tongues.mul(0.75).mul(vOf.z)));
-            // (Its cracks are its dark places: they hold the wet.)
-            const height = clamp(dot(bark, vec3(1 / 3)).mul(0.55), 0, 1);
-            got.assign(vec2(smoothstep(float(1).sub(amount), float(1.18).sub(amount), patch.mul(0.5).add(float(1).sub(height).mul(0.5))), fine.mul(0.7).add(0.65)));
-          });
-          return got;
-        };
+        grain = (upper) => mix(vec3(1), barkGrain(vRound, vOf, upper), vOwn);
+        mossAt ??= mossBy(varying(vec3(stillAt.x, stillAt.z, stillAt.y), "vWoodPlainPlace"), () => vOf.x.sub(floor(vOf.x.add(0.001))).mul(2), () => vOf.z);
       }
-      m.colorNode = shadeBasicWood(vCol, vMoss, vLichen, vBark, vPalm, vShares, grain, mossAt);
+      m.colorNode = shadeBasicWood(vCol, vMoss, vLichen, vBark, vPalm, vShares, grain, mossAt, matched, upperBark);
     }
     m.name = `trees-wood-${t}`;
     return m;
@@ -6755,6 +6955,57 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // (Its box given too: its numbers are let go once drawn, and are a variant's, not where its trees stand.)
     g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
     return g;
+  };
+  /** The far trunks' strokes, four corners a tree, each cut across into its lengths (`strokeHeights`): two corners at each height, as it had them at its ends. */
+  const lengthsOfStrokes = (g: THREE.BufferGeometry) => {
+    const rows = STROKE_LENGTHS + 1, trunks = g.getAttribute("position").count / 4;
+    const at = g.getAttribute("position"), of = g.getAttribute("aLimb");
+    const heights = Array.from({ length: trunks }, (_, i) => {
+      const top = at.getY(i * 4) * 2, { palm, size: { height } } = grown[Math.round(of.getW(i * 4))];
+      // (`dabPieces`: it ends a quarter of the way up its crown.)
+      // (A palm's, among such trees, is drawn as it was: one length from end to end, and the others of no height.)
+      return { top, ys: palm ? Array.from({ length: rows }, (_, r) => (r ? top : 0)) : strokeHeights(Math.max(0, (top - height * 0.25) / 0.75), top) };
+    });
+    for (const [name, a] of Object.entries(g.attributes) as [string, THREE.BufferAttribute][]) {
+      const n = a.itemSize, from = a.array, to = new (from.constructor as Float32ArrayConstructor)(trunks * rows * 2 * n);
+      for (let i = 0; i < trunks; i++) for (let r = 0; r < rows; r++) for (const side of [0, 1]) {
+        const corner = i * 4 + (r === 0 ? side : 3 - side);
+        to.set(from.subarray(corner * n, (corner + 1) * n) as unknown as Float32Array, ((i * rows + r) * 2 + side) * n);
+      }
+      const cut = new (a.constructor as typeof THREE.BufferAttribute)(to, n, a.normalized);
+      if (name === "aDab") heights.forEach(({ top, ys }, i) => ys.forEach((y, r) => [0, 1].forEach((side) => cut.setY((i * rows + r) * 2 + side, (y / top) * 2 - 1))));
+      g.setAttribute(name, cut);
+    }
+    // (Which bone the wind bends each height by.)
+    const floats = (name: string, size: number) => { const a = g.getAttribute(name); return { array: Float32Array.from({ length: a.count * size }, (_, i) => a.getComponent(Math.floor(i / size), i % size)), size }; };
+    const bones = bindPiecesToBoneRig({ position: floats("position", 3), aDab: floats("aDab", 4), aLimb: floats("aLimb", 4) }, boneRigs, "stroke");
+    const bone = g.getAttribute("aBone");
+    for (let i = 0; i < bone.count; i++) bone.setXY(i, bones[i * 2], bones[i * 2 + 1]);
+    const index: number[] = [];
+    // (As its trees' ranges count them: a variant's corners from the first of its own.)
+    for (let i = 0; i < trunks; i++) for (let r = 0; r < STROKE_LENGTHS; r++) index.push(...[0, 1, 3, 0, 3, 2].map((c) => c + r * 2));
+    g.setIndex(new THREE.BufferAttribute(new Uint16Array(index), 1));
+  };
+  /**
+   * The far trunks' strokes told what `barkStroke` asks: what their trees' boxes of light say of them (`trunkStrokeLight`),
+   * and of their species' rows the band its two barks meet in, its upper colour, its foot's, and its barks some way off.
+   */
+  const tellStrokes = (g: THREE.BufferGeometry) => {
+    lengthsOfStrokes(g);
+    const at = g.getAttribute("position"), wide = g.getAttribute("aNormal"), up = g.getAttribute("aDab"), of = g.getAttribute("aLimb");
+    const sun = new Float32Array(at.count * 4).fill(1), sky = new Float32Array(at.count * 4), foot = new Float32Array(at.count * 4), far = new Float32Array(at.count * 3);
+    for (let i = 0; i < at.count; i++) {
+      const v = Math.round(of.getW(i)), rows = plan.variants[v].species * SPECIES_ROWS * 4;
+      const got = cambiumReal ? trunkStrokeLight(cambiumReal, v, at.getY(i) * (up.getY(i) + 1), wide.getX(i)) : [1, 1, 1, 1, 1];
+      sun.set(got.slice(0, 4), i * 4);
+      sky.set([got[4], speciesData[rows + 18], speciesData[rows + 19], speciesData[rows + 23]], i * 4);
+      foot.set(speciesData.subarray(rows + 24, rows + 28), i * 4);
+      far.set(speciesData.subarray(rows + 61, rows + 64), i * 3);
+    }
+    g.setAttribute("aTrunkSun", new THREE.BufferAttribute(sun, 4));
+    g.setAttribute("aTrunkSky", new THREE.BufferAttribute(sky, 4));
+    g.setAttribute("aTrunkFoot", new THREE.BufferAttribute(foot, 4));
+    g.setAttribute("aTrunkFar", new THREE.BufferAttribute(far, 3));
   };
   /**
    * A material drawn by several meshes (`uList`), made for the first that asks: its node graph put together
@@ -6828,6 +7079,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     }
     if (indicesOf(strokeSets[t]) > 0 && !(farWood && t === 2)) {
       const g = geometryOf(strokeSets[t], strokeArgs, t);
+      if (barkMatched) tellStrokes(g);
       const m = dabMaterial(t, true);
       const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
       mesh.frustumCulled = false;
@@ -8264,6 +8516,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   };
   const impAlbedoTex = makeImpTex();
   const impAuxTex = makeImpTex();
+  /** Whether a card's leaves take their own crown's shade as shoots do (`shadeImpostor`). */
+  const asShoots = activeCambiumTwigs && !setup.instanced;
 
   // TSL hemi-octahedral & octahedral normal codecs matching `src/impostor.ts`.
   const tslHemiOctToDir = (u: Float, v: Float): Vec3 => {
@@ -8440,6 +8694,32 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       entries.push({ geom, args, mat });
     };
 
+    /** The sky a crown leaves the wood under it and in it (`hullAt`), of a variant as it was grown. */
+    const hullSky = (v: UInt, sp: UInt, at: Vec3): Float => {
+      const size = variantsR.element(v.mul(3)), S3 = speciesR.element(sp.add(3));
+      const high = max(size.x.sub(size.y).mul(0.5), float(0.05)), wide = max(size.z, float(0.05)), least = min(high, wide);
+      const p = at.sub(vec3(0, size.y.add(high), 0)).div(vec3(wide, high, wide));
+      const out = high.mul(sqrt(max(float(1).sub(p.x.mul(p.x)).sub(p.z.mul(p.z)), float(0))).sub(p.y));
+      const leaves = min(max(out.sub(least.mul(0.18)), float(0)), max(S3.y, float(0.15)).mul(least).mul(2));
+      const k = S3.x.mul(uStyle3.x).mul(mix(float(0.18), float(1), speciesR.element(sp.add(9)).z));
+      return mix(float(0.4), float(1), exp(k.negate().mul(0.6).mul(leaves)));
+    };
+    /**
+     * How open to the sky a card's bare trunk is written down as. The card is lit as leaves are, which under a crown have far
+     * less of the sky than a trunk standing there (`shadeImpostor`, `shootSky`): an oak's went dark as its tree became a card.
+     * It is given the openness at which a leaf would have the light it has close to, less the bit the leaves' own light
+     * through them puts over it. (Where the card can tell its trunk, it lights it as wood instead: `trunkCards`.)
+     */
+    const trunkSky = (v: UInt, sp: UInt, at: Vec3, sky: Float, high: Float): Float => {
+      const vol = sampleCambiumVol(v, at, vec4(1, 0, 0, 0));
+      const open = mix(float(0.36), float(1), asShoots ? hullSky(v, sp, at) : mix(float(0.11), float(1), pow(sky, uLight.y.mul(1.18))));
+      const seen = open.mul(mix(float(1), branchSky(vol.volSky, vol.crownDepth), vol.hasVol)).mul(barkShade(high, float(1))).mul(0.85);
+      // (`shootSky` of a leaf turned about: near enough 0.055 + 0.755 s^1.42, over all of its range.)
+      return clamp(asShoots
+        ? pow(clamp(seen.sub(0.055).div(0.755), 0, 1), float(0.704)).div(mix(float(1), mix(float(1.04), float(0.8), vol.crownDepth), vol.hasVol))
+        : seen.sub(0.17).div(0.77), 0, 1);
+    };
+
     // 1. Bake wood (`woodSets[0]`).
     if (meshed(woodSets[0])) {
       const m = new THREE.MeshBasicNodeMaterial();
@@ -8464,8 +8744,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const rBake = max(aRadial.w, minStemR);
       const pVar = positionGeometry.add(radial.mul(rBake));
       const nVar = normalize(mix(aNormal, normalize(side.mul(sign(aRadial.x)).add(fwd)), ribbon));
-      const proj = projectBake(pVar, nVar, readVariantSky(v, pVar));
-      m.vertexNode = proj.clipPos;
       const S1 = speciesR.element(sp.add(1));
       const pale = S1.w.mul(smoothstep(float(0.05), float(0.5), pVar.y.div(max(vrow0.x, float(0.1)))));
       const twigPigment = speciesR.element(sp.add(10));
@@ -8477,10 +8755,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const flatBark = mix(S1.xyz, vec3(0.42, 0.4, 0.35), pale.mul(0.7));
       const S4b = speciesR.element(sp.add(4));
       const upB = smoothstep(S4b.z, S4b.w, pVar.y.div(max(vrow0.x, float(0.1))));
-      const barkCol = farBark(S4b, upB, flatBark);
+      const palmHere = () => speciesR.element(sp.add(7)).w, wasBark = farBark(S4b, upB, flatBark);
+      const far = barkMatched ? barkAfar((k) => speciesR.element(sp.add(k)), pVar.y.div(max(vrow0.x, float(0.1))), flatBark) : null;
+      const barkCol = far ? orPalm(palmHere, () => wasBark, far.colour) : wasBark;
+      const sky = readVariantSky(v, pVar), bareTrunk = isMainStem.mul(smoothstep(vrow0.y.mul(1.2), vrow0.y.mul(0.95), pVar.y));
+      const proj = projectBake(pVar, nVar, far ? orPalm(palmHere, () => sky, mix(sky, trunkCards ? barkShade(far.height, float(1)).div(TRUNK_SHADE_FULL) : trunkSky(v, sp, pVar, sky, far.height), bareTrunk)) : sky);
+      m.vertexNode = proj.clipPos;
       const albedo = mix(mix(mix(barkCol, twigBarkColor(twigPigment, barkCol), twig.mul(TWIG_FULL)), basesCol, special), vec3(0.45, 0.43, 0.39), deadStub).mul(float(0.9).add(aWood.z.mul(0.2)))
-        // (A card's wood is lit as its leaves are, without the crown's shade on a stem or its foot in the grass: a birch's stood out white.)
-        .mul(plainPhotoBark ? 0.62 : 1);
+        // (A card's wood is lit as its leaves are: the sun laid over the sky's light, not added to it, a fifth too little on its
+        // lit side, and their gloss over it, which makes up for that where they shine and hardly under a pine's needles. A bare
+        // trunk is lit as wood there, and has its own colour.)
+        .mul(far ? orPalm(palmHere, () => float(plainPhotoBark ? 0.62 : 1), mix(float(CARD_WOOD).sub(speciesR.element(sp.add(11)).z.mul(2)), float(1), trunkCards ? bareTrunk : float(0))) : float(plainPhotoBark ? 0.62 : 1));
       const vCol = varying(albedo, "vBakeWoodCol");
       setupMrt(m, proj.vFrag, proj.vBounds, vCol, float(1), proj.vNorm, proj.vInfo);
       addBakePiece(woodSets[0], m);
@@ -8763,6 +9048,31 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const w2 = select(diag, fv, fu);
     return { i0, j0, w0, i1, j1, w1, i2, j2, w2 };
   };
+  /**
+   * How much of a card's texel is its tree's bare trunk, and the light it has there as near wood has it (`nearLight`). The
+   * leaves' light over it could be made right for one crown and one sun at a time: a pale trunk lost their tint and gloss, an
+   * oak's in the open lost a sixth of its light. `shade`: the sky its cracks leave it, which its card has written down in
+   * the place of the leaves' openness.
+   */
+  const trunkOnCard = (Tf: TreeRows, grownAt: Vec3): Float => {
+    // (As far off its foot's middle as its trunk strays: a leaning sycamore's, half as far as it is high. In the row of its lobes' number, which no realistic crown has.)
+    const off = length(grownAt.xz), stray = max(grownAt.y, float(0)).mul(Tf.vrow1.w), thick = Tf.vrow0.w;
+    const near = smoothstep(thick.mul(2.5).add(stray.mul(1.5)), thick.mul(2).add(stray.mul(1.1)), off);
+    return smoothstep(Tf.vrow0.y.mul(1.2), Tf.vrow0.y.mul(0.95), grownAt.y).mul(near).mul(float(1).sub(step(float(0.5), Tf.srow(7).w)));
+  };
+  const trunkCardLight = (Tf: TreeRows, at: Vec3, n: Vec3, own: { volSky: Float; volSun: Float; crownDepth: Float; hasVol: Float }, shade: Float, cloud: Float, toEye: Vec3): { light: Vec3; sheen: Vec3 } => {
+    const hull = hullAt(Tf, at), stand = standOn(Tf, at, n, hull.k);
+    const sunIn = exp(hull.k.negate().mul(hull.leafy(uSun))).mul(stand.sun).mul(cloud);
+    const above = at.y.sub(Tf.r0.y);
+    const foot = mix(float(0.82), float(1), smoothstep(float(0), float(1.1), above)).mul(mix(float(0.8), float(1), smoothstep(float(0), float(0.28), above)));
+    const seen = mix(float(0.36), float(1), hull.sky.mul(stand.sky)).mul(foot), box = ownWoodSun(own);
+    const sky = uShadeTint.mul(underCrown(seen)).mul(seen).mul(mix(float(1), branchSky(own.volSky, own.crownDepth), own.hasVol)).mul(shade);
+    const lit = clamp(sunIn, float(0), float(1));
+    const bounce = mix(uShadeTint, uSunTint, float(0.42).mul(lit)).mul(mix(float(0.06), float(0.16), lit).add(clamp(n.y.negate(), float(0), float(1)).mul(0.1))).mul(foot);
+    const sun = smoothstep(float(-0.2), uStyle3.y, dot(n, uSun)).mul(sunIn).mul(box).mul(foot);
+    const sheen = pow(max(dot(n, normalize(uSun.add(toEye))), float(0)), float(14)).mul(0.045).mul(uBarkOn).mul(box).mul(sunIn).mul(foot);
+    return { light: sky.add(bounce).add(uSunTint.mul(sun)).mul(float(1).sub(uWeather.x.mul(0.3))), sheen: uSunTint.mul(sheen) };
+  };
   const shadeImpostor = (
     Tf: TreeRows,
     fitF: ReturnType<typeof fitOf>,
@@ -8779,7 +9089,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const aux = sumAux.mul(invA);
     const nWorld = normalize(dirToWorld(Tf, fitF.normal(tslOctDecode(aux.xy))));
     albedo = mix(albedo, vec3(0.86, 0.9, 0.96), clamp(smoothstep(float(0.22), float(0.78), nWorld.y).mul(uWeather.y).mul(0.8), 0, 0.85));
-    const own = grownAt && activeCambiumTwigs && !setup.instanced
+    const own = grownAt && asShoots
       ? (() => {
           const sunT = dirToTree(Tf, uSun);
           return sampleCambiumVol(uint(Tf.r3.w.add(0.5)), grownAt, cbSunWeightsNode(normalize(vec3(sunT.x.mul(Tf.r3.z), sunT.y, sunT.z))));
@@ -8849,6 +9159,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         ? mix(plainSky, mix(vec3(0.76, 0.90, 1.12), vec3(1.0), smoothstep(float(0.16), float(0.72), sky)).mul(shootSky(sky, float(0.74), float(1))), own.hasVol)
         : plainSky;
       litCol = flashedAlbedo.mul(mix(uShadeTint.mul(impSky.mul(max(stand.sky, float(0.40)))), uSunTint.mul(0.94), kLit)).add(uSunTint.mul(sggxSpec)).add(thru);
+      if (trunkCards && own && grownAt) {
+        const trunk = trunkOnCard(Tf, grownAt).toConst(), both = litCol.toVar();
+        If(trunk.greaterThan(0.004), () => {
+          // (The second picture of a card is cleared to 1 in its last channel, so past a trunk's edge its shade is mixed with that.)
+          const shade = clamp(sumAux.w.sub(float(1).sub(min(sumCol.a, float(1)))).mul(invA), 0, 1).mul(TRUNK_SHADE_FULL);
+          const wood = trunkCardLight(Tf, toWorld(Tf, fitF.point(grownAt)), nWorld, own, shade, cloud, toEye);
+          both.assign(mix(both, albedoSqrt.mul(albedoSqrt).mul(barkTone(Tf)).mul(wood.light).add(wood.sheen), trunk));
+        });
+        litCol = both;
+      }
     }
     return intoAir(litCol, worldAt);
   };
