@@ -185,7 +185,7 @@ const TOUCHES = 0.62;
  */
 export function drawnTogether(cl: Clumps): Clumps {
   const n = cl.count, out = { ...cl, x: cl.x.slice(), y: cl.y.slice(), z: cl.z.slice() }, { x, y, z } = out, r = cl.radius;
-  const gap = (i: number, k: number): number => Math.hypot(x[i] - x[k], y[i] - y[k], z[i] - z[k]) - TOUCHES * (r[i] + r[k]);
+  const gap = (i: number, k: number): number => Math.sqrt((x[i] - x[k]) ** 2 + (y[i] - y[k]) ** 2 + (z[i] - z[k]) ** 2) - TOUCHES * (r[i] + r[k]);
   const of = new Int32Array(n).fill(-1), groups: number[][] = [];
   for (let i = 0; i < n; i++) {
     if (of[i] >= 0) continue;
@@ -195,15 +195,15 @@ export function drawnTogether(cl: Clumps): Clumps {
     groups.push(group);
   }
   groups.sort((a, b) => b.length - a.length || a[0] - b[0]);
-  const crown = groups.shift() ?? [], from = (g: readonly number[]): [number, number, number] => {
-    let best: [number, number, number] = [Infinity, 0, 0];
-    for (const i of g) for (const k of crown) { const d = gap(i, k); if (d < best[0]) best = [d, i, k]; }
-    return best;
-  };
-  while (groups.length) {
-    const to = groups.map(from), at = to.reduce((p, d, g) => (d[0] < to[p][0] ? g : p), 0), [d, i, k] = to[at], [group] = groups.splice(at, 1);
-    const by = Math.max(0, d) / (Math.hypot(x[i] - x[k], y[i] - y[k], z[i] - z[k]) || 1), way = [(x[k] - x[i]) * by, (y[k] - y[i]) * by, (z[k] - z[i]) * by];
-    for (const g of group) { x[g] += way[0]; y[g] = Math.max(y[g] + way[1], 0.96 * r[g] + 0.01); z[g] += way[2]; crown.push(g); }
+  // (For each group how far it is from the crown, and by which two clumps: what joins the crown can only bring it nearer.)
+  let joined = groups.shift() ?? [];
+  const left = groups.map((of) => ({ of, d: Infinity, i: 0, k: 0 }));
+  while (left.length) {
+    for (const g of left) for (const i of g.of) for (const k of joined) { const d = gap(i, k); if (d < g.d) [g.d, g.i, g.k] = [d, i, k]; }
+    const at = left.reduce((p, g, q) => (g.d < left[p].d ? q : p), 0), [{ of: group, d, i, k }] = left.splice(at, 1);
+    const by = Math.max(0, d) / (Math.sqrt((x[i] - x[k]) ** 2 + (y[i] - y[k]) ** 2 + (z[i] - z[k]) ** 2) || 1), way = [(x[k] - x[i]) * by, (y[k] - y[i]) * by, (z[k] - z[i]) * by];
+    for (const g of group) { x[g] += way[0]; y[g] = Math.max(y[g] + way[1], 0.96 * r[g] + 0.01); z[g] += way[2]; }
+    joined = group;
   }
   return out;
 }

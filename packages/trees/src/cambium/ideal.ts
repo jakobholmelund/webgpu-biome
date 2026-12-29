@@ -1015,8 +1015,11 @@ export function onlySprays(tree: GrownTree, stay: readonly number[]): GrownTree 
   if (!g?.count || stay.length === t.count) return out;
   const near = new Near(0.6), stays = new Uint8Array(t.count);
   for (const k of stay) stays[k] = 1;
-  for (let k = 0; k < t.count; k++) near.put(k, t.x[k], t.y[k], t.z[k]);
-  const own = Array.from({ length: g.count }, (_, i) => i).filter((i) => stays[closest(near, t, g.x[i], g.y[i], g.z[i], (k) => 0.05 * (1 - g.dx[i] * t.dx[k] - g.dy[i] * t.dy[k] - g.dz[i] * t.dz[k]))]);
+  // (Where each lies at the spray of its own number, as they are grown, there is no need to look for it.)
+  let paired = g.count === t.count;
+  for (let k = 0; k < t.count && paired; k++) paired = Math.abs(g.x[k] - t.x[k]) + Math.abs(g.y[k] - t.y[k]) + Math.abs(g.z[k] - t.z[k]) < 1e-3;
+  if (!paired) for (let k = 0; k < t.count; k++) near.put(k, t.x[k], t.y[k], t.z[k]);
+  const own = Array.from({ length: g.count }, (_, i) => i).filter((i) => stays[paired ? i : closest(near, t, g.x[i], g.y[i], g.z[i], (k) => 0.05 * (1 - g.dx[i] * t.dx[k] - g.dy[i] * t.dy[k] - g.dz[i] * t.dz[k]))]);
   const theirs = Object.entries(g).map(([name, a]) => [name, ArrayBuffer.isView(a) ? (a.constructor as Float32ArrayConstructor).from(own, (i) => (a as Float32Array)[i]) : own.length]);
   return { ...out, grafts: Object.fromEntries(theirs) as typeof g };
 }
