@@ -18,7 +18,8 @@ function deepestFall(nodes: ScaffoldNode[]): number {
 }
 
 test("a crown planned narrow does not hang its limbs beside its stem", () => {
-  for (const name of ["Black alder", "Beech"]) {
+  // (Kinds whose limbs arch over and down. Black alder was one, until its limbs kept the angle they leave at.)
+  for (const name of ["Small-leaved lime", "Beech"]) {
     const dna = speciesToCambiumDna(species(name), { height: 18, crownRadius: 2.7, crownBase: 8, trunkRadius: 0.2 });
     const natural = deepestFall(planScaffold(dna, 3, 0, 0, 0)), narrow = deepestFall(planScaffold({ ...dna, spreadFit: 0.15 }, 3, 0, 0, 0));
     assert.ok(natural > 1.5, `${name}: its limbs fall ${natural} m at their full width`);

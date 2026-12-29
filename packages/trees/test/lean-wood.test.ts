@@ -11,6 +11,7 @@ import { createTrees } from "../src/engine.ts";
 import { type Pieces, TIER_SHAPES, type TierShape, leanRings, woodLines, woodPieces } from "../src/geometry.ts";
 import { growTree } from "../src/grow.ts";
 import { growCambiumTree } from "../src/cambium.ts";
+import { decodeCambiumDna, encodeCambiumDna } from "../src/cambium/dna.ts";
 import { ALL_SPECIES } from "../src/species.ts";
 import { type GrownTree } from "../src/tree.ts";
 
@@ -156,8 +157,9 @@ test("another grower's tree and a palm are drawn at middle distance with every r
 });
 
 test("ribbons at middle distance are drawn from both sides: any set with a Cambium tree in it, planned crown or none", () => {
-  const sides = (growthModel?: "cambium") => {
-    const made = createTrees({ trees: [{ x: 0, y: 0, z: 0, species: 0, ...sizeOf(named("Shrub")) }], species: [named("Shrub")], variants: { mostShapes: 1 }, scans: false, ...(growthModel ? { growthModel } : {}) });
+  const shrub = named("Shrub"), unplanned = { ...shrub, dna: encodeCambiumDna({ ...decodeCambiumDna(shrub.dna!), scaffoldPlanForks: 0, scaffoldPlanBoughs: 0, stoolShoots: 0 }) };
+  const sides = (species: (typeof ALL_SPECIES)[number], growthModel?: "cambium") => {
+    const made = createTrees({ trees: [{ x: 0, y: 0, z: 0, species: 0, ...sizeOf(species) }], species: [species], variants: { mostShapes: 1 }, scans: false, ...(growthModel ? { growthModel } : {}) });
     const g = made.grown[0];
     let side: number | undefined;
     made.object.traverse((o) => {
@@ -167,6 +169,7 @@ test("ribbons at middle distance are drawn from both sides: any set with a Cambi
     made.dispose();
     return { side, planned: !!g.cambium?.scaffold, cambium: !!g.cambium };
   };
-  assert.deepEqual(sides("cambium"), { side: THREE.DoubleSide, planned: false, cambium: true });
-  assert.deepEqual(sides(), { side: THREE.FrontSide, planned: false, cambium: false });
+  assert.deepEqual(sides(shrub, "cambium"), { side: THREE.DoubleSide, planned: true, cambium: true });
+  assert.deepEqual(sides(unplanned, "cambium"), { side: THREE.DoubleSide, planned: false, cambium: true });
+  assert.deepEqual(sides(shrub), { side: THREE.FrontSide, planned: false, cambium: false });
 });

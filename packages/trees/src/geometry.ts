@@ -11,7 +11,7 @@
 // in the shader, and lit as one thing, the way a brush lays a dab.
 
 import { SWELL_TOP, groundUnder, widening } from "./cambium/slope.ts";
-import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, flareHeight } from "./grow.ts";
+import { FOOT_MID_SIDES, FOOT_NEAR_SIDES, FOOT_SHRUB_SIDES, TREE_FOOT_HEIGHT, flareHeight } from "./grow.ts";
 import { joinForkSurface, planJoinedForks } from "./joinedForks.ts";
 import { forkRing, forkSections, steerForks, type ForkRing } from "./forkSection.ts";
 import { closeShoot, graftShoot, type ShootDetail } from "./closeShoots.ts";
@@ -51,6 +51,8 @@ export interface TierShape {
    * instead of a collar, and a trunk that ends in its limbs opens into them. The realistic look's (`tierShapesOf`).
    */
   fitted?: boolean;
+  /** Thick wood's lines as they come, not evened out (`evenOut`): what a tree's growth looks at to find limbs that cross. */
+  uneven?: boolean;
   /**
    * How a Cambium tree's wood is made light further off (`leanRings`, `woodPieces`); not given, or another grower's
    * tree: every ring of it is drawn. As shares of the tree's height, so each is so many pixels on a tree drawn so many
@@ -981,7 +983,7 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
     if (forkRings && (lowerFork || upperFork)) forkRings.set(i, kept.map(t =>
       forkRing(lowerFork, t * L - back, L) ?? forkRing(upperFork, (t - 1) * L, L)));
   }
-  if (fitted) evenOut(tree, line, main);
+  if (fitted || (tree.cambium && shape.round && !shape.uneven)) evenOut(tree, line, main, !fitted, tips);
   return { line, main, from, ...(forkRings ? { forkRings } : {}), ...(tips?.size ? { tips } : {}) };
 }
 
@@ -989,14 +991,21 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
 const EVEN = 1;
 const EVEN_FROM = 0.03;
 const EVEN_TO = 0.015;
+/** How far up a trunk its thickness is left as it is (m along it), and how much thicker the rest may get (m). */
+const EVEN_ABOVE = TREE_FOOT_HEIGHT;
+const EVEN_THICKER = 0.004;
 
 /**
  * Thick wood's lines, evened out over their own thickness: each place moved to the middle of its line as far as its
  * radius either way, its ring square to how the line runs from the one end of that to the other. (Between two limbs
  * close together a trunk's line may step aside by a hand within half its own width: rings tilted into each other there
  * drew folds on the one side of it, and its bark dragged out in streaks on the other.) A tube's two ends stay.
+ * And so is how thick it is: past a fork wood starts to narrow at once (`FORK_TAPER`), and that stood on a trunk under
+ * its crown as a ring. It gets hardly thicker for it (`EVEN_THICKER`). A trunk stays as thick as it is up to where it is
+ * measured (`EVEN_ABOVE`), and so does the dome a tube ends in (`tips`). A limb's collar (`collars`), which ends at the
+ * limb's first node, only gets thinner: spread out along the limb it stood on past there.
  */
-function evenOut(tree: GrownTree, line: readonly (Float64Array | null)[], main: Int32Array): void {
+function evenOut(tree: GrownTree, line: readonly (Float64Array | null)[], main: Int32Array, collars: boolean, tips?: ReadonlyMap<number, Float64Array>): void {
   const sk = tree.skeleton;
   for (let j = 0; j < sk.count; j++) {
     const p = sk.parent[j];
@@ -1007,8 +1016,10 @@ function evenOut(tree: GrownTree, line: readonly (Float64Array | null)[], main: 
     const written: [Float64Array, number][][] = [];
     const S: number[] = [];
     const sum: number[][] = [];
+    let last = first, collar = 0;
     for (let i = first; i >= 0 && line[i] && tree.nodeState?.[i] !== 2; i = main[i]) {
       const l = line[i]!;
+      last = i;
       for (let o = 0; o < l.length; o += LINE_STRIDE) {
         const was = at[at.length - 1];
         const step = was ? Math.hypot(l[o] - was[0], l[o + 1] - was[1], l[o + 2] - was[2]) : 0;
@@ -1016,16 +1027,18 @@ function evenOut(tree: GrownTree, line: readonly (Float64Array | null)[], main: 
           written[written.length - 1].push([l, o]);
           continue;
         }
-        const q = [l[o], l[o + 1], l[o + 2]];
+        const q = [l[o], l[o + 1], l[o + 2], l[o + 6]];
         S.push(was ? S[S.length - 1] + step : 0);
-        sum.push(was ? sum[sum.length - 1].map((v, x) => v + 0.5 * step * (was[x] + q[x])) : [0, 0, 0]);
+        sum.push(was ? sum[sum.length - 1].map((v, x) => v + 0.5 * step * (was[x] + q[x])) : [0, 0, 0, 0]);
         at.push(q);
         written.push([[l, o]]);
       }
+      if (i === first) collar = S[S.length - 1];
     }
     const end = S[S.length - 1];
+    const upTo = tips?.has(last) ? end - ENDS_DOME[0] * sk.radius[last] : end;
     let k = 1;
-    // (The line's place at `s`, and the sum of its places up to there.)
+    // (The line's place at `s`, and how thick it is there, and the sums of both up to there.)
     const to = (s: number): [number[], number[]] => {
       while (k < S.length - 1 && S[k] < s) k++;
       while (k > 1 && S[k - 1] > s) k--;
@@ -1042,6 +1055,13 @@ function evenOut(tree: GrownTree, line: readonly (Float64Array | null)[], main: 
       const [b, sb] = to(S[q] + h);
       const d = norm(sub(b, a));
       for (const [m, w] of written[q]) for (let x = 0; x < 3; x++) [m[w + x], m[w + 3 + x]] = [(sb[x] - sa[x]) / (2 * h), d[x]];
+      const collared = p >= 0 && collars && S[q] <= collar;
+      const from = p < 0 ? EVEN_ABOVE : collars && !collared ? collar : 0;
+      const wide = Math.min(EVEN * at[q][3], S[q] - from, upTo - S[q]);
+      if (wide < 1e-4) continue;
+      const [[, , , ra], [, , , before]] = to(S[q] - wide), [[, , , rb], [, , , after]] = to(S[q] + wide);
+      const r = Math.min((after - before) / (2 * wide), at[q][3] + (collared ? 0 : EVEN_THICKER));
+      for (const [m, w] of written[q]) [m[w + 6], m[w + 7]] = [r, (rb - ra) / (2 * wide)];
     }
   }
 }

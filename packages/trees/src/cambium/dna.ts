@@ -41,6 +41,13 @@ export interface CambiumDna {
    * no limb. A stem that has shed its lowest limbs up to the crown base asked for does not grow new ones under it.
    */
   boleFloor?: number;
+  /**
+   * Not a gene, and never encoded: the height, a share of the tree's, its leaves are to begin at where its trunk forks
+   * lower than that (`lowFork`). Its limbs are bare up to there.
+   */
+  leafFloor?: number;
+  /** With `leafFloor`, and as little a gene: the crown radius asked for, a share of the tree's height. */
+  leafRim?: number;
   matureHeight: number;
   matureYears: number;
 
@@ -272,6 +279,56 @@ export interface CambiumDna {
    * the new leader comes back to the light by degrees. 0 never: a limb is one long line.
    */
   leaderLoss?: number;
+  /**
+   * How far the limbs of a whorled leader leave it singly instead of in whorls (0..1). At 0 all of a whorl leave at one
+   * height. Above 0 they are spread up the stem toward the next whorl, over all of the way at 1, each a golden angle
+   * round from the last, with smaller limbs between them, up to one for each of the whorl's.
+   */
+  limbScatter?: number;
+  /**
+   * How far a whorled leader's youngest wood nods, as a hemlock's does (0..1). At 0 the leader stands upright to its end.
+   * At 1 its last metre or two arch over to one side until the end hangs. The top of the arch is the top of the tree.
+   * The ends of its limbs hang with it, where they do not turn up by `boughSwoop`.
+   */
+  leaderNod?: number;
+  /**
+   * How far a trunk parts into heavy limbs with no leader among them, as a bigleaf maple's or a madrone's does (0..1). At
+   * 0 the limbs are planned by `scaffoldLeaderRise` and `leaderSuccession`. Above 0 `scaffoldPlanBoughs` limbs leave the
+   * trunk's end `scaffoldSpacing` apart, at `lowerLimbAngleDeg`, and reach the rim. Of more than three, as many as two
+   * in five at 1 rise steeply to the crown's top instead; of three, each is a little steeper than the one before.
+   */
+  limbFan?: number;
+  /**
+   * How far a trunk forks at its species' own share of the height whatever crown base is asked for (0..1). At 0 the fork
+   * goes up with the lowest leaves: a tree asked for with a bare half is a pole with a crown on it. At 1 only the leaves
+   * go up, and bare limbs rise to them from the fork, as they do on a madrone or a maple that has stood in a wood.
+   */
+  lowFork?: number;
+  /**
+   * How far a stem thins on its way up as measured ones do (0..1), a pine's as pines, another conifer's as spruces and a
+   * broadleaf's as birches (`stemTaper.ts`). At 0 it is as thick as the pipes behind it: a post up to its lowest limb.
+   */
+  stemTaper?: number;
+  /**
+   * How many smaller limbs leave a whorled leader between its whorls (0..1), as they do all the way up a spruce or a
+   * Douglas fir. At 0 the stem is bare from one whorl to the next. At 1 there are two for each limb of the whorl under
+   * them, a third to three quarters as long, spread over all of the way and all round.
+   */
+  limbsBetween?: number;
+  /**
+   * How many limbs a leader bears that runs on to the crown's top, as an alder's, a sweetgum's or an aspen's does (0..60),
+   * on a crown three quarters as deep as the tree is tall. At 0 it is planned with `scaffoldPlanBoughs` of them, sixteen
+   * at most. Above 0 they leave it singly all the way up, `lowerLimbAngleDeg` from upright at its foot and
+   * `branchAngleDeg` near its top, and end at an outline that `crownDomeTaper` draws from an oval (0) to a cone (1).
+   */
+  leaderLimbs?: number;
+  /**
+   * How many shoots to a metre of its height a tree has that is a bush for as long as its lowest leaves begin at the
+   * ground, as a thorn is (0..240). At 0 it stands on one trunk whatever crown base is asked for, and its leaves begin
+   * above the trunk's fork. Above 0, asked for with a crown base under a tenth of its height, it grows as a shrub's stool,
+   * its stems out of the ground (`bushGenes`).
+   */
+  bushShoots?: number;
 }
 
 export const TWIG_FORMS: readonly TwigForm[] = [
@@ -309,9 +366,9 @@ interface GeneSchemaSpec {
 }
 
 /**
- * Single ordered schema of all 122 numeric Cambium DNA genes (`0..121`).
+ * Single ordered schema of all 131 numeric Cambium DNA genes (`0..130`).
  * Order is wire-format ABI for `CDNA1-` payloads; `tierEnd` marks the cumulative
- * truncation/decoding boundaries `[49, 51, 52, ..., 122]`.
+ * truncation/decoding boundaries `[49, 51, 52, ..., 131]`.
  */
 const GENE_SCHEMA = [
   // Locus 1..6 Core Genes (indices 0..48, tierEnd = 49)
@@ -440,6 +497,14 @@ const GENE_SCHEMA = [
   { key: "whorlClose", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "stoolShoots", span: [0, 240], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
   { key: "leaderLoss", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "limbScatter", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "leaderNod", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "limbFan", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "lowFork", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "stemTaper", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "limbsBetween", span: [0, 1], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "leaderLimbs", span: [0, 60], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
+  { key: "bushShoots", span: [0, 240], optional: true, tierEnd: true, mutate: "ifNonZero", crossover: "mixIfAny" },
 ] as const satisfies readonly GeneSchemaSpec[];
 
 type GeneSchemaEntry = (typeof GENE_SCHEMA)[number];
@@ -596,6 +661,14 @@ export function clampDna(d: CambiumDna): ResolvedCambiumDna {
     whorlClose: Number.isFinite(d.whorlClose) ? clamp(d.whorlClose!, 0, 1) : 0,
     stoolShoots: Number.isFinite(d.stoolShoots) ? Math.round(clamp(d.stoolShoots!, 0, 240)) : 0,
     leaderLoss: Number.isFinite(d.leaderLoss) ? clamp(d.leaderLoss!, 0, 1) : 0,
+    limbScatter: Number.isFinite(d.limbScatter) ? clamp(d.limbScatter!, 0, 1) : 0,
+    leaderNod: Number.isFinite(d.leaderNod) ? clamp(d.leaderNod!, 0, 1) : 0,
+    limbFan: Number.isFinite(d.limbFan) ? clamp(d.limbFan!, 0, 1) : 0,
+    lowFork: Number.isFinite(d.lowFork) ? clamp(d.lowFork!, 0, 1) : 0,
+    stemTaper: Number.isFinite(d.stemTaper) ? clamp(d.stemTaper!, 0, 1) : 0,
+    limbsBetween: Number.isFinite(d.limbsBetween) ? clamp(d.limbsBetween!, 0, 1) : 0,
+    leaderLimbs: Number.isFinite(d.leaderLimbs) ? clamp(d.leaderLimbs!, 0, 60) : 0,
+    bushShoots: Number.isFinite(d.bushShoots) ? clamp(d.bushShoots!, 0, 240) : 0,
   };
 }
 
@@ -2144,12 +2217,48 @@ function clearStemAt(stored: number, asked: number, own: number): number {
   return stored < own && asked < own - 1e-9 ? Math.max(moved, stored * asked / own) : moved;
 }
 
+/** The clear stem of a tree whose trunk forks low (`lowFork`): as near its species' own as that says, where its leaves are asked for higher. */
+function forkAt(cal: ResolvedCambiumDna, clear: number): number {
+  return clear > cal.clearStemFraction ? clear + (cal.clearStemFraction - clear) * cal.lowFork : clear;
+}
+
+/** The crown base, a share of the height, under which a tree with `bushShoots` is a bush, and the shoots each of its stems has. */
+const BUSH_BASE = 0.1, BUSH_STEM_SHOOTS = 18;
+
+/**
+ * The genes of a tree that is a bush while its leaves begin at the ground (`bushShoots`): its species' own, but for how
+ * it stands. Several stems leave one foot and part again and again, the lowest for the crown's rim near the crown base
+ * asked for. On one trunk a hawthorn has its fork a fifth of the way up or higher, and higher yet while it is young, and
+ * no leaves under that: a thorn bush of a metre was a post with a tuft on it.
+ */
+function bushGenes(dna: ResolvedCambiumDna, size: TreeSize): Partial<CambiumDna> {
+  const shoots = Math.min(240, dna.bushShoots * size.height);
+  return {
+    stoolShoots: shoots,
+    basalStems: clamp(Math.round(shoots / BUSH_STEM_SHOOTS), 4, 8),
+    basitony: 0.9,
+    rootFlare: Math.min(dna.rootFlare, 0.13),
+    clearStemFraction: 0.02,
+    lowerLimbAngleDeg: Math.atan2(size.crownRadius, Math.max(size.crownBase, 0.05 * size.height)) * 180 / Math.PI,
+    // (No trunk to let go of, and no leader to climb it.)
+    leaderReleaseHeight: 0,
+    scaffoldLeaderRise: 0,
+    // (Every shoot is planned: none are set between them. And its twigs keep most of their length however small it is. Held
+    // as short as on a young tree's one crown, they bunched its leaves in a tight ball at the end of every shoot.)
+    secondaryBranching: 0,
+    sprayCompactness: Math.min(dna.sprayCompactness, 0.6),
+    // (Nor has a bush of a metre room for a fan of twigs at each shoot's end. One of two metres has.)
+    terminalFan: dna.terminalFan * clamp(size.height - 1, 0, 1),
+  };
+}
+
 /**
  * Compile any `TreeSpecies` row into its developmental `CambiumDna` blueprint: uses any
  * calibrated `sp.dna` (`CDNA1-...`) modulated smoothly by ontogeny (`habitAt`) and site context
  * (`targetSize`, `stand`), or falls back directly to continuous trait compilation (`compileCambiumDnaFromTraits`).
+ * `trunk`: its foot is a host's, which counts on the species' own stems, so it is never a bush.
  */
-export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand): ResolvedCambiumDna {
+export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stand?: Stand, trunk = false): ResolvedCambiumDna {
   if (sp.architecture === "palm") return compileCambiumDnaFromTraits(sp, targetSize, stand);
   const spEff = targetSize ? habitAt(sp, targetSize) : sp;
   const traitCtx = compileCambiumDnaFromTraits(spEff, targetSize, stand);
@@ -2157,7 +2266,7 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
 
   const cal = decodeCambiumDna(sp.dna);
   const traitBase = compileCambiumDnaFromTraits(sp);
-  return clampDna({
+  const dna = clampDna({
     ...cal,
     name: sp.name,
     latin: sp.latin,
@@ -2183,8 +2292,9 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     // least its share of a lowered crown base: taken off metre for metre, a rim asked for at half its height
     // put the fork at the ground.
     clearStemFraction: cal.clearStemFraction > 0 && targetSize
-      ? clearStemAt(cal.clearStemFraction, targetSize.crownBase / Math.max(0.1, targetSize.height), sp.crownBase / Math.max(0.1, sp.height))
+      ? forkAt(cal, clearStemAt(cal.clearStemFraction, targetSize.crownBase / Math.max(0.1, targetSize.height), sp.crownBase / Math.max(0.1, sp.height)))
       : cal.clearStemFraction,
+    ...(cal.lowFork && targetSize ? { leafFloor: targetSize.crownBase / Math.max(0.1, targetSize.height), leafRim: targetSize.crownRadius / Math.max(0.1, targetSize.height) } : {}),
     // The planned release curve already moves the fork through the crown.
     // Applying the juvenile trait offset again pulls it down toward the root.
     crownBreakFrac: cal.leaderReleaseHeight && cal.scaffoldLeaderRise && cal.scaffoldPlanForks
@@ -2197,6 +2307,9 @@ export function speciesToCambiumDna(sp: TreeSpecies, targetSize?: TreeSize, stan
     ethyleneSensitivity: cal.ethyleneSensitivity + (traitCtx.ethyleneSensitivity - traitBase.ethyleneSensitivity),
     thigmoThickening: cal.thigmoThickening + (traitCtx.thigmoThickening - traitBase.thigmoThickening),
   });
+  return dna.bushShoots && !trunk && targetSize && targetSize.crownBase < BUSH_BASE * targetSize.height
+    ? clampDna({ ...dna, ...bushGenes(dna, targetSize) })
+    : dna;
 }
 
 // ---------------------------------------------------------------------------

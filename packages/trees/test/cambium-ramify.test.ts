@@ -115,6 +115,29 @@ function swings(t: GrownTree): number {
   return at.length;
 }
 
+/** Where wood comes to head more than 110 degrees off a heading it had within a fifth of the tree's height before, over forks as well, however little it turned at each. (Hanging strands left out.) */
+function curls(t: GrownTree): number {
+  const { s, way } = wood(t), H = t.size.height, off = (i: number): boolean => i >= 0 && s.parent[i] >= 0 && s.order[i] > 0, curled = new Uint8Array(s.count);
+  // (Each heading is taken over a thirtieth of the height.)
+  const from = Int32Array.from({ length: s.count }, (_, i) => {
+    let a = i, L = 0;
+    for (; off(a) && L < 0.03 * H; a = s.parent[a]) L += Math.hypot(...way(s.parent[a], a));
+    return L < 0.03 * H ? -1 : a;
+  });
+  let count = 0;
+  for (let i = 0; i < s.count; i++) {
+    if (!off(i) || from[i] < 0 || s.radius[i] < 0.0003 * H) continue;
+    const now = way(from[i], i);
+    if (s.radius[i] < 0.02 && now[1] < -0.6 * Math.hypot(...now)) continue;
+    for (let a = from[i], L = 0; off(a) && L < 0.17 * H && !curled[i]; a = s.parent[a]) {
+      if (from[a] >= 0 && deg(way(from[a], a), now) > 110) curled[i] = 1;
+      L += Math.hypot(...way(s.parent[a], a));
+    }
+    count += curled[i] && !curled[s.parent[i]] ? 1 : 0;
+  }
+  return count;
+}
+
 /** Of the wood under 6 cm across, the share that falls more steeply than 30 degrees; and how many branches do that over more than 1.2 m with nothing on them. */
 function falls(t: GrownTree) {
   const { s, bears, kids, way } = wood(t), runsOn = (i: number): boolean => kids[i].length === 1 && bears[i] === bears[kids[i][0]];
@@ -183,6 +206,25 @@ test("no thick limb folds back on itself, and few swing back", () => {
     assert.ok(was >= 2 && now === 0, `${name}: ${now} folds over 100 degrees, ${was} as grown`);
     const back = swings(grown(name)), left = swings(laid(name));
     assert.ok(back > 20 && left < 0.25 * back, `${name}: ${left} branches swing back, ${back} as grown`);
+  }
+});
+
+test("no branch curls back on the way its wood came, a little more at each fork", () => {
+  // (Each branch leaned the way of the short piece it left, so one on another on a third had turned right round: 32 places
+  // on the stone pine, 8 on the beech, 15 on the live oak. A gum's nodding shoots were kept as they grew, 6 of them curled,
+  // and so were the wires a perfected willow's new strands come by, which wander before they fall: 78.)
+  for (const [name, ideal, most] of [["Stone pine", 0, 10], ["Beech", 0, 3], ["Coast live oak", 0, 8], ["Eucalyptus", 1, 2], ["Weeping willow", 1, 45]] as const) {
+    const now = curls(both(name, ideal).laid), was = curls(both(name, ideal).grown);
+    assert.ok(now <= most, `${name}${ideal ? ", perfected" : ""}: ${now} branches curl back, ${was} as grown`);
+  }
+});
+
+test("nor on a tree whose limbs lose their leaders, whose branches get their corners once they are laid", () => {
+  // (Laid with as much room to turn as any other tree's, 13 to 16 of them had curled back on each of these.)
+  const oak = species("Coast live oak");
+  for (const seed of [11, 23, 42]) {
+    const { tree, dna } = cambiumTreeAsGrown(oak, sizeOf("Coast live oak"), seed, undefined, { ideal: 0 }), now = curls(ramify(tree, dna, seed));
+    assert.ok(now <= 8, `Coast live oak, seed ${seed}: ${now} branches curl back`);
   }
 });
 
@@ -352,9 +394,9 @@ test("a tree's stem and a conifer's boughs stand as they grew", () => {
   }
   const boughs = ({ skeleton: s }: GrownTree) => Array.from(s.parent).filter((p, i) => p >= 0 && s.order[i] === 1 && s.order[p] === 0).length;
   assert.equal(boughs(laid("Spruce")), boughs(grown("Spruce")));
-  // (Those the perfecting put on it too.)
+  // (Those the perfecting put on it too: a few to a whorl, where it had one for every mass of its leaves, over 60.)
   const pine = both("Corsican pine", 1), [was, now] = [boughs(pine.grown), boughs(pine.laid)];
-  assert.ok(was > 60 && now >= was - 3, `a perfected pine has ${now} boughs, ${was} as grown`);
+  assert.ok(was > boughs(both("Corsican pine", 0).grown) && was < 60 && now >= was - 3, `a perfected pine has ${now} boughs, ${was} as grown`);
 });
 
 test("a perfected tree is laid the same way, and a tree is the same every time", () => {
@@ -364,4 +406,45 @@ test("a perfected tree is laid the same way, and a tree is the same every time",
   const a = growCambiumTree(species("Rowan"), sizeOf("Rowan"), SEED), b = laid("Rowan"), { scale, ...sprays } = a.cambium!.twigs, { scale: size, ...rest } = b.cambium!.twigs;
   assert.deepEqual([a.skeleton, sprays, a.clumps], [b.skeleton, rest, b.clumps]);
   assert.ok(scale.some((v, i) => v > 1.05 * size[i]), "its sprays fill the room about them");
+});
+
+/** Off the stem, the wood over a tenth of the trunk thick that points down by over 30 degrees: how far under the highest place on its way out from the stem the worst of it is (of the tree's height). */
+function hangs(t: GrownTree): number {
+  const { s, way } = wood(t), { height, trunkRadius } = t.size, crest = Float64Array.from(s.y);
+  let worst = 0;
+  for (let i = 0; i < s.count; i++) {
+    const p = s.parent[i];
+    if (p < 0 || s.order[i] === 0) continue;
+    crest[i] = Math.max(crest[p], s.y[i]);
+    if (s.radius[i] < 0.1 * trunkRadius) continue;
+    let from = i;
+    for (let L = 0; s.parent[from] >= 0 && L < 0.04 * height; from = s.parent[from]) L += Math.hypot(...way(s.parent[from], from));
+    const [x, y, z] = way(from, i);
+    if (y < -0.5 * Math.hypot(x, y, z)) worst = Math.max(worst, (crest[i] - s.y[i]) / height);
+  }
+  return worst;
+}
+
+/** Trees as a golf course grows them, each with a thick limb that arched over and hung like a walking stick. */
+const CANES: [name: string, size: Parameters<typeof growCambiumTree>[1], seed: number, stand?: Parameters<typeof growCambiumTree>[3]][] = [
+  ["Scots pine", { height: 9.569, crownRadius: 1.652, crownBase: 1.738, trunkRadius: 0.092 }, 3668484328, { enclosure: 0, lopsided: 0, openX: 1, openZ: 0, canopy: 1, gap: 1 }],
+  ["Red oak", { height: 13.551, crownRadius: 4.054, crownBase: 7.423, trunkRadius: 0.176 }, 3673451, { enclosure: 0.689, lopsided: 0.151, openX: 1, openZ: 0, canopy: 1.272, gap: -0.285 }],
+  ["Scots pine", { height: 11.712, crownRadius: 3.201, crownBase: 2.071, trunkRadius: 0.1 }, 3671730927, { enclosure: 0.704, lopsided: 0.133, openX: 1, openZ: 0, canopy: 1.034, gap: -0.183 }],
+  ["Beech", { height: 6.759, crownRadius: 3.015, crownBase: 3.139, trunkRadius: 0.107 }, 2656111442, { enclosure: 0.387, lopsided: 0.333, openX: 1, openZ: 0, canopy: 1.418, gap: -0.209 }],
+];
+
+test("no thick limb of a perfected tree arches over and hangs, unless its species weeps", () => {
+  for (const [name, size, seed, stand] of CANES) {
+    const { tree, dna } = cambiumTreeAsGrown(species(name), size, seed, stand, { ideal: 1 }), was = hangs(ramify(tree, dna, seed)), laid = ramify(tree, dna, seed, true), now = hangs(laid);
+    assert.ok(was > 0.1, `${name}: ${(100 * was).toFixed(1)} % of its height with nothing done about it`);
+    assert.ok(now < 0.05, `${name}: thick wood hangs ${(100 * now).toFixed(1)} % of its height under the top of its limb`);
+    // (Its leaves stay where they are, so the lowest get limbs of their own; and those leave as all others do.)
+    assert.equal(laid.cambium!.twigs.count, tree.cambium!.twigs.count);
+    const { back } = habit(laid);
+    assert.ok(back < 0.02, `${name}: ${(100 * back).toFixed(1)} % of its branches leave backward`);
+  }
+  for (const name of ["Weeping willow", "Silver birch", "Spruce", "European larch"]) {
+    const { tree, dna } = cambiumTreeAsGrown(species(name), sizeOf(name), SEED, undefined, { ideal: 1 });
+    assert.deepEqual(ramify(tree, dna, SEED, true).skeleton, ramify(tree, dna, SEED).skeleton, `${name}: its limbs hang by habit`);
+  }
 });

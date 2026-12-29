@@ -19,6 +19,9 @@ function cuts(face: Face, [a, b, c]: Face): boolean {
   return false;
 }
 
+/** The bark a tree is reviewed by. (Not as it is drawn now: with its lines evened out other limbs would just touch, and the same seed would grow another tree.) */
+const BARK = { ...TIER_SHAPES[0], uneven: true };
+
 export interface PathReview {
   parents: Map<number, number>;
   visible: Set<number>;
@@ -70,7 +73,7 @@ export function reviewGrowth(tree: GrownTree, slots: Int32Array, live?: Map<numb
     wood.add({ tree, from: p, to: j, a, b, r0, r1 });
   }
   if (!flags.length) return review;
-  const { upper } = splitNearWoodPieces([tree], TIER_SHAPES[0]);
+  const { upper } = splitNearWoodPieces([tree], BARK);
   const idx = upper.index, n = upper.vertexNodes;
   if (!n) throw new Error("Path review needs near-wood vertex provenance");
   const { position: { array: pos }, aRadial: { array: rad } } = upper.attributes;

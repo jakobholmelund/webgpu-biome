@@ -1,4 +1,4 @@
-// A limb that loses its leaders (the gene `leaderLoss`, off in every species yet): it turns where one died and the turn is
+// A limb that loses its leaders (the gene `leaderLoss`, used by Hawthorn, Holm oak and Coast live oak): it turns where one died and the turn is
 // still there when the tree is finished, in the perfected mode too; no branch curls; and the leaves are as many as they were.
 //
 //   node --test test/cambium-leader-loss.test.ts

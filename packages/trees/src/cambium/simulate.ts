@@ -18,7 +18,7 @@ import { reduceInnerShoots, spreadShoots } from "./spread.ts";
 import { MAX_RECRUITS, competeForLight, recruitCrown, shootTargets } from "./recruit.ts";
 import { hitsObstacle, type Point, separation, WoodIndex, sharedCollar } from "./clearance.ts";
 import { advanceLateral, liveFamilies } from "./laterals.ts";
-import { type ScaffoldNode, hasSpireTop, planScaffold } from "./scaffold.ts";
+import { type ScaffoldNode, hasSpireTop, leavesFrom, planScaffold } from "./scaffold.ts";
 import { CAMBIUM_SUN_CARDINALS, type CambiumLightVolume, type EnvironmentObstacle, SkyGrid } from "./sky.ts";
 import { growPalm } from "../palm.ts";
 import { Random, hashSeed } from "../random.ts";
@@ -276,6 +276,8 @@ export interface SimulateTreeOptions {
     installed?: Int32Array;
   }) => void;
   years?: number;
+  /** The years a tree of its size is grown for, where `years` shows it at fewer. Its plan is laid out over these; its genes' own where not given. */
+  life?: number;
   origin?: readonly [number, number, number];
   stand?: Stand;
   /** How the ground rises under the tree (`slopeOf`); level where there is none. */
@@ -301,6 +303,8 @@ export interface GroveMemberSpec {
   z: number;
   y?: number;
   years?: number;
+  /** As `SimulateTreeOptions.life`. */
+  life?: number;
   /** The crown base asked for, as a share of the tree's height (where a weeping crown's curtain ends). */
   hem?: number;
 }
@@ -326,6 +330,7 @@ export class TreeArena {
   private standEnclosed = false;
   slope?: Slope;
   private answers?: ReadonlyMap<number, LimbAnswer>;
+  private life?: number;
   private activeLeanRad = 0;
   private scaffoldForkDistance = 0;
   private scaffoldSideBranching = 0;
@@ -486,6 +491,7 @@ export class TreeArena {
     standEnclosed = false,
     slope?: Slope,
     answers?: ReadonlyMap<number, LimbAnswer>,
+    life?: number,
   ) {
     this.dna = dna;
     this.scaffoldForkDistance = (dna.scaffoldForkRun ?? 0) * dna.matureHeight;
@@ -502,6 +508,7 @@ export class TreeArena {
     this.standEnclosed = standEnclosed;
     this.slope = slope;
     this.answers = answers;
+    this.life = life;
     this.liveNodes = new Int32Array(maxNodes);
     this.activeNodes = new Int32Array(maxNodes);
 
@@ -602,6 +609,7 @@ export class TreeArena {
     standEnclosed = false,
     slope?: Slope,
     answers?: ReadonlyMap<number, LimbAnswer>,
+    life?: number,
   ): void {
     const prevCount = this.count;
     if (prevCount > 0) {
@@ -622,6 +630,7 @@ export class TreeArena {
     this.standEnclosed = standEnclosed;
     this.slope = slope;
     this.answers = answers;
+    this.life = life;
     this.dna = dna;
     this.scaffoldForkDistance = (dna.scaffoldForkRun ?? 0) * dna.matureHeight;
     this.scaffoldDaughterRise = dna.scaffoldDaughterRise ?? 0;
@@ -697,7 +706,7 @@ export class TreeArena {
     if ((multiStem === 1 || allowMultiPlan) && wantsPlan && Number.isFinite(dna.scaffoldPlanForks ?? 0)) {
       const lean = Math.sin(this.activeLeanRad);
       const planStems = shrubPlan ? clamp(dna.basalStems >= 2 ? Math.round(dna.basalStems) : multiStem, 2, dna.stoolShoots ? 16 : 6) : multiStem;
-      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes, planStems, this.totalYears, this.answers);
+      const nodes = planScaffold(dna, this.seed, this.singleStemClearY, lean * this.leanCos, lean * this.leanSin, this.maxNodes, planStems, this.totalYears, this.answers, this.life && Math.max(this.life, this.totalYears));
       if (nodes.length < this.maxNodes) {
         const installed = new Int32Array(nodes.length).fill(-1);
         installed[0] = root;
@@ -3567,6 +3576,11 @@ export class TreeArena {
         this.budAlive[bi] = 0;
         continue;
       }
+      // Nor from a limb that is to be bare up to where the leaves begin.
+      if (dna.leafFloor && ordArr[nd] > 0 && firstChild[nd] !== -1 && py[nd] - origY < leavesFrom(dna, this.seed, px[nd] - this.origin[0], pz[nd] - this.origin[2]) * dna.matureHeight) {
+        this.budAlive[bi] = 0;
+        continue;
+      }
       const inScaffold =
         ordArr[nd] === 0 &&
         !isWhorledPhyllo &&
@@ -5878,6 +5892,8 @@ function extractCambiumTree(
     const isBrachySpur =
       !isYoungLateral && enableBrachy && !isTip && skO[j] >= 1 && skO[j] <= 4 && (skO[j] >= 2 || !hasLateralChild[j]) && wAge[j] >= 1 && wAge[j] <= brachyYears && sky >= brachySkyMin && effReachScale > (lobeDens > 0 ? 0.18 : 0.26);
     if (!isTip && !isYoungLateral && !isBrachySpur) continue;
+    // (Limbs that are bare up to where the leaves begin have no spurs on their old wood just over it either.)
+    if (dna.leafFloor && skY[j] < (leavesFrom(dna, arena.seed, skX[j], skZ[j]) + (isTip ? 0 : 0.05)) * maxSkY) continue;
     let effMinSky = isBrachySpur ? brachySkyMin : minSkyCut;
     if (dna.undersideLift >= 0.55 && (dna.clearStemFraction ?? 0) >= 0.16 && dna.basitony < 0.35 && skY[j] < 0.72 * (dna.clearStemFraction ?? 0) * maxSkY) {
       continue;
@@ -6182,7 +6198,8 @@ function extractCambiumTree(
         : 0;
     const effPlumb = Math.max(plumb, hangPlumb);
     const dyAdj = isLeaderTip
-      ? Math.max(0.75, twDy + pitch)
+      // (The end of a leader that nods bears its sprays on along itself.)
+      ? dna.leaderNod && twDy < 0.75 ? twDy : Math.max(0.75, twDy + pitch)
       : isCurtainTwig || hang > 0.45
         ? hang > 0.50
           ? Math.min(-0.12, twDy * 0.45 + pitch)
@@ -6495,10 +6512,10 @@ export function simulateCambiumTree(dna: CambiumDna, seed: number, options?: Sim
   const standEnclosed = Boolean(options?.stand && options.stand.canopy >= 0.45);
   let arena: TreeArena;
   if (sharedSingleArena) {
-    sharedSingleArena.reset(dna, seed, origin, years, clearY, reqFoot, standEnclosed, slope, options?.answers);
+    sharedSingleArena.reset(dna, seed, origin, years, clearY, reqFoot, standEnclosed, slope, options?.answers, options?.life);
     arena = sharedSingleArena;
   } else {
-    arena = new TreeArena(dna, seed, origin, years, 9600, clearY, reqFoot, standEnclosed, slope, options?.answers);
+    arena = new TreeArena(dna, seed, origin, years, 9600, clearY, reqFoot, standEnclosed, slope, options?.answers, options?.life);
     sharedSingleArena = arena;
   }
   arena.forecast = options?.forecast;
@@ -6600,7 +6617,7 @@ export function simulateCambiumGrove(
 
   const arenas = specs.map((sp) => {
     const yrs = Math.max(1, Math.round(sp.years ?? sp.dna.matureYears));
-    return new TreeArena(sp.dna, sp.seed, [sp.x, sp.y ?? 0, sp.z], yrs, 9600);
+    return new TreeArena(sp.dna, sp.seed, [sp.x, sp.y ?? 0, sp.z], yrs, 9600, 0, undefined, false, undefined, undefined, sp.life);
   });
 
   // Keep the previous light bake fixed. Reserve wood in stable tree and

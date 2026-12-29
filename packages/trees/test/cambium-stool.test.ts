@@ -38,7 +38,7 @@ test("a tree of one stem is no stool, whatever the gene says", () => {
 });
 
 test("stooled shrubs are domes of many stems, clothed low, not boxes", () => {
-  for (const [name, height, radius, stems] of [["Grey willow", 3.6, 2.9, 9], ["Grey willow", 1.8, 1.5, 9], ["Elder", 4.5, 3.2, 7], ["Gorse", 1.6, 1.16, 8], ["Scotch broom", 1.8, 0.95, 8]] as const) {
+  for (const [name, height, radius, stems] of [["Grey willow", 3.6, 2.9, 9], ["Grey willow", 1.8, 1.5, 9], ["Elder", 4.5, 3.2, 7], ["Gorse", 1.6, 1.16, 8], ["Scotch broom", 1.8, 0.95, 8], ["Shrub", 2.4, 1.6, 9], ["Sea buckthorn", 3.2, 2, 8], ["Blackthorn", 3.2, 2, 8]] as const) {
     const t = grown(name, height, radius, 3), sk = t.skeleton, size = grownSizeOf(t), at = `${name} ${height} m`;
     let foot = 0;
     for (let i = 0; i < sk.count; i++) {
@@ -52,6 +52,28 @@ test("stooled shrubs are domes of many stems, clothed low, not boxes", () => {
     const { reach, sides } = outline(t, height, 8), most = Math.max(...reach);
     assert.ok(reach[7] < 0.8 * most, `${at}: its top is ${(reach[7] / most).toFixed(2)} as wide as its middle`);
     assert.ok(sides[2] >= 6 && sides[4] >= 7, `${at}: leaves on ${sides} of 8 bearings`);
+  }
+});
+
+test("a bush's stems thin without a step, and have no knuckles", () => {
+  for (const s of ALL_SPECIES.filter((s) => s.architecture === "shrub")) for (const seed of [7, 11, 23]) {
+    const sk = grown(s.name, s.height, s.crownRadius, seed).skeleton, foot = new Float64Array(sk.count), next = new Float64Array(sk.count);
+    const way = (a: number, b: number) => [sk.x[b] - sk.x[a], sk.y[b] - sk.y[a], sk.z[b] - sk.z[a]];
+    let steps = 0, knuckles = 0, thick = 0;
+    for (let i = 0; i < sk.count; i++) {
+      const p = sk.parent[i], g = p < 0 ? -1 : sk.parent[p];
+      foot[i] = p < 0 ? sk.radius[i] : foot[p];
+      if (p >= 0) next[p] += sk.radius[i] ** 2;
+      if (g < 0 || sk.radius[p] < 0.35 * foot[p]) continue;
+      const a = way(g, p), b = way(p, i), la = Math.hypot(...a), lb = Math.hypot(...b);
+      if (Math.min(la, lb) < sk.radius[p] && sk.radius[i] > 0.8 * sk.radius[p] && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.64 * la * lb) knuckles++;
+    }
+    for (let i = 0; i < sk.count; i++) if (next[i] && sk.radius[i] > 0.45 * foot[i]) {
+      thick++;
+      if (next[i] < 0.33 * sk.radius[i] ** 2) steps++;
+    }
+    assert.ok(steps <= 2, `${s.name} ${seed}: at ${steps} of ${thick} places a stem ends as a stump, with a third of its wood going on from it`);
+    assert.equal(knuckles, 0, `${s.name} ${seed}: ${knuckles} knuckles`);
   }
 });
 

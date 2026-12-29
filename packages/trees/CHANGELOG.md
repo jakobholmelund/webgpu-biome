@@ -2,6 +2,23 @@
 
 Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5.4.
 
+## Unreleased
+
+### Changed
+
+- Trees that Cambium grows have other wood, and in many species other crowns. A tree cooked or stored before looks as it did until it is grown again.
+- Branches leave the wood that bears them the way real ones do. A branch no longer turns back on its way, curls round, or thins at once to a third where it leaves; a shrub's stems no longer end as stumps; a thick limb no longer arches over and hangs like a walking stick, unless its species weeps.
+- Species that branched wrongly are put right: coast live oak and holm oak (few heavy limbs that lose their leaders), hawthorn, sea buckthorn and `Shrub` (several stems from the ground), aspen, black alder and sweetgum (one leader up to the top with light limbs), eucalyptus, western red cedar and western hemlock (limbs that leave singly, a nodding top), and the perfected eastern white, Corsican and Canary Island pines.
+- Pacific madrone and bigleaf maple fork low into heavy limbs that carry their leaves in clumps, with air between them. Their own size is wider and on a thicker trunk.
+- A stem thins on its way up as measured ones do, for Scots pine, Norway spruce and silver birch. At 1.3 m it is as thick as asked for.
+- A tree much smaller than its species grows to a tree of its age: years follow from its height.
+- A hawthorn asked for with leaves from the ground is a bush on several stems. It was a small tree on a bare trunk.
+- Perfected conifers differ from one another: each species keeps its own way of bearing its limbs.
+
+### Added
+
+- Genes `limbScatter`, `leaderNod`, `limbFan`, `lowFork`, `stemTaper`, `limbsBetween`, `leaderLimbs` and `bushShoots`. All are 0 where a code does not have them, and an older code reads as it did.
+
 ## 0.6.0
 
 ### Changed, and may need work in your code

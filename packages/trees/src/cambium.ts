@@ -3,6 +3,7 @@ import { ramify } from "./cambium/ramify.ts";
 import { reviewGrowth, rejectRoute } from "./cambium/pathReview.ts";
 import { separation, WoodIndex, type Point } from "./cambium/clearance.ts";
 import { slenderEnds } from "./cambium/slender.ts";
+import { taperStem } from "./cambium/stemTaper.ts";
 import { capSprays, fillSprays } from "./cambium/sprayFill.ts";
 import { habitAt, leastCrownRadius } from "./age.ts";
 import { FOOT_CUTS, breastHeight, flareHeight, formOf } from "./grow.ts";
@@ -16,7 +17,7 @@ import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, typ
 import { type CambiumDna, clampDna, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
 import { clumpsOfSprays, fromNearest } from "./cambium/clumps.ts";
 import { lobeCount } from "./lobes.ts";
-import { idealGenes, idealRecipe, idealizeCrown } from "./cambium/ideal.ts";
+import { BROAD_ROUNDS, idealGenes, idealRecipe, idealizeCrown, withoutWires } from "./cambium/ideal.ts";
 import { RIM_HANG_LEAST, RIM_HANG_MOST } from "./cambium/scaffold.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { buildTwigPrototypes } from "./cambium/twigs.ts";
@@ -492,7 +493,9 @@ function fitCambiumToGrownTree(
   }
 
   // 3. Subdivide every `order === 0` segment at `FOOT_CUTS` / flare / breast cuts so geometry.ts & foot.ts agree within < 5 mm
-  const cuts = [...(hostFoot ? FOOT_CUTS : [0.25 * hf, 0.65 * hf, 1.5 * hf]), bh].sort((a, b) => a - b);
+  // (Not beside breast height, nor on a bush beside a node of its own: a piece of next to no length bends into a knuckle.)
+  const beside = sim.dna.stoolShoots ? 0.006 * size.height : 1e-5;
+  const cuts = [...(hostFoot ? FOOT_CUTS : [0.25 * hf, 0.65 * hf, 1.5 * hf]).filter((cut) => Math.abs(cut - bh) > beside), bh].sort((a, b) => a - b);
   const subWood: WoodPt[] = [];
   const subMap = new Int32Array(wood.length).fill(-1);
   for (let i = 0; i < wood.length; i++) {
@@ -501,7 +504,7 @@ function fitCambiumToGrownTree(
     if (pIdx >= 0 && pt.order === 0 && subWood[pIdx].order === 0 && pt.y > subWood[pIdx].y + 1e-5) {
       const start = subWood[pIdx];
       for (const cut of cuts) {
-        if (cut <= start.y + 1e-5 || cut >= pt.y - 1e-5) continue;
+        if (cut <= start.y + beside || cut >= pt.y - beside) continue;
         const t = (cut - start.y) / (pt.y - start.y);
         const upright = options.singleStem && cut <= singleClearY;
         subWood.push({
@@ -1371,22 +1374,23 @@ export function growCambiumGrove(
     };
     const target = cambiumSpecimenSize(m.species, rawSize);
     const sp = habitAt(m.species, target);
-    const compiled = speciesToCambiumDna(m.species, target);
+    const compiled = speciesToCambiumDna(m.species, target, undefined, hasHostFoot(m));
     const own = m.dna ? clampDna({ ...compiled, ...m.dna }) : compiled;
     const frac = clamp(target.height / Math.max(0.5, m.species.height), 0.12, 1.3);
-    const years = m.years ?? Math.round(clamp(5 + (own.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
+    const life = Math.round(clamp(5 + (own.matureYears - 5) * Math.pow(frac, 0.72), 5, 42)), years = m.years ?? life;
     // (Its size is the one it would have alone. What its neighbours take from it is the grove's doing.)
-    const dna = m.naturalSize ? own : crownAsAsked(own, m.seed, target, { years, windBias: options.windBias }).dna;
-    return { m, target, sp, dna, years };
+    const dna = m.naturalSize ? own : crownAsAsked(own, m.seed, target, { years, life, windBias: options.windBias }).dna;
+    return { m, target, sp, dna, years, life };
   });
 
-  const groveSpecs: GroveMemberSpec[] = prep.map(({ m, dna, years, target }) => ({
+  const groveSpecs: GroveMemberSpec[] = prep.map(({ m, dna, years, life, target }) => ({
     dna,
     seed: m.seed,
     x: m.x,
     z: m.z,
     y: m.y ?? 0,
     years,
+    life,
     // (As for a tree alone: the crown's width was fitted on a tree with its curtain at this hem.)
     hem: m.naturalSize ? undefined : target.crownBase / Math.max(0.1, target.height),
   }));
@@ -1411,7 +1415,7 @@ export function growCambiumGrove(
       dna: prep[idx].dna,
       clearHeight: target.crownBase,
     });
-    const { dna } = prep[idx], tree = fullSprays(ramify(m.naturalSize ? { ...fitted, size: target } : fitted, dna, m.seed), dna);
+    const tree = finishCambiumTree({ tree: m.naturalSize ? { ...fitted, size: target } : fitted, dna: prep[idx].dna, drawn: false }, m.seed);
     return m.targetWoodNodes === undefined ? tree : pruneCambiumTree(tree, m.targetWoodNodes);
   });
 }
@@ -1473,7 +1477,7 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
   const genes = idealGenes(dna, k), tree = fullSprays(matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...genes } }), { ...dna, ...genes });
   const native = tree.cambium;
   if (!native?.twigs.count) return tree;
-  const { count: old, x, y, z } = tree.skeleton, was = [x.slice(), y.slice(), z.slice()], { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, recipe, k, slopeOf(stand));
+  const { count: old, x, y, z } = tree.skeleton, was = [x.slice(), y.slice(), z.slice()], { twigs, from } = idealizeCrown(tree.skeleton, native.twigs, tree.size.height, tree.size.crownBase, seed, dna.lowFork || dna.limbsBetween ? { ...recipe, widest: tree.size.crownRadius } : recipe, k, slopeOf(stand));
   // (A new node has the state and the light of the wood it grew from.)
   const sun = new Float32Array(4 * (old + from.length));
   sun.set(native.nodeSunVis4.subarray(0, 4 * old));
@@ -1498,8 +1502,13 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
   for (const j of twigs.nodeIndex) keep[j] = 1;
   for (let i = sk.count - 1; i >= 0; i--) if (sk.parent[i] >= 0 && (keep[i] ||= sk.order[i] ? 0 : 1)) keep[sk.parent[i]] = 1;
   for (let i = 0; i < sk.count; i++) if (sk.parent[i] < 0) keep[i] = 1;
-  return keepWood(drawn, keep);
+  const clean = keepWood(drawn, keep);
+  // (Which of a pine's sprays hang on wires is judged before it gets limbs of its own for the lowest: those are thin at first, and would pass for wires.)
+  return recipe.pads || recipe.borne ? withoutWires(clean, k, (t) => ramify(t, { ...dna, ...genes }, seed), recipe.borne ? BROAD_ROUNDS : undefined) : clean;
 }
+
+/** Whether a host draws the tree's foot and counts on its stems. */
+const hasHostFoot = (options: Pick<CambiumGrowthOptions, "singleStem" | "footStems">): boolean => Boolean(options.singleStem) || options.footStems !== undefined;
 
 /**
  * A tree as its growth and the fit to its size leave it, and the genes it grew by: its limbs and its leaves are where
@@ -1514,19 +1523,21 @@ export function cambiumTreeAsGrown(
   options: CambiumGrowthOptions = {},
 ): { tree: GrownTree; dna: CambiumDna; drawn: boolean } {
   const k = clamp(options.ideal ?? 0, 0, 1);
-  const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), levelStand(stand)), ...options.dna });
+  const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), levelStand(stand), hasHostFoot(options)), ...options.dna });
   return k > 0
     ? { tree: idealTree(species, size, seed, stand, options, dna, k), dna: { ...dna, ...idealGenes(dna, k) }, drawn: Boolean(idealRecipe(dna)) }
     : { tree: matureCambiumTree(species, size, seed, stand, options), dna, drawn: false };
 }
 
 /**
- * A tree from `cambiumTreeAsGrown` finished: its wood laid between its limbs and its leaves, and its sprays at their full
- * size. What moves limbs or leaves (a fit to a survey) comes before this, so that the wood is laid where they end up.
+ * A tree from `cambiumTreeAsGrown` finished: its wood laid between its limbs and its leaves, its sprays at their full
+ * size, and its stem thinned as a measured one's. What moves limbs or leaves (a fit to a survey) comes before this, so that
+ * the wood is laid where they end up.
  */
 export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiumTreeAsGrown>, seed: number): GrownTree {
-  const laid = ramify(tree, dna, seed);
-  return drawn ? laid : fullSprays(laid, dna);
+  // (A natural tree of a species that has an ideal keeps the limbs that arch over as it grew them.)
+  const laid = ramify(tree, dna, seed, drawn || !idealRecipe(dna));
+  return taperStem(drawn ? laid : fullSprays(laid, dna), dna);
 }
 
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */
@@ -1617,6 +1628,13 @@ const HUNG_LIMBS_FROM_DEG = 97;
 const SPREAD_FIT_LEAST = 0.06;
 
 /**
+ * The most of its genes' width a crown is planned at, and a tree that is a bush (`bushShoots`). A stool is drawn in by up
+ * to a third for the leaves past its shoots (`planStool`), and the genes' width is a tree's: at 3 a thorn bush three
+ * times as wide as it is tall came out a quarter too narrow.
+ */
+const SPREAD_FIT_MOST = 3, BUSH_FIT_MOST = 5;
+
+/**
  * How far under the crown base asked for a crown's lowest leaves may hang before its stem is cleared for it, and how
  * much higher than its genes say it may then fork, in shares of the tree's height.
  */
@@ -1646,6 +1664,7 @@ function crownAsAsked<D extends CambiumDna>(dna: D, seed: number, target: TreeSi
   })[0].position.filter((_, i) => i % 3 === 2));
   const whorled = (dna.crownEnvelope ?? 0) >= 0.35;
   const hung = !whorled && dna.lowerLimbAngleDeg > HUNG_LIMBS_FROM_DEG;
+  const spreadMost = dna.bushShoots && dna.stoolShoots ? BUSH_FIT_MOST : SPREAD_FIT_MOST;
   let nearest = dna, least = Infinity, best: CambiumTree | undefined, spread = 1, clear = dna.clearStemFraction ?? 0, before = 0;
   let hang = 0, hungBefore = 0, highBefore = 0, lowBefore = -1;
   // (Leaves stand a little over the wood that carries them: 0.03 of a tree's height.)
@@ -1663,7 +1682,7 @@ function crownAsAsked<D extends CambiumDna>(dna: D, seed: number, target: TreeSi
     if (Math.max(...off) <= 1 || (got.reach === before && (!hung || got.leaves === lowBefore))) break;
     before = got.reach;
     lowBefore = got.leaves;
-    spread = clamp(spread / wide, SPREAD_FIT_LEAST, 3);
+    spread = clamp(spread / wide, SPREAD_FIT_LEAST, spreadMost);
     clear = clamp(clear - high, 0.02, 0.6);
     if (!hung) continue;
     // How far the lowest leaves moved for the last change of the rim, where there was one; else what a rim's leaves,
@@ -1688,8 +1707,10 @@ function crownAsAsked<D extends CambiumDna>(dna: D, seed: number, target: TreeSi
     const low = last.under > LEAVES_UNDER_MOST;
     if (!low && Math.abs(last.wide - 1) <= WIDE_OFF_MOST) break;
     const { boleFloor } = trial;
-    trial = { ...trial, spreadFit: clamp((trial.spreadFit ?? 1) / last.wide, SPREAD_FIT_LEAST, 3) };
-    if (low && boleFloor === undefined) trial.boleFloor = Math.max(0, asked - 0.03);
+    trial = { ...trial, spreadFit: clamp((trial.spreadFit ?? 1) / last.wide, SPREAD_FIT_LEAST, spreadMost) };
+    // (A trunk that forks low keeps its fork: its leaves begin higher up its limbs.)
+    if (low && dna.lowFork) trial.leafFloor = Math.min(0.75, asked + 0.15, (trial.leafFloor ?? asked) + last.under);
+    else if (low && boleFloor === undefined) trial.boleFloor = Math.max(0, asked - 0.03);
     else if (low) {
       trial.boleFloor = Math.min(0.7, asked + 0.15, boleFloor! + last.under);
       trial.clearStemFraction = Math.min(forkMost, Math.max(trial.clearStemFraction ?? 0, dna.crownBreakFrac) + last.under);
@@ -1714,7 +1735,7 @@ function matureCambiumTree(
     return growPalm(species, target, seed, undefined, false, options.singleStem, options.footStems !== undefined);
   }
   const sp = habitAt(species, target);
-  const compiled = speciesToCambiumDna(species, target, stand);
+  const compiled = speciesToCambiumDna(species, target, stand, hasHostFoot(options));
   let dna = options.dna ? clampDna({ ...compiled, ...options.dna }) : compiled;
   const singleStem = Boolean(options.singleStem) && sp.architecture !== "shrub";
   const form = formOf(sp, seed, stand);
@@ -1730,11 +1751,14 @@ function matureCambiumTree(
         ? dnaStems
         : sp.architecture === "shrub"
           ? Math.max(2, Math.min(12, Math.round(sp.stems ?? 5)))
-          : form.clump && form.stems >= 2
-            ? Math.max(2, Math.min(4, form.stems))
-            : undefined;
+          : dna.stoolShoots && dna.basalStems >= 2
+            ? dna.basalStems
+            : form.clump && form.stems >= 2
+              ? Math.max(2, Math.min(4, form.stems))
+              : undefined;
   const frac = clamp(target.height / Math.max(0.5, species.height), 0.12, 1.3);
-  const years = options.years ?? Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42));
+  // (Asked for at fewer years than its size has, it is shown part of the way: its plan is still that of its whole life.)
+  const life = Math.round(clamp(5 + (dna.matureYears - 5) * Math.pow(frac, 0.72), 5, 42)), years = options.years ?? life;
   // (The tree its size was found with, to be taken the first time it is asked for as it stands.)
   let found: CambiumTree | undefined, answers: Map<number, LimbAnswer> | undefined;
   const grow = (
@@ -1746,6 +1770,7 @@ function matureCambiumTree(
     found = undefined;
     const sim = grown ?? simulateCambiumTree(dna, seed, {
       years,
+      life,
       forecast,
       onGrowthYear: observe,
       stand,
@@ -1772,7 +1797,7 @@ function matureCambiumTree(
     });
     return options.naturalSize ? { ...fitted, size: target } : fitted;
   };
-  const ways = { years, stand, windBias: options.windBias, singleStem, footStems: reqStems };
+  const ways = { years, life, stand, windBias: options.windBias, singleStem, footStems: reqStems };
   if (!options.naturalSize) ({ dna, sim: found } = crownAsAsked(dna, seed, target, ways));
   if (slope) {
     // (On a slope a tree has the genes it has on level ground. It is grown there once to see what light each of its limbs

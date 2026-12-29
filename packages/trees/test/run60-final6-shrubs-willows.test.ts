@@ -11,12 +11,12 @@ import { buildTwigPrototypesLod } from "../src/cambium/twigs.ts";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(HERE, "..");
 
-test("Run 60: GENE_SCHEMA strictly 122 loci, zero twigForm in simulate.ts, zero species-name branches", () => {
+test("Run 60: GENE_SCHEMA strictly 131 loci, zero twigForm in simulate.ts, zero species-name branches", () => {
   const dnaSrc = fs.readFileSync(path.join(PKG, "src/cambium/dna.ts"), "utf8");
   const schemaMatch = dnaSrc.match(/const GENE_SCHEMA = \[([\s\S]*?)\] as const/);
   assert.ok(schemaMatch, "GENE_SCHEMA missing");
   const keys = [...schemaMatch[1].matchAll(/\bkey:\s*"([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(keys.length, 122, `Expected 122 GENE_SCHEMA loci, got ${keys.length}`);
+  assert.equal(keys.length, 131, `Expected 131 GENE_SCHEMA loci, got ${keys.length}`);
 
   const simSrc = fs.readFileSync(path.join(PKG, "src/cambium/simulate.ts"), "utf8");
   assert.equal(/twigForm/.test(simSrc), false, "simulate.ts must not reference twigForm");

@@ -14,6 +14,10 @@ const SLENDER_REACH = 17;
 const SLENDER_REACH_PLANNED = 7;
 const SLENDER_TIP = 0.002;
 
+/** The most the radius of wood may be (m) with so much of it beyond, to a tip so thick. */
+export const slenderMost = (reach: number, tip: number, planned: boolean): number =>
+  Math.max(SLENDER_TIP, tip) + 0.5 * (reach / (planned ? SLENDER_REACH_PLANNED : SLENDER_REACH)) ** 1.5;
+
 /**
  * No wood thicker than its reach allows. A run of wood is thinned evenly along its length (`taperRuns`), and the last
  * metre of one in five branches came out three to six times too thick for what it still had to carry: 3 cm of wood two
@@ -32,6 +36,6 @@ export function slenderEnds(sk: Skeleton, planned: (i: number) => boolean): void
     if (far > reach[p]) [reach[p], tip[p]] = [far, tip[i]];
   }
   for (let i = 1; i < count; i++) {
-    if (order[i] > 0) radius[i] = Math.min(radius[i], Math.max(SLENDER_TIP, tip[i]) + 0.5 * (reach[i] / (planned(i) ? SLENDER_REACH_PLANNED : SLENDER_REACH)) ** 1.5);
+    if (order[i] > 0) radius[i] = Math.min(radius[i], slenderMost(reach[i], tip[i], planned(i)));
   }
 }

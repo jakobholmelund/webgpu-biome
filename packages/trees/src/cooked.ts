@@ -304,9 +304,10 @@ export function variantShapeKeyOf(args: GrowArgs, lai: number): string {
 
 /**
  * Raised when the meshes of a Cambium tree's wood change, so that a pack with older ones has them built again from its shapes.
- * (2: a limb grows out of the wood it leaves, and the way bark runs over a fork is told in a number its vertices hold.)
+ * (2: a limb grows out of the wood it leaves, and the way bark runs over a fork is told in a number its vertices hold.
+ * 3: only a limb half as thick as the wood it leaves is one surface with it, and the trunk keeps its thickness through a fork.)
  */
-const WOOD_RECIPE = 2;
+const WOOD_RECIPE = 3;
 
 /** Canonical signature for scan options that alter geometry/shoots/close organs. */
 export function scansSigOf(

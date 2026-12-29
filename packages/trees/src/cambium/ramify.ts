@@ -1,4 +1,5 @@
 import type { CambiumNativeData, GrownTree, Skeleton, TreeGrafts } from "../tree.ts";
+import { breastHeight } from "../grow.ts";
 import { hashSeed, Random } from "../random.ts";
 import type { CambiumDna } from "./dna.ts";
 import { slenderEnds } from "./slender.ts";
@@ -30,6 +31,13 @@ const ARM_THIN = 0.06;
 const ANGLE_MOST = 66, ANGLE_LEAST = 38, ANGLE_PRESSED = 14;
 /** How much it costs a branch to leave by others, to go round about, to leave thick wood, and to head back the way that came. */
 const CROWDED = 0.5, ROUND_ABOUT = 0.4, FROM_THICK = 0.35, AGAINST = 2;
+/** No branch turns back on where its wood came from: a turn past this (a cosine) from any heading of that wood, over so much of the tree's height, costs it this much. */
+const TURNS = 0.05, TURNS_OVER = 0.2, TURNS_BACK = 8;
+/**
+ * And so much sooner (a cosine) in a tree whose limbs lose their leaders (`leaderLoss`): its branches get their corners once
+ * they are laid, and those turn them farther. (A bush's hardly curl.)
+ */
+const TURNS_SPARE = 0.45;
 /** How steeply a branch may head down (as a share of its length) before that costs it, and how much; over so much of its way it may go down with what it comes to. */
 const LEVEL = 0.35, FALLS = 5, HANGING = 0.8;
 /**
@@ -68,6 +76,27 @@ const UNBENDS = 4000, UNBENT = 0.02;
 const FOLD = 1.45, FOLD_OVER = 3.6;
 /** An arm swings back that has turned by more than `SWUNG` degrees after this length of it; of one, no more than `RELAID` is laid anew. */
 const SWING = 2.4, SWUNG = 95, RELAID = 7;
+/** One that comes down after it rose arches over: what heads down more steeply than `LEVEL` has turned by so many degrees more. */
+const OVER = 30;
+/**
+ * A limb rises or runs out, and droops at its thin end alone. A branch may come down so far below the highest place on its way
+ * (`DROOPS`, of the tree's height); what goes lower costs it `ARCHES` times more for each height of the tree. And a planned
+ * limb that is `CANE` down and still falls more steeply than `HANGS_DOWN` (as a share of its length) ends where it turned down.
+ */
+const DROOPS = 0.02, ARCHES = 40, CANE = 0.04, HANGS_DOWN = 0.5;
+/**
+ * Leaves that stand lower than the lowest limb get limbs of their own from the stem, where they hung from the limbs over
+ * them: one every `RUNG` of the tree's height, to the place farthest out on its side with no wood within `RUNG_ROOM` of it
+ * (of the height) and no nearer in than `RUNG_OUT` (of the crown's radius). They leave a little nearer to upright than the
+ * species' lower limbs (`RUNG_UP`, degrees), but between the two of `RUNG_ANGLES`.
+ */
+const RUNG = 0.055, RUNG_ROOM = 0.08, RUNG_OUT = 0.35, RUNG_UP = 10, RUNG_ANGLES = [55, 80];
+/** The stem bears those from so far under its lowest leaves on (of its height), the lowest of them, a `STRAY_LEAF` of all, left out, and in pieces this long (m). */
+const RUNG_UNDER = 0.02, STRAY_LEAF = 0.02, RUNG_PIECE = 0.4;
+/** Down there no branch leaves the stem nearer to upright than this (a cosine), but at such a cost: what stands higher has its own place higher up. */
+const RUNG_STEEP = 0.5, UP_THE_STEM = 25;
+/** The turn from one limb to the next round a stem. */
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 /** Places in cubes, to find what is near one. */
 class Near {
@@ -122,17 +151,38 @@ class Wood {
   readonly way: number[] = [];
   /** How far the wood has come to a node from the middle of the tree, seen from above (m); of a stem's, how far that is from there. */
   readonly out: number[] = [];
+  /** The highest place on the way of its wood since the stem; of a stem's, its own. */
+  readonly crest: number[] = [];
   /** The way its wood has come over its last metres (`SWING`), of a limb or a branch. */
   readonly hx: number[] = [];
   readonly hy: number[] = [];
   readonly hz: number[] = [];
   /** What a length is here of what it is on a tall tree (`TALL`). */
   readonly fine: number;
+  /** How far back along it the way of a branch counts for what springs from it (m). */
+  readonly over: number;
+  /** From which turn on (a cosine) it costs a branch to head back on that way. */
+  readonly turns: number;
   /** How far the middle of the tree moves over for each metre up: it runs from the tree's foot through its crown, as the tree leans. */
   readonly overX: number;
   readonly overZ: number;
-  constructor(fine: number, overX: number, overZ: number) {
-    this.fine = fine;
+  /** Whether this is a bush, of stems and no trunk. */
+  readonly bush: boolean;
+  /** How high a stem's thickness is measured (m). */
+  readonly breast: number;
+  readonly height: number;
+  /** How far a branch may come down from the highest place on its way (m). */
+  readonly droops: number;
+  /** Below this the stem bears only what grows for the leaves there (m). */
+  low = -Infinity;
+  constructor(height: number, overX: number, overZ: number, bush: boolean, breast: number, loss: number, droops: number) {
+    this.bush = bush;
+    this.breast = breast;
+    this.height = height;
+    this.droops = droops;
+    this.fine = clamp(height / TALL, FINEST, 1);
+    this.over = TURNS_OVER * height;
+    this.turns = (bush ? 0 : TURNS_SPARE * loss) - TURNS;
     this.overX = overX;
     this.overZ = overZ;
   }
@@ -150,6 +200,7 @@ class Wood {
     this.base.push(laid ? this.base[parent] : i);
     this.way.push(laid ? this.way[parent] + Math.hypot(x - this.x[parent], y - this.y[parent], z - this.z[parent]) : 0);
     this.out.push(parent < 0 || stem ? this.off(x, y, z) : this.out[parent] + this.off(x - this.x[parent], y - this.y[parent], z - this.z[parent]));
+    this.crest.push(parent < 0 || stem ? y : Math.max(y, this.crest[parent]));
     this.wx.push(0); this.wy.push(1); this.wz.push(0);
     if (parent >= 0) {
       this.kids[parent].push(i);
@@ -187,6 +238,15 @@ class Wood {
       for (let c = this.kids[i].length - 1; c >= 0; c--) stack.push(this.kids[i][c]);
     }
     return line;
+  }
+  /** How far a way (a unit one) that leaves at `i` turns from the farthest-off heading of the wood it comes by, over its last `over` metres: a cosine. */
+  turned(i: number, dx: number, dy: number, dz: number, over: number): number {
+    let cos = 1;
+    for (let a = i, L = 0; this.parent[a] >= 0 && !this.stem[a] && L < over; a = this.parent[a]) {
+      cos = Math.min(cos, dx * this.wx[a] + dy * this.wy[a] + dz * this.wz[a]);
+      L += this.long(a);
+    }
+    return cos;
   }
   /** A branch leaves at `j`: there is less room for another by it. */
   leaves(j: number): void {
@@ -226,8 +286,9 @@ class Wood {
    * that others leave there. `only`: an arm of a limb, and where it may leave. `detour`: what a way round costs it.
    */
   from(to: Site, reach: number, angle: number, crownRadius: number, room = CROWDED, only?: (i: number) => boolean, detour = DETOUR): number {
-    const { near, x, y, z, wx, wy, wz, hx, hy, hz, radius, parent, kids, gone, crowd, base, way, out, overX, overZ } = this;
+    const { near, x, y, z, wx, wy, wz, hx, hy, hz, radius, parent, kids, gone, crowd, base, way, out, crest, overX, overZ } = this;
     const c = near.side, r2 = reach * reach, cos = Math.cos((angle * Math.PI) / 180), most = (1 + WINDS) * this.off(to[0], to[1], to[2]) + SPARE * crownRadius;
+    let pick = -1, low = Infinity;
     /** What a branch from a place on `i`'s own length costs: its length, less what it gains by leaning along the wood it leaves. */
     const cost = (i: number, px: number, py: number, pz: number, by: number): number => {
       const dx = to[0] - px, dy = to[1] - py, dz = to[2] - pz, L = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -257,9 +318,16 @@ class Wood {
       }
       // (And it comes from wood that has grown outward, there: none that went out comes back in, or on past the middle, or round it.)
       v += detour * Math.max(0, out[i] - this.off(x[i] - px, y[i] - py, z[i] - pz) + this.off(dx, dy, dz) - most);
-      return only ? v : v * (1 + FROM_THICK * clamp((radius[i] - 0.02) / 0.08, 0, 1));
+      // (Nor does it hang far under the highest place it has come over.)
+      const under = Math.max(py, crest[i]) - to[1] - this.droops;
+      if (under > 0) v *= 1 + (ARCHES * under) / this.height;
+      if (this.stem[i] && py < this.low && lean > RUNG_STEEP) v *= 1 + UP_THE_STEM * (lean - RUNG_STEEP);
+      if (!only) v *= 1 + FROM_THICK * clamp((radius[i] - 0.02) / 0.08, 0, 1);
+      // (And none curls back on where it came from, however little it turns at each fork.)
+      if (v >= low) return v;
+      const turn = this.turns - this.turned(i, dx / L, dy / L, dz / L, this.over - L);
+      return turn > 0 ? v * (1 + TURNS_BACK * turn * Math.min(1, (2 * L) / this.fine)) : v;
     };
-    let pick = -1, low = Infinity;
     const look = (i: number): void => {
       if ((x[i] - to[0]) ** 2 + (y[i] - to[1]) ** 2 + (z[i] - to[2]) ** 2 > r2 || gone[i] || !this.open[i] || (only && !only(i))) return;
       const v = cost(i, x[i], y[i], z[i], crowd[i]);
@@ -341,6 +409,12 @@ const LIGHT = 0.3;
 const HANGS = 0.3;
 /** Wood ends no thicker than this many of its thinnest, however many sprays spring from its end. */
 const ENDS = 2.4;
+/**
+ * A bush's stem thins all the way from breast height to its thinnest at its ends, by what the wood bears at a place and by how
+ * far it reaches on from there, each as a power of its share of what it was there. What it bears counts for as much as it does on
+ * a tree, no more: the rest is thinned along the way, where it makes no step. An end's own reach is some `END_REACH` (m).
+ */
+const FORKS = [0.36, 0.5], THINS = [0.3, 1], END_REACH = 0.3;
 
 /** Places by their coordinates, and nodes that know the one they come from. */
 interface Places {
@@ -363,11 +437,16 @@ function carry(line: ArrayLike<number>, w: Nodes, bears: Float64Array, reach: Fl
   }
 }
 
-/** Wood that falls steeper than this, and thinner than `STRAND_THIN` (m, radius), is a hanging strand, and all on it. */
-const STRAND_FALL = -0.6, STRAND_THIN = 0.02;
+/** A species with curtains longer than this weeps; one with shorter ones (a gum, a white willow) only nods at its shoots' ends. */
+const WEEPS = 0.6;
+/** Wood that falls steeper than this, and thinner than `STRAND_THIN` (m, radius), is a hanging strand, and all on it, if no more than `STRAND_FLAT` (m) of that runs flat. */
+const STRAND_FALL = -0.6, STRAND_THIN = 0.02, STRAND_FLAT = 0.5;
 
-/** The tree with its wood laid anew between the stems, the main limbs and the sprays. The same tree every time. */
-export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTree {
+/**
+ * The tree with its wood laid anew between the stems, the main limbs and the sprays. The same tree every time. `rises`: no
+ * limb of it arches over and hangs, unless its species does by habit.
+ */
+export function ramify(tree: GrownTree, dna: CambiumDna, seed: number, rises = false): GrownTree {
   const native = tree.cambium, planned = native?.planned;
   if (!native || !planned || !native.twigs.count) return tree;
   const s = tree.skeleton, tw = native.twigs, { height, crownRadius } = tree.size;
@@ -375,12 +454,23 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
 
   // What stays: the stems, each strand that hangs, with the place it hangs from, and the plan's limbs, as far as they are limbs:
   // an end of one that carries little is thinner than it grew, and where it is a branch like any other it is laid like one.
-  const strand = new Int32Array(s.count).fill(-1), hangs = dna.curtainOrder <= 4 && dna.curtainLength > 0.2;
-  if (hangs) for (let i = 0; i < s.count; i++) {
-    const p = s.parent[i];
-    if (p < 0 || s.order[i] === 0 || planned[i]) continue;
-    if (strand[p] >= 0) strand[i] = strand[p];
-    else if (s.radius[i] < STRAND_THIN && s.y[i] - s.y[p] < STRAND_FALL * Math.hypot(s.x[i] - s.x[p], s.y[i] - s.y[p], s.z[i] - s.z[p])) strand[i] = i;
+  const strand = new Int32Array(s.count).fill(-1), hangs = dna.curtainOrder <= 4 && dna.curtainLength > WEEPS;
+  if (hangs) {
+    // (How much of the wood from here on does not fall: a wire that dips and runs on is no strand yet.)
+    const flat = new Float64Array(s.count), long = (i: number, p: number): number => Math.hypot(s.x[i] - s.x[p], s.y[i] - s.y[p], s.z[i] - s.z[p]);
+    for (let i = s.count - 1; i > 0; i--) {
+      const p = s.parent[i];
+      if (p < 0) continue;
+      const l = long(i, p);
+      if (s.y[i] - s.y[p] > 0.5 * STRAND_FALL * l) flat[i] += l;
+      flat[p] += flat[i];
+    }
+    for (let i = 0; i < s.count; i++) {
+      const p = s.parent[i];
+      if (p < 0 || s.order[i] === 0 || planned[i]) continue;
+      if (strand[p] >= 0) strand[i] = strand[p];
+      else if (s.radius[i] < STRAND_THIN && s.y[i] - s.y[p] < STRAND_FALL * long(i, p) && flat[i] < STRAND_FLAT) strand[i] = i;
+    }
   }
   const bore = new Float64Array(s.count), went = new Float64Array(s.count);
   for (let k = 0; k < tw.count; k++) { const i = tw.nodeIndex[k]; bore[i]++; went[i] = Math.max(went[i], 0.6 * tw.scale[k]); }
@@ -388,7 +478,8 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
   const dead = (i: number): boolean => tree.nodeState?.[i] === 2 && !bore[i], trunk = (i: number): boolean => s.order[i] === 0 || s.parent[i] < 0;
   const thick = Float32Array.from(s.radius, (r, i) => (trunk(i) || !bore[i] ? r : Math.min(r, stout(went[i], tip), 3.2 * tip * bore[i] ** 0.62)));
   // (A spruce's boughs and their side shoots are its habit. A bush without a plan has its thick wood stay, but no stem that bears nothing.)
-  const boughs = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65, bush = !native.scaffold, least = bush ? 0 : LIMB_LEAST * height;
+  // (A pine with flat pads has no such boughs, though it keeps its leader in a wood.)
+  const boughs = dna.phyllotaxis === "whorled" && dna.apicalDominance >= 0.65 && (!rises || (dna.crownEnvelope ?? 0) > 0), bush = !native.scaffold, least = bush ? 0 : LIMB_LEAST * height;
   const keep = (i: number): boolean => {
     if (dead(i) || (trunk(i) && !bush)) return true;
     return bore[i] > 0 && (trunk(i) || (boughs && s.order[i] <= 2) || (planned[i] > 0 && thick[i] >= least));
@@ -399,11 +490,18 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
   let bare = Infinity;
   for (let i = 1; i < s.count; i++) if (bore[i] && s.order[i] > 0 && s.parent[i] >= 0 && s.order[s.parent[i]] === 0) bare = Math.min(bare, s.y[s.parent[i]]);
   for (let k = 0; k < tw.count; k++) if (s.order[tw.nodeIndex[k]] === 0) bare = Math.min(bare, tw.y[k]);
+  // (Nor does it stay clear where the leaves now stand lower than that: they get limbs from it.)
+  const own = bare, upright = rises && !hangs && !boughs;
+  if (upright) {
+    const leaves = Float32Array.from(tw.y.subarray(0, tw.count)).sort()[Math.floor(STRAY_LEAF * tw.count)] - RUNG_UNDER * height;
+    if (leaves < own - CANE * height) bare = Math.min(own, Math.max(tree.size.crownBase, leaves));
+  }
   const fine = clamp(height / TALL, FINEST, 1), near = REACH * fine;
   // (The middle of the tree goes up through the mean place of its sprays.)
   let mx = 0, my = 0, mz = 0;
   for (let k = 0; k < tw.count; k++) { mx += tw.x[k]; my += tw.y[k]; mz += tw.z[k]; }
-  const wood = new Wood(fine, my > 0 ? mx / my : 0, my > 0 ? mz / my : 0);
+  const wood = new Wood(height, my > 0 ? mx / my : 0, my > 0 ? mz / my : 0, dna.basitony > 0.65, breastHeight(tree.size), loss, upright ? DROOPS * height : Infinity);
+  if (bare < own) wood.low = own;
   layLimbs({ s, thick, angle: dna.branchAngleDeg, crownRadius, hangs, habit: hangs || boughs, bend: loss ? (BEND - GNARLED * crook) * (1 - loss) + CORNERED * loss : BEND - GNARLED * crook }, stays, wood, bare - 1e-3);
 
   // Where wood has to come to: the foot of each spray, and of each strand.
@@ -439,6 +537,7 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
       end[k] = reachOut(wood, j, site[k], 0.002, -1);
     }
   };
+  if (bare < own) rungs(wood, site, crownRadius, clamp(dna.lowerLimbAngleDeg - RUNG_UP, RUNG_ANGLES[0], RUNG_ANGLES[1]), new Random(hashSeed(seed) ^ 0x5d1e88a1), end);
   lay(Array.from({ length: n }, (_, k) => k));
   // A long bare way to a spray that other wood has come near since is given up for a short one from there.
   for (let k = 0; k < n; k++) {
@@ -486,6 +585,30 @@ export function ramify(tree: GrownTree, dna: CambiumDna, seed: number): GrownTre
     uncurl(wood, foot);
   }
   return finish(tree, native, wood, strand, of, foot, tip, loss);
+}
+
+/**
+ * Lays the limbs of the leaves that stand lower than the lowest limb the tree grew (`wood.low`), from the lowest up, round and
+ * round the stem. `angle`: how far from upright they leave it (degrees). `end`: the last node of each, for its site.
+ */
+function rungs(wood: Wood, site: readonly Site[], crownRadius: number, angle: number, rng: Random, end: Int32Array): void {
+  const { x, y, z, height, low } = wood, room = RUNG_ROOM * height, rise = Math.cos((angle * Math.PI) / 180);
+  const stem = Array.from(x.keys()).filter((i) => wood.stem[i] && wood.open[i] && y[i] < low);
+  if (!stem.length) return;
+  let turn = rng.range(0, 2 * Math.PI);
+  for (let foot = site.reduce((a, s) => Math.min(a, s[1]), Infinity); foot < low; foot += RUNG * height, turn += GOLDEN) {
+    let to = -1, most = RUNG_OUT * crownRadius, from = -1, least = Infinity;
+    site.forEach((s, k) => {
+      const out = Math.cos(turn) * (s[0] - wood.overX * s[1]) + Math.sin(turn) * (s[2] - wood.overZ * s[1]);
+      if (s[1] >= foot && s[1] < foot + 1.5 * RUNG * height && out > most && wood.gap(s, room) >= room) [to, most] = [k, out];
+    });
+    if (to < 0) continue;
+    for (const j of stem) {
+      const dy = site[to][1] - y[j], L = Math.hypot(site[to][0] - x[j], dy, site[to][2] - z[j]) || 1e-6, v = L * (1 + 4 * Math.abs(dy / L - rise));
+      if (v < least) [least, from] = [v, j];
+    }
+    end[to] = reachOut(wood, from, site[to], 0.002, -1);
+  }
 }
 
 /**
@@ -756,7 +879,9 @@ function layLimbs(tree: Grown, stays: Uint8Array, wood: Wood, bare: number): voi
     const way: Piece[] = [[wood.x[q], wood.y[q], wood.z[q], 0, -1, true]];
     for (let c = first; c < run.length; c++) {
       const i = run[c], p = s.parent[i], trunk = stem(i), [x, y, z] = way[way.length - 1], dx = s.x[i] - x, dy = s.y[i] - y, dz = s.z[i] - z;
-      const m = trunk ? 1 : Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / (STEP * wood.fine)));
+      // (A stem's own pieces do, but for where it gets limbs it had not.)
+      const piece = trunk ? (Math.max(y, s.y[i]) > bare && Math.min(y, s.y[i]) < wood.low ? RUNG_PIECE : Infinity) : STEP;
+      const m = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / (piece * wood.fine)));
       const r = !trunk && stem(p) ? Math.min(thick[p], 1.15 * thick[i]) : thick[p];
       for (let k = 1; k <= m; k++) {
         const t = k / m;
@@ -765,7 +890,7 @@ function layLimbs(tree: Grown, stays: Uint8Array, wood: Wood, bare: number): voi
     }
     unfold(way, FOLD_OVER * wood.fine, hangs);
     unbend(way, tree.bend);
-    const last = habit ? way.length - 1 : swingsAt(way, wood, q);
+    const swing = habit ? way.length - 1 : swingsAt(way, wood, q), last = Math.min(swing, hangsAt(way, wood, q));
     for (const [x, y, z, r, node, trunk] of way.slice(1, last + 1)) {
       q = wood.add(x, y, z, q, r, node, !trunk || y >= bare, trunk);
       if (node >= 0) at[node] = q;
@@ -773,12 +898,30 @@ function layLimbs(tree: Grown, stays: Uint8Array, wood: Wood, bare: number): voi
     // (What leaves it, and what went on from its end.)
     for (let c = 0; c < run.length && at[run[c]] >= 0; c++) for (const k of kids[run[c]]) {
       if (k !== run[c + 1]) heap.push(k, stem(k) ? 100 + thick[k] : thick[k]);
-      else if (at[k] < 0) {
+      // (What hung goes, and its sprays get other wood.)
+      else if (at[k] < 0 && last === swing) {
         cut.add(k);
         heap.push(k, thick[k]);
       }
     }
   }
+}
+
+/** Where a limb's way (from node `q` of the wood) turns down to hang (`CANE`): the node to end it at, or its end. */
+function hangsAt(way: readonly Piece[], wood: Wood, q: number): number {
+  const end = way.length - 1, rise = (a: number, b: number): number => (way[b][1] - way[a][1]) / (Math.hypot(way[b][0] - way[a][0], way[b][1] - way[a][1], way[b][2] - way[a][2]) || 1);
+  if (wood.droops === Infinity) return end;
+  for (let k = 1, crest = wood.crest[q]; k <= end; k++) {
+    crest = way[k][5] ? way[k][1] : Math.max(crest, way[k][1]);
+    if (crest - way[k][1] <= CANE * wood.height) continue;
+    let a = k;
+    for (let L = 0; a > 0 && L < 0.5 * SWING * wood.fine; a--) L += Math.hypot(way[a][0] - way[a - 1][0], way[a][1] - way[a - 1][1], way[a][2] - way[a - 1][2]);
+    if (rise(a, k) > -HANGS_DOWN) continue;
+    let last = k;
+    while (last > 1 && !way[last][5] && rise(last - 1, last) < -LEVEL) last--;
+    return last;
+  }
+  return end;
 }
 
 /** Where a limb's way (from node `q` of the wood) first swings back on itself, by more than `SWUNG` degrees: the node to end it at, or its end. */
@@ -798,7 +941,7 @@ function swingsAt(way: readonly Piece[], wood: Wood, q: number): number {
       for (let L = on[k]; L < far && wood.parent[j] >= 0 && !wood.stem[wood.parent[j]]; j = wood.parent[j]) L += wood.long(j);
       from = [wood.x[j], wood.y[j], wood.z[j]];
     }
-    const turn = between(way[k][0] - from[0], way[k][1] - from[1], way[k][2] - from[2], way[b][0] - way[k][0], way[b][1] - way[k][1], way[b][2] - way[k][2]);
+    const turn = swung(way[k][0] - from[0], way[k][1] - from[1], way[k][2] - from[2], way[b][0] - way[k][0], way[b][1] - way[k][1], way[b][2] - way[k][2], OVER);
     if (turn > most) [most, at] = [turn, k];
     else if (at >= 0 && turn < SWUNG) break;
   }
@@ -812,8 +955,8 @@ function swingsAt(way: readonly Piece[], wood: Wood, q: number): number {
  */
 function leanOn(tree: Grown, run: readonly number[], wood: Wood, q: number, cut: boolean): number[] | null {
   const { s, thick, angle, crownRadius, hangs, habit } = tree;
-  const near = clamp(6 * wood.radius[q], 0.3 * wood.fine, 1), far = SWING * wood.fine, turned = back(s, run, wood, q, near, near, true);
-  const swung = hangs ? 0 : Math.max(back(s, run, wood, q, far, far), habit ? 0 : back(s, run, wood, q, far, Infinity)), stays = habit || (swung <= SWUNG && !cut) ? [] : null;
+  const near = clamp(6 * wood.radius[q], 0.3 * wood.fine, 1), far = SWING * wood.fine, turned = back(s, run, wood, q, near, near, 0, true);
+  const swung = hangs ? 0 : Math.max(back(s, run, wood, q, far, far, habit ? 0 : OVER), habit ? 0 : back(s, run, wood, q, far, Infinity, OVER)), stays = habit || (swung <= SWUNG && !cut) ? [] : null;
   if (!cut && turned <= clamp(angle + 20, 68, 90) && swung <= SWUNG) return [];
   const slender = thick[run[0]] < ARM_THIN, whole = clamp(12 * thick[run[0]], 0.8 * wood.fine, 2.2), last = run.length - 1;
   const own = new Set<number>(), way: number[] = [];
@@ -838,7 +981,7 @@ function leanOn(tree: Grown, run: readonly number[], wood: Wood, q: number, cut:
       const x = to[0] - wood.x[j], y = to[1] - wood.y[j], z = to[2] - wood.z[j];
       const off = between(x, y, z, wood.wx[j], wood.wy[j], wood.wz[j]), comes = between(x, y, z, dx, dy, dz);
       if (off >= 75 || off >= Math.max(turned, swung) || comes >= (slender ? 70 : 50)) continue;
-      if (!habit && back(s, run, wood, j, far, Infinity) > SWUNG) continue;
+      if (!habit && back(s, run, wood, j, far, Infinity, OVER) > SWUNG) continue;
       const now: number[] = [];
       for (let a = reachOut(wood, j, to, thick[e], e); a !== j; a = wood.parent[a]) now.unshift(a);
       return run.slice(0, c + 1).map((_, k) => now[clamp(Math.round((way[k] / way[c]) * now.length) - 1, 0, now.length - 1)]);
@@ -849,16 +992,21 @@ function leanOn(tree: Grown, run: readonly number[], wood: Wood, q: number, cut:
 
 /**
  * How far an arm has turned from the way its limb comes to `q` over its last `far` metres, over the first `on` of its own
- * (degrees); 0 where the limb has hardly left its stem, but if the stem counts with it.
+ * (degrees, `over` more where it goes over and down); 0 where the limb has hardly left its stem, but if the stem counts with it.
  */
-function back(s: Skeleton, run: readonly number[], wood: Wood, q: number, far: number, on: number, stem = false): number {
+function back(s: Skeleton, run: readonly number[], wood: Wood, q: number, far: number, on: number, over: number, stem = false): number {
   const { x, y, z } = wood;
   const to = (b: number): [number, number, number] => [s.x[run[b]] - x[q], s.y[run[b]] - y[q], s.z[run[b]] - z[q]];
   let a = q, b = 0, L = 0;
   for (; wood.parent[a] >= 0 && L < far && (stem || !wood.stem[wood.parent[a]]); a = wood.parent[a]) L += wood.long(a);
   if (!stem && L < 0.4 * wood.fine) return 0;
   while (b < run.length - 1 && Math.hypot(...to(b)) < on) b++;
-  return between(x[q] - x[a], y[q] - y[a], z[q] - z[a], ...to(b));
+  return swung(x[q] - x[a], y[q] - y[a], z[q] - z[a], ...to(b), over);
+}
+
+/** How far a way has swung round from the one before it (degrees), by `over` more if that rose and it comes down. */
+function swung(ux: number, uy: number, uz: number, vx: number, vy: number, vz: number, over: number): number {
+  return between(ux, uy, uz, vx, vy, vz) + (uy > 0 && vy < -LEVEL * Math.hypot(vx, vy, vz) ? over : 0);
 }
 
 /** The angle between two directions (degrees). */
@@ -952,9 +1100,11 @@ function settle(wood: Wood, site: readonly Site[], foot: Int32Array, load: reado
 /**
  * How thick wood is by what it bears (`bears`) and how far that reaches: what is laid as thick as a branch of this tree
  * grows for it, a limb as it grew but for an end that carries less than it did. From the ends in, a branch is no thinner
- * than what goes on from it, and a limb not much thicker than all that does. `keeps`: wood that stays as it is.
+ * than what goes on from it, and a limb not much thicker than all that does. `keeps`: wood that stays as it is. A bush
+ * (`wood.bush`) has no trunk: see `tapered`.
  */
 function thickness(wood: Wood, line: readonly number[], bears: Float64Array, reach: Float64Array, tip: number, keeps: (i: number) => boolean): Float64Array {
+  if (wood.bush) return tapered(wood, line, bears, reach, tip);
   const m = wood.x.length;
   // (Its stem says how the wood of this tree thickens with what it bears: as a power of the sprays.)
   const powers: number[] = [];
@@ -983,6 +1133,28 @@ function thickness(wood: Wood, line: readonly number[], bears: Float64Array, rea
     if (!on) radius[i] = Math.min(radius[i], ENDS * tip);
     else if (wood.old[i] === -1) radius[i] = Math.max(radius[i], most);
     else radius[i] = Math.min(radius[i], (on > 1 ? 1.2 : 1) * Math.sqrt(all));
+  }
+  return radius;
+}
+
+/**
+ * How thick a bush's wood is: every stem, with all that divides from it, thins to its ends without a step. It is as thick as
+ * it grew up to the height a stem is measured at (`wood.breast`).
+ */
+function tapered(wood: Wood, line: readonly number[], bears: Float64Array, reach: Float64Array, tip: number): Float64Array {
+  const m = wood.x.length, radius = Float64Array.from(wood.radius), from = new Int32Array(m), forks = new Float64Array(m), thins = new Float64Array(m);
+  for (const i of line) {
+    const p = wood.parent[i];
+    if (p < 0 || (from[p] === p && wood.stem[i] && wood.y[p] < wood.breast)) {
+      if (p >= 0) radius[i] = Math.min(radius[i], radius[p]);
+      const all = Math.log(Math.max(1, radius[i] / tip)), way = Math.log(Math.max(1.5, reach[i] / END_REACH)), many = Math.log(Math.max(2, bears[i]));
+      from[i] = i;
+      forks[i] = clamp((all - THINS[0] * way) / many, FORKS[0], FORKS[1]);
+      thins[i] = clamp((all - forks[i] * many) / way, THINS[0], THINS[1]);
+      continue;
+    }
+    const f = (from[i] = from[p]);
+    if (bears[i]) radius[i] = Math.max(Math.min(tip, radius[f]), radius[f] * (bears[i] / bears[f]) ** forks[f] * (reach[i] / reach[f]) ** thins[f]);
   }
   return radius;
 }
@@ -1116,8 +1288,8 @@ function finish(tree: GrownTree, native: CambiumNativeData, wood: Wood, strand: 
       const turn = between(sk.x[p] - sk.x[g], sk.y[p] - sk.y[g], sk.z[p] - sk.z[g], sk.x[q] - sk.x[p], sk.y[q] - sk.y[p], sk.z[q] - sk.z[p]);
       swell[p] = 1 + loss * SWELLS * clamp((turn - 12) / 78, 0, 1);
     }
-    // (Not over the wood it leaves.)
-    for (let q = 0; q < count; q++) if (swell[q] > 1) sk.radius[q] = Math.min(sk.radius[q] * swell[q], sk.order[sk.parent[q]] === 0 ? sk.radius[sk.parent[q]] : Infinity);
+    // (Not over the wood it leaves, nor over the limb's own below it: a limb is nowhere thicker than what it grows from.)
+    for (let q = 0; q < count; q++) if (swell[q] > 1) sk.radius[q] = Math.min(sk.radius[q] * swell[q], sk.radius[sk.parent[q]]);
   }
   // The leaves of a spray stay where they were; its foot is on the wood.
   const twigs = {

@@ -1,17 +1,19 @@
 // A grown tree made ideal: its crown drawn into a clean outline and gathered into leaf masses, each lit as one form.
 // For games and pictures that want the specimen a painter would draw. Off unless asked for (`CambiumGrowthOptions.ideal`).
 import { Random, hashSeed } from "../random.ts";
-import type { Skeleton, TwigInstances } from "../tree.ts";
+import type { GrownTree, Skeleton, TwigInstances } from "../tree.ts";
 import { type Slope } from "../stand.ts";
 import { type CambiumDna, hasBroadShoots } from "./dna.ts";
 import { riseAt } from "./slope.ts";
 
-/** A mass of leaves: a flattened ball, `r` wide, `h` high from its middle and `b` deep below it. */
-interface Mass { x: number; y: number; z: number; r: number; h: number; b: number }
+/** A mass of leaves: a flattened ball, `r` wide, `h` high from its middle and `b` deep below it. One of a whorl's plate knows how high on the stem that whorl is (`whorl`). */
+interface Mass { x: number; y: number; z: number; r: number; h: number; b: number; whorl?: number }
 type Vec = [number, number, number];
 
 /** How one kind of crown is made ideal. */
 interface Recipe {
+  /** The width asked for (m): the outline goes no wider. For a trunk that leans and forks low, whose dome stands over its crown and not its foot (over its foot it came out a quarter too wide), and for a cone with limbs between its whorls. */
+  widest?: number;
   /** How far the crown's outline is drawn to the ideal dome's, 0..1. */
   dome: number;
   /** The dome's roundness: the power of its superellipse (2 an ellipse, more a fuller shoulder). */
@@ -22,8 +24,12 @@ interface Recipe {
   hung: boolean;
   /** Drawn to a cone round its own stem, its masses boughs in tiers. */
   spire: boolean;
+  /** The tiers of its cone are the plates on its own whorls, air and open stem between them. */
+  whorled?: boolean;
   /** Its masses are flat pads over an umbrella, each over wood of the tree's own. */
   pads: boolean;
+  /** Its masses are the clumps its own leaves stand in, each on the limbs that bear them (`limbMasses`). */
+  borne: boolean;
   /** How far its masses stand apart, times what closes the crown; over 1 there is sky between them. */
   apart: number;
   /** A mass's height, beside a full ball's. */
@@ -36,23 +42,30 @@ interface Recipe {
   rise: number;
 }
 
-const DOME: Recipe = { dome: 1, round: 2.05, masses: 1.35, hung: false, spire: false, pads: false, apart: 1, flat: 0.82, rough: 1, fill: 1, rise: 0 };
+const DOME: Recipe = { dome: 1, round: 2.05, masses: 1.35, hung: false, spire: false, pads: false, borne: false, apart: 1, flat: 0.82, rough: 1, fill: 1, rise: 0 };
 /** An old pine's flat pads, with sky between them. The dome's recipe made a round broadleaf of it. */
-const PADS: Recipe = { dome: 0.7, round: 2.15, masses: 1, hung: false, spire: false, pads: true, apart: 1.5, flat: 0.8, rough: 0.35, fill: 1.9, rise: 0.45 };
+const PADS: Recipe = { dome: 0.7, round: 2.15, masses: 1, hung: false, spire: false, pads: true, borne: false, apart: 1.5, flat: 0.8, rough: 0.35, fill: 1.9, rise: 0.45 };
 
 /** A spruce's cone, its boughs in tiers with a dark line between them. */
-const SPIRE: Recipe = { dome: 1, round: 2, masses: 1, hung: false, spire: true, pads: false, apart: 1, flat: 1, rough: 0.5, fill: 0.8, rise: -0.12 };
+const SPIRE: Recipe = { dome: 1, round: 2, masses: 1, hung: false, spire: true, pads: false, borne: false, apart: 1, flat: 1, rough: 0.5, fill: 0.8, rise: -0.12 };
+
+/** A pine's cone (a white, a Corsican or a Canary Island pine's): few stout limbs in true whorls, a plate of leaves on each whorl. */
+const WHORLED: Recipe = { ...SPIRE, whorled: true, fill: 1.35 };
 
 /** A weeping willow's or a birch's fountain. */
-const HUNG: Recipe = { dome: 0.9, round: 2, masses: 0.55, hung: true, spire: false, pads: false, apart: 1, flat: 1, rough: 0, fill: 1, rise: 0 };
+const HUNG: Recipe = { dome: 0.9, round: 2, masses: 0.55, hung: true, spire: false, pads: false, borne: false, apart: 1, flat: 1, rough: 0, fill: 1, rise: 0 };
 
 /** A white or a crack willow's billows, its long-leaved shoots nodding out of them. */
 const NODDING: Recipe = { ...DOME, masses: 0.8, flat: 0.95, rough: 0.35, fill: 1.5, rise: -0.3 };
 /** A gum's round clouds of hanging leaves at the ends of its bare limbs, with sky between them. */
 const CLOUDS: Recipe = { ...DOME, masses: 1.1, apart: 1.45, flat: 1.05, rough: 0.35, fill: 2, rise: -0.45 };
 
-/** A broad crown whose boughs keep well apart (a madrone's, a bigleaf maple's): each carries its own leaves, its limbs seen between them. */
-const AIRY: Recipe = { ...DOME, dome: 0.7, masses: 1.5, apart: 1.35, flat: 1, rough: 0.6, fill: 1.6, rise: 0.1 };
+/**
+ * A broad crown whose boughs keep well apart (a madrone's, a bigleaf maple's): each carries its own leaves in full round
+ * clumps, sky and limbs seen between them. Of masses set evenly over the dome, wherever the limbs were, a third of its
+ * leaves lay outside and went, and most new ones hung on wires.
+ */
+const AIRY: Recipe = { ...DOME, borne: true, dome: 0.7, masses: 1, apart: 1.35, flat: 1, rough: 0.6, fill: 1.3, rise: 0.1 };
 /** `boughShyness` from which a broad crown is drawn airy. No closed-crowned kind comes near it (a plane's is 0.88). */
 const APART = 0.93;
 
@@ -62,7 +75,7 @@ export function idealRecipe(dna: CambiumDna): Recipe | undefined {
   // (A gum's limbs rise close to its stem, as a column's do; its leaves hang all the same.)
   if (dna.twigForm === "pendulous-lance" && dna.leafDroop > 0.7 && dna.curtainLength < 0.6) return CLOUDS;
   if ((dna.appressedHabit ?? 0) > 0) return undefined;
-  if ((dna.crownEnvelope ?? 0) > 0) return SPIRE;
+  if ((dna.crownEnvelope ?? 0) > 0) return dna.twigForm === "pine-tuft" ? WHORLED : SPIRE;
   if (dna.curtainOrder <= 4 && dna.curtainLength > 0.6) return HUNG;
   if (dna.twigForm === "pine-tuft") return PADS;
   if (dna.twigForm === "pendulous-lance") return NODDING;
@@ -186,8 +199,44 @@ interface Outline {
   from(y: number): Vec;
 }
 
+/** Wood moves with its neighbours over this many times its own radius along the limb, but over no less and no more than so far (m). */
+const STIFF = 60, STIFF_LEAST = 0.25, STIFF_MOST = 5;
+
+/**
+ * Move the wood of a crown, each node by near what `move` asks for it (three numbers a node, m). The stem stays. A limb
+ * goes as one piece, over a longer way the thicker it is: what is asked of one node is shared with those before and after
+ * it. So a limb swings out from where it leaves the stem, and two places on it that are asked to go apart put no bend in it.
+ * What `hangs` asks for nothing, and goes with what it hangs from.
+ */
+function moveWood(sk: Skeleton, move: Float64Array, hangs: (i: number) => boolean = () => false): void {
+  const { count: n, x, y, z, parent, order, radius } = sk, sum = new Float64Array(3 * n), weight = new Float64Array(n), tie = new Float64Array(n);
+  // (The least squares of two wishes, to go where asked and as the node before it goes. From the tips in, then from the stem out.)
+  for (let i = n - 1; i >= 0; i--) {
+    const p = parent[i];
+    if (p < 0 || !order[i]) continue;
+    const l = Math.max(1e-3, Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p])), b = (tie[i] = clamp(STIFF * radius[i], STIFF_LEAST, STIFF_MOST) ** 2 / l);
+    if (!hangs(i)) {
+      weight[i] += l;
+      for (let c = 0; c < 3; c++) sum[3 * i + c] += l * move[3 * i + c];
+    }
+    const passed = b / (b + weight[i]);
+    weight[p] += passed * weight[i];
+    for (let c = 0; c < 3; c++) sum[3 * p + c] += passed * sum[3 * i + c];
+  }
+  for (let i = 0; i < n; i++) {
+    const p = parent[i], stays = p < 0 || !order[i];
+    for (let c = 0; c < 3; c++) move[3 * i + c] = stays ? 0 : (sum[3 * i + c] + tie[i] * move[3 * p + c]) / (weight[i] + tie[i]);
+    x[i] += move[3 * i];
+    y[i] += move[3 * i + 1];
+    z[i] += move[3 * i + 2];
+  }
+}
+
 /** How near the hill the wood of a drawn crown comes (m). */
 const HILL_ROOM = 0.35;
+
+/** How far up a cone is widest, a share of its depth: under that it is drawn in. */
+const CONE_FOOT = 0.09;
 
 /**
  * What keeps a drawn crown clear of the hill it stands on: a point nearer to it than `spare` is drawn in level toward the
@@ -220,15 +269,16 @@ function domeOver(t: TwigInstances, height: number, base: number, r: Recipe, slo
   const n = t.count, mid = base + 0.24 * (height - base);
   let cx = 0, cz = 0;
   for (let i = 0; i < n; i++) { cx += t.x[i]; cz += t.z[i]; }
-  cx *= 0.35 / n;
-  cz *= 0.35 / n;
+  const own = r.widest ? 0.8 : 0.35;
+  cx *= own / n;
+  cz *= own / n;
   if (slope) {
     // (As far down the hill as the crown has grown: that is its shape there, and no chance of one tree's.)
     const down = -riseAt(slope, cx, cz) / (slope[0] ** 2 + slope[1] ** 2);
-    if (down > 0) [cx, cz] = [cx - (0.65 / 0.35) * down * slope[0], cz - (0.65 / 0.35) * down * slope[1]];
+    if (down > 0) [cx, cz] = [cx - ((1 - own) / own) * down * slope[0], cz - ((1 - own) / own) * down * slope[1]];
   }
   // (A curtain hangs a little inside the billows' faces, and few sprays stand at the very edge of a pad.)
-  const wide = (r.hung || r.apart > 1 || r === NODDING ? 1.12 : 1) * Float32Array.from({ length: n }, (_, i) => Math.hypot(t.x[i] - cx, t.z[i] - cz)).sort()[Math.floor(0.95 * n)];
+  const wide = Math.min(1.04 * (r.widest ?? Infinity), (r.hung || r.apart > 1 || r === NODDING ? 1.12 : 1) * Float32Array.from({ length: n }, (_, i) => Math.hypot(t.x[i] - cx, t.z[i] - cz)).sort()[Math.floor(0.95 * n)]);
   return {
     cx, cz, wide, mid,
     ideal(up) {
@@ -243,8 +293,11 @@ function domeOver(t: TwigInstances, height: number, base: number, r: Recipe, slo
   };
 }
 
-/** A cone round the stem, wherever it leans, a little drawn in at its foot. As wide as the tree's own boughs reach. */
-function coneRoundStem(sk: Skeleton, t: TwigInstances, height: number, base: number): Outline {
+/**
+ * A cone round the stem, wherever it leans, a little drawn in at its foot. As wide as the tree's own boughs reach, and no
+ * wider than `widest`: a crown that is full half way up has boughs there that a cone reaches only from a wider foot.
+ */
+function coneRoundStem(sk: Skeleton, t: TwigInstances, height: number, base: number, widest = Infinity): Outline {
   const stem: Vec[] = [];
   for (let i = 0; i < sk.count; i++) if (!sk.order[i]) stem.push([sk.x[i], sk.y[i], sk.z[i]]);
   stem.sort((a, b) => a[1] - b[1]);
@@ -254,7 +307,7 @@ function coneRoundStem(sk: Skeleton, t: TwigInstances, height: number, base: num
     const a = stem[i - 1], b = stem[i], f = clamp((y - a[1]) / Math.max(1e-6, b[1] - a[1]), 0, 1);
     return [a[0] + (b[0] - a[0]) * f, y, a[2] + (b[2] - a[2]) * f];
   };
-  const shape = (up: number) => { const f = clamp(up / UP, 0, 1); return Math.max(0.03, (1 - f) ** 0.92 * (0.8 + 0.2 * smooth(0, 0.09, f))); };
+  const shape = (up: number) => { const f = clamp(up / UP, 0, 1); return Math.max(0.03, (1 - f) ** 0.92 * (0.8 + 0.2 * smooth(0, CONE_FOOT, f))); };
   const line: Outline = {
     cx: 0, cz: 0, wide: 1, mid: base, from,
     ideal: (up) => line.wide * shape(up),
@@ -269,7 +322,7 @@ function coneRoundStem(sk: Skeleton, t: TwigInstances, height: number, base: num
     at[Math.min(UP - 1, Math.floor(up))].push(d);
   }
   const reach = at.flatMap((d, up) => (d.length > 5 && up < 0.8 * UP ? [d.sort((a, b) => a - b)[Math.floor(0.93 * d.length)] / shape(up + 0.5)] : [])).sort((a, b) => a - b);
-  line.wide = reach[reach.length >> 1] ?? 1;
+  line.wide = Math.min(reach[reach.length >> 1] ?? 1, widest / shape(CONE_FOOT * UP));
   return line;
 }
 
@@ -282,9 +335,11 @@ function coneRoundStem(sk: Skeleton, t: TwigInstances, height: number, base: num
 export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, base: number, seed: number, r: Recipe, k: number, slope?: Slope): { twigs: TwigInstances; from: number[] } {
   const n = t.count, rng = new Random(hashSeed(seed) ^ 0x1dea1), median = Float32Array.from(t.scale).sort()[n >> 1];
   if (r.hung) return idealizeCurtain(sk, t, height, base, rng, r, k, slope);
-  const open = r.apart > 1, line = r.spire ? coneRoundStem(sk, t, height, base) : domeOver(t, height, base, r, slope), clear = slope && clearOfHill(slope, line);
+  const open = r.apart > 1, line = r.spire ? coneRoundStem(sk, t, height, base, r.widest) : domeOver(t, height, base, r, slope), clear = slope && clearOfHill(slope, line);
   const { cx, cz, wide, mid, ideal, bearing } = line;
 
+  // The kinks of its growing come out of the limbs first: drawn to an outline, a short bend becomes a hook.
+  if (!open && !r.spire) drawTaut(sk, t, CALM * (height - base), k, true);
   // Its own outline: how far its sprays reach each way, smoothed.
   const bins: number[][] = Array.from({ length: AROUND * UP }, () => []);
   for (let i = 0; i < n; i++) {
@@ -321,6 +376,7 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
 
   // The wood drawn to the ideal outline, more the farther out it is; a spray keeps its place on its wood.
   const off = Array.from({ length: n }, (_, i): Vec => { const j = t.nodeIndex[i]; return [t.x[i] - sk.x[j], t.y[i] - sk.y[j], t.z[i] - sk.z[j]]; });
+  const move = new Float64Array(3 * sk.count);
   for (let i = 0; i < sk.count; i++) {
     if (!sk.order[i]) continue;
     const x = sk.x[i], y = sk.y[i], z = sk.z[i], [d, a, b] = bearing(x, y, z), now = own(a, b);
@@ -329,14 +385,14 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
     // (Where the crown hardly reaches a way at all, the wood there is not thrown out while its neighbour stays.)
     const w = k * r.dome * smooth(0.25, 0.95, f) * smooth(0.5, 1.5, now) * (r.spire ? 1 : Math.max(smooth(0.08 * wide, 0.3 * wide, Math.hypot(x - cx, z - cz)), smooth(0.3, 0.8, (y - mid) / (height - mid))));
     const s = 1 + w * ((far * ideal(b)) / d - 1), [ox, oy, oz] = line.from(y);
-    sk.x[i] = ox + (x - ox) * s;
-    sk.y[i] = oy + (y - oy) * s;
-    sk.z[i] = oz + (z - oz) * s;
-    if (clear) [sk.x[i], , sk.z[i]] = clear(sk.x[i], sk.y[i], sk.z[i], HILL_ROOM);
+    const px = ox + (x - ox) * s, py = oy + (y - oy) * s, pz = oz + (z - oz) * s, [tx, , tz] = clear ? clear(px, py, pz, HILL_ROOM) : [px, py, pz];
+    move.set([tx - x, py - y, tz - z], 3 * i);
   }
+  moveWood(sk, move);
+  if (r.whorled) liftLimbs(sk, line, height, base, k, rng);
   for (let i = 0; i < n; i++) { const j = t.nodeIndex[i]; t.x[i] = sk.x[j] + off[i][0]; t.y[i] = sk.y[j] + off[i][1]; t.z[i] = sk.z[j] + off[i][2]; }
 
-  let masses = r.spire ? tierMasses(line, height, base, median, rng) : r.pads ? padMasses(t, wide, cx, cz, base, height, r, rng) : domeMasses((up) => ideal((up / Math.PI + 0.5) * UP), wide, cx, mid, cz, median, r, rng);
+  let masses = r.whorled ? plateMasses(sk, line, height, base, median, rng) : r.spire ? tierMasses(line, height, base, median, rng) : r.borne ? limbMasses(t, line, height, base, r, rng) : r.pads ? padMasses(t, wide, cx, cz, base, height, r, rng) : domeMasses((up) => ideal((up / Math.PI + 0.5) * UP), wide, cx, mid, cz, median, r, rng);
   if (slope) masses = massesClear(masses, slope, line);
   const outer = (i: number) => { const [d, , b] = bearing(sk.x[i], sk.y[i], sk.z[i]); return d / ideal(b); };
   if (!open && !r.spire) {
@@ -359,15 +415,16 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
   if (slope) masses = massesClear(masses, slope, line);
   if (!masses.length) return { twigs: t, from: [] };
   // Thin wood that still stands out of the masses is drawn in.
-  for (let i = 0; i < sk.count; i++) {
+  move.fill(0);
+  if (r.borne) gather(sk, masses, outer, move, k);
+  else for (let i = 0; i < sk.count; i++) {
     if (!sk.order[i] || sk.radius[i] > 0.05) continue;
     const [l, v] = nearestMass(masses, sk.x[i], sk.y[i], sk.z[i]), f = outer(i), m = masses[l];
     if (v <= 0.92 || f < (open ? 0.35 : 0.6)) continue;
     const s = 1 - k * (open ? smooth(0.35, 0.6, f) : smooth(0.6, 0.85, f)) * (1 - smooth(0.03, 0.05, sk.radius[i])) * (1 - 0.92 / v) * Math.min(1, 1.6 / Math.max(0.01, (v - 0.92) * m.r));
-    sk.x[i] = m.x + (sk.x[i] - m.x) * s;
-    sk.y[i] = m.y + (sk.y[i] - m.y) * s;
-    sk.z[i] = m.z + (sk.z[i] - m.z) * s;
+    move.set([(sk.x[i] - m.x) * (s - 1), (sk.y[i] - m.y) * (s - 1), (sk.z[i] - m.z) * (s - 1)], 3 * i);
   }
+  moveWood(sk, move);
 
   // A spray that ends outside every mass is shortened to end at its face, or dropped; most hidden inside go too.
   const out = new Float32Array(n), inMass = new Int32Array(n), stay: number[] = [];
@@ -389,39 +446,39 @@ export function idealizeCrown(sk: Skeleton, t: TwigInstances, height: number, ba
     // (A spire's inner boughs stay: they are the dark its tiers stand against.)
     if (r.spire && outer(j) < 0.6) t.scale[i] = full;
     else if (v > (open ? (r.pads && t.y[i] < masses[l].y ? 0.98 : 1.07) : 1.12)) t.scale[i] *= 1 - k;
-    else if (v < 0.72 && rng.next() < (open ? 0.3 : 0.75) * k) t.scale[i] = 0;
+    else if (!r.borne && v < 0.72 && rng.next() < (open ? 0.3 : 0.75) * k) t.scale[i] = 0;
     if (t.scale[i] > 0.08) stay.push(i);
   }
 
   // Each mass closed with sprays over its face, where it has none of its own.
-  const faces = new Cubes(0.6), points: { mass: number; at: Vec; way: Vec; node: number }[] = [];
-  for (const i of stay) if (out[i] > 0.75) { const e = 0.5 * t.scale[i]; faces.put(i, t.x[i] + e * t.dx[i], t.y[i] + e * t.dy[i], t.z[i] + e * t.dz[i]); }
+  const faces = new Cubes(0.6), points: { mass: number; at: Vec; way: Vec; node: number; within?: number }[] = [];
+  for (const i of stay) if (r.borne || out[i] > 0.75) { const e = 0.5 * t.scale[i]; faces.put(i, t.x[i] + e * t.dx[i], t.y[i] + e * t.dy[i], t.z[i] + e * t.dz[i]); }
   const step = 0.78 / Math.sqrt(Math.max(0.05, r.fill * k));
+  // (One roof is closed below as well, over its bare limbs; pads that stand apart are thin there.)
+  const low = r.pads ? -0.95 + 0.75 * standApart(height - base, wide) : -0.55;
   masses.forEach((m, mass) => {
     const count = Math.round((4 * Math.PI * m.r * m.r * 0.85) / (step * step));
     for (let i = 0; i < count; i++) {
       const u = 1 - (2 * (i + 0.5)) / count, a = i * 2.399963 + rng.range(-0.3, 0.3), h = Math.sqrt(1 - u * u);
       const bump = 0.09 * r.rough * (Math.sin(a * 3.1 + mass) + Math.sin(u * 7.3 + a * 1.7 + 2 * mass)), f = rng.range(0.92 - 0.16 * r.rough, 0.99 + 0.1 * r.rough) + bump;
-      if (u < (r.pads ? -0.2 : -0.55)) continue;
+      if (u < low) continue;
       const x = m.x + Math.cos(a) * h * m.r * f, y = m.y + u * m.h * f, z = m.z + Math.sin(a) * h * m.r * f;
       if (faces.count(x, y, z) >= 2 || masses.some((o, j) => j !== mass && outOf(o, x, y, z) < 0.82)) continue;
       faces.put(-1, x, y, z);
-      points.push({ mass, at: [x, y, z], way: facing(m, x, y, z), node: -1 });
+      points.push({ mass, at: [x, y, z], way: facing(m, x, y, z), node: -1, ...(r.borne && u < UNDERSIDE ? { within: UNDER_WOOD * median } : {}) });
     }
   });
 
-  const { from, twigs, first } = branchOut(sk, t, stay, points, r.spire ? boughsFor(sk, masses, line) : [], 1.1 * median, open ? 0.9 * masses[0].r : Infinity, rng, open ? leafy(sk, stay.map((i) => t.nodeIndex[i])) : undefined);
-  if (open) drawTaut(sk, twigs, masses, k);
-  for (let i = 0; i < points.length; i++) dress(twigs, first + i, points[i].at, points[i].way, r.rise, median, sk, rng);
+  const { from, twigs, first } = branchOut(sk, t, stay, points, r.spire ? boughsFor(sk, masses, line, height, base) : [], 1.1 * median, open ? 1.15 * (r.borne ? masses.reduce((a, m) => a + m.r, 0) / masses.length : masses[0].r) : r.whorled ? PLATE_SPAN * median : Infinity, rng, open ? leafy(sk, stay.map((i) => t.nodeIndex[i])) : undefined);
+  if (open) drawTaut(sk, twigs, CALM_IN_AIR * (height - base), k, false, (i) => nearestMass(masses, sk.x[i], sk.y[i], sk.z[i])[1] > 1);
+  for (let i = 0; i < points.length; i++) dress(twigs, first + i, points[i].at, points[i].way, r.rise, median, sk, rng, r.borne ? 0.85 : undefined);
   for (let i = 0; i < twigs.count; i++) {
     const old = i < first ? stay[i] : -1;
     light(twigs, i, masses, old < 0 ? points[i - first].mass : inMass[old], old < 0 ? 1 : out[old], k);
   }
-  if (open || r.spire) {
-    const held = dropHung(sk, twigs, masses, r.spire ? sk.count - from.length : 0, k);
-    return { twigs: r.pads ? dropWires(sk, held, k) : held, from };
-  }
-  return { twigs, from };
+  if (!open && !r.spire) return shutWindows(sk, twigs, from, masses, wide, median, r.rise, k, rng);
+  // (Pads and clumps keep theirs: which of them hang on wires is seen on the wood they get, `withoutWires`.)
+  return { twigs: r.pads || r.borne ? twigs : dropHung(sk, twigs, masses, r.spire ? sk.count - from.length : 0, k), from };
 }
 
 /**
@@ -475,6 +532,118 @@ function tierMasses(line: Outline, height: number, base: number, median: number,
   return masses;
 }
 
+/** A limb that leaves the stem at a height: how far it reaches along its way (m), and where its thickest wood runs. */
+interface Limb { y: number; long: number; radius: number; way: number[] }
+
+/** The limbs of a tree, from the lowest up. */
+function limbsOf(sk: Skeleton): Limb[] {
+  const { count: n, x, y, z, parent, order, radius } = sk, reach = new Float64Array(n), on = new Int32Array(n).fill(-1), limbs: Limb[] = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const p = parent[i];
+    if (p < 0 || !order[i]) continue;
+    const to = reach[i] + Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]);
+    if (order[p]) {
+      if (to > reach[p]) [reach[p], on[p]] = [to, i];
+      continue;
+    }
+    const way = [i];
+    for (let j = on[i]; j >= 0; j = on[j]) way.push(j);
+    limbs.push({ y: y[p], long: to, radius: radius[i], way });
+  }
+  return limbs.sort((a, b) => a.y - b.y);
+}
+
+/** Limbs that leave the stem within so much of each other's height are of one whorl (m). */
+const ONE_WHORL = 0.35;
+/** How far apart whorls stand where the cone is so wide, that its plates close (m, and m a metre of reach); a gap much over that gets a whorl of new limbs. */
+const WHORLS_APART = [0.8, 0.45];
+
+interface Whorl { y: number; limbs: Limb[] }
+
+/** The sturdy limbs of a pine by the whorl they leave at, from the lowest up. (A thin one makes no plate; one alone may stand in a long gap.) */
+function whorlsOf(sk: Skeleton, line: Outline, height: number, base: number): Whorl[] {
+  const whorls: Whorl[] = [];
+  for (const l of limbsOf(sk)) {
+    if (l.y > height - 0.9 || l.long < 0.55 * line.ideal(clamp((l.y - base) / (height - base), 0, 1) * UP)) continue;
+    const last = whorls[whorls.length - 1];
+    if (last && l.y - last.y < ONE_WHORL) last.limbs.push(l);
+    else whorls.push({ y: l.y, limbs: [l] });
+  }
+  return whorls;
+}
+
+/** How far the limbs of a whorl rise to their ends, the least and the most, of the way to the next whorl, and no more than so far for how far out they go. */
+const LIFTS = [0.03, 0.38], LIFT_STEEP = 0.4;
+/**
+ * The limbs of one whorl rise unevenly, as a pine's do, and more the higher in the crown: so their plates lie at heights
+ * of their own and fill the way to the next whorl, where level ones make a stack of discs.
+ */
+function liftLimbs(sk: Skeleton, line: Outline, height: number, base: number, k: number, rng: Random): void {
+  const { count: n, x, y, z, parent, order } = sk, whorls = whorlsOf(sk, line, height, base).filter((w) => w.limbs.length > 1), lift = new Float64Array(n), wide = new Float64Array(n);
+  const out = (i: number) => { const [ox, , oz] = line.from(y[i]); return Math.hypot(x[i] - ox, z[i] - oz); };
+  whorls.forEach((w, g) => {
+    const gap = (whorls[g + 1]?.y ?? height - 0.5) - w.y, turn = rng.next(), high = (w.y - base) / (height - base);
+    [...w.limbs].sort((a, b) => b.long - a.long).forEach((l, i) => {
+      const far = Math.max(...l.way.map(out)), share = LIFTS[0] + 0.2 * high * high + (LIFTS[1] - LIFTS[0]) * ((i * 0.62 + turn) % 1);
+      [lift[l.way[0]], wide[l.way[0]]] = [k * Math.min(share * Math.min(gap, 4), LIFT_STEEP * far), far];
+    });
+  });
+  // (Evenly along the whole of a limb, what it bears with it: it curves up and has no corner.)
+  const was = y.slice(0, n);
+  for (let i = 0; i < n; i++) {
+    const p = parent[i];
+    if (p < 0 || !order[i]) continue;
+    if (order[p]) [lift[i], wide[i]] = [lift[p], wide[p]];
+    if (lift[i]) { const f = out(i) / wide[i]; was[i] += lift[i] * Math.min(f, 1.2) ** 1.4; }
+  }
+  y.set(was);
+}
+
+/**
+ * The plates of a whorled pine: masses on the outer halves of each whorl's limbs and between them, a little above them, as
+ * deep as the way to the next whorl allows and closing toward the top. The cone is what they reach to.
+ */
+function plateMasses(sk: Skeleton, line: Outline, height: number, base: number, median: number, rng: Random): Mass[] {
+  const up = (y: number) => clamp((y - base) / (height - base), 0, 1) * UP, whorls = whorlsOf(sk, line, height, base), top = height - 0.9;
+  const own = whorls.filter((w) => w.limbs.length > 1), tiers: Whorl[] = [];
+  own.forEach((w, i) => {
+    tiers.push(w);
+    // (Where the tree left a long way of its stem bare: by a limb that stands alone there, if there is one.)
+    const next = own[i + 1]?.y ?? top + 0.3, gap = next - w.y, more = Math.floor(gap / (WHORLS_APART[0] + WHORLS_APART[1] * line.ideal(up((w.y + next) / 2))) + 0.35) - 1;
+    for (let k = 1; k <= more; k++) {
+      const y = w.y + (gap * k) / (more + 1), alone = whorls.filter((a) => a.limbs.length === 1 && Math.abs(a.y - y) < (0.3 * gap) / (more + 1));
+      tiers.push(alone[0] ?? { y, limbs: [] });
+    }
+  });
+  const masses: Mass[] = [];
+  let turn = 0;
+  tiers.forEach(({ y, limbs }, g) => {
+    const reach = line.ideal(up(y)), w = Math.max(0.45 * median, 0.3 * reach + 0.12), out = Math.max(0.1, reach - w), [ox, , oz] = line.from(y);
+    const gap = (tiers[g + 1]?.y ?? height - 0.5) - y, high = (y - base) / (height - base), deep = Math.max(0.6 * median, Math.min((0.86 + 0.14 * high) * gap, 0.25 * reach + 2));
+    const count = Math.max(4, Math.round((2 * Math.PI * out) / (1.3 * w))), step = (2 * Math.PI) / count;
+    // Each limb's bearing and height out where its mass is.
+    const at = limbs.map((l) => {
+      const j = l.way.find((i) => Math.hypot(sk.x[i] - ox, sk.z[i] - oz) >= out) ?? l.way[l.way.length - 1];
+      return { a: Math.atan2(sk.z[j] - oz, sk.x[j] - ox), y: sk.y[j] };
+    }).sort((p, q) => p.a - q.a).filter((p, i, s) => !i || p.a - s[i - 1].a > 0.5 * step);
+    if (!at.length) at.push({ a: turn, y: y + 0.12 * reach * high });
+    at.forEach((p, i) => {
+      const q = at[(i + 1) % at.length], wide = i + 1 < at.length ? q.a - p.a : q.a + 2 * Math.PI - p.a, n = Math.max(1, Math.round(wide / step));
+      for (let k = 0; k < n; k++) {
+        const f = k / n, a = p.a + f * wide + (k ? rng.range(-0.12, 0.12) * step : 0), size = w * rng.range(0.92, 1.1), d = Math.max(0, reach - size) * (k ? rng.range(0.92, 1) : rng.range(0.98, 1.03));
+        masses.push({ x: ox + Math.cos(a) * d, y: p.y + f * (q.y - p.y) + (0.18 + rng.range(-0.05, 0.05)) * deep, z: oz + Math.sin(a) * d, r: size, h: 0.6 * deep, b: 0.4 * deep, whorl: y });
+      }
+    });
+    turn = at[0].a + Math.PI / 3;
+  });
+  const [ox, , oz] = line.from(height);
+  masses.push({ x: ox, y: height - 0.6, z: oz, r: Math.max(0.3, line.ideal(up(height - 0.8))), ...even(0.75) });
+  return masses;
+}
+
+/** How far the pads of a crown so tall (`span`) and wide stand apart: 0 one roof, 1 with sky between them. */
+const standApart = (span: number, wide: number) => smooth(0.7, 1.05, span / wide);
+
 /**
  * Flat pads in rings over an umbrella, rounded above and nearly level below. A tall crown's stand apart, with sky between
  * them; a low wide one's (a stone pine's) close to one roof. Each ring is turned, and each pad moved a little, to lie
@@ -482,7 +651,7 @@ function tierMasses(line: Outline, height: number, base: number, median: number,
  */
 function padMasses(t: TwigInstances, wide: number, cx: number, cz: number, base: number, height: number, r: Recipe, rng: Random): Mass[] {
   const span = height - base, unit = 0.38 * Math.min(wide, 0.9 * span), rim = base + 0.52 * unit, tall = height - rim;
-  const open = smooth(0.7, 1.05, span / wide), apart = unit * (1.15 + 0.4 * open), masses: Mass[] = [];
+  const open = standApart(span, wide), apart = unit * (1.15 + 0.4 * open), masses: Mass[] = [];
   const near = (x: number, y: number, z: number, w: number): [number, number, number, number] => {
     let n = 0, sx = 0, sy = 0, sz = 0;
     for (let i = 0; i < t.count; i++) {
@@ -522,23 +691,210 @@ function padMasses(t: TwigInstances, wide: number, cx: number, cz: number, base:
   return masses;
 }
 
-/** A bough to grow: from a node of the stem to a place. */
-interface Bough { stem: number; to: Vec }
+/** How wide a clump is: so much of the crown's own size (m, radius; the cube root of its half width twice by its half depth); and how high for its width. */
+const CLUMP = 0.3, CLUMP_HIGH = 0.82;
+/** The middles of two clumps are no nearer than this, in their two radii, times the recipe's `apart`. */
+const CLUMPS_APART = 0.5;
+/** A clump takes in no less than this of what a full one does. */
+const LEAST_CLUMP = 0.25;
+/** So many places on the dome count as leaves too, all of them for this much of its own: a side its leaves hardly reach gets a clump as well. */
+const ON_DOME = 500, DOME_COUNTS = 0.3;
 
-/** A bough for each mass that no limb of the tree's own reaches, from the stem a little over it. */
-function boughsFor(sk: Skeleton, masses: readonly Mass[], line: Outline): Bough[] {
-  const held = new Uint8Array(masses.length), stem: number[] = [];
-  for (let i = 0; i < sk.count; i++) {
-    if (!sk.order[i]) stem.push(i);
-    else if (sk.radius[i] > 0.007) masses.forEach((m, l) => { if (outOf(m, sk.x[i], sk.y[i], sk.z[i]) < 0.45) held[l] = 1; });
+/**
+ * The clumps a crown's own leaves stand in: where most of them are together first, and each moved to the middle of what
+ * it takes in, clear of those before it; then where most are of what is left, till only a sprinkle is. All stay inside
+ * the outline, a little out of it or short of it, and the first is the top of the tree.
+ */
+function limbMasses(t: TwigInstances, line: Outline, height: number, base: number, r: Recipe, rng: Random): Mass[] {
+  const { cx, cz, wide, mid } = line, size = (CLUMP * Math.cbrt((wide * wide * (height - base)) / 2)) / Math.sqrt(r.masses), flat = CLUMP_HIGH * r.flat, masses: Mass[] = [], taken: number[] = [];
+  let leaves: { x: number; y: number; z: number; w: number }[] = [], all = 0;
+  for (let i = 0; i < t.count; i++) {
+    const e = 0.45 * t.scale[i], w = t.scale[i] ** 2;
+    leaves.push({ x: t.x[i] + e * t.dx[i], y: t.y[i] + e * t.dy[i], z: t.z[i] + e * t.dz[i], w });
+    all += w;
   }
-  return masses.flatMap((m, l) => {
-    if (held[l] || !stem.length) return [];
-    const [ox, , oz] = line.from(m.y), far = Math.hypot(m.x - ox, m.z - oz), high = m.y + 0.1 * far;
-    if (far < 0.4) return [];
-    const at = stem.reduce((a, b) => (Math.abs(sk.y[b] - high) < Math.abs(sk.y[a] - high) ? b : a)), out = 1 + (0.45 * m.r) / far;
-    return [{ stem: at, to: [ox + (m.x - ox) * out, m.y - 0.1 * m.b, oz + (m.z - oz) * out] as Vec }];
-  });
+  for (let i = 0; i < ON_DOME; i++) {
+    const up = Math.asin(1 - (1.55 * (i + 0.5)) / ON_DOME), a = i * 2.399963, d = 0.82 * line.ideal((up / Math.PI + 0.5) * UP);
+    leaves.push({ x: cx + Math.cos(a) * Math.cos(up) * d, y: mid + Math.sin(up) * d, z: cz + Math.sin(a) * Math.cos(up) * d, w: (DOME_COUNTS * all) / ON_DOME });
+  }
+  // A clump drawn in till it is inside the outline, times `far`.
+  const inside = (m: Mass, far: number) => {
+    const x = m.x - cx, y = m.y - mid, z = m.z - cz, level = Math.hypot(x, z), d = Math.hypot(level, y) || 1e-3, up = Math.atan2(y, level);
+    const s = Math.min(1, Math.max(0, far * line.ideal((up / Math.PI + 0.5) * UP) - Math.hypot(Math.cos(up) * m.r, Math.sin(up) * m.h)) / d);
+    [m.x, m.y, m.z] = [cx + x * s, mid + y * s, cz + z * s];
+  };
+  // How far it is from another, 1 as near as they may be.
+  const from = (m: Mass, o: Mass) => Math.hypot(m.x - o.x, (m.y - o.y) / flat, m.z - o.z) / (CLUMPS_APART * r.apart * (m.r + o.r));
+  // What it takes in, the middle of it for more than its rim; and its place moved to the middle of that.
+  const takes = (m: Mass, room = 1, move = false): number => {
+    const a = 1 / (room * m.r), b = 1 / (room * m.h);
+    let sum = 0, x = 0, y = 0, z = 0;
+    for (const l of leaves) {
+      const v = ((l.x - m.x) * a) ** 2 + ((l.y - m.y) * b) ** 2 + ((l.z - m.z) * a) ** 2;
+      if (v >= 1) continue;
+      const w = l.w * (1 - v);
+      sum += w;
+      x += w * l.x;
+      y += w * l.y;
+      z += w * l.z;
+    }
+    if (move && sum) [m.x, m.y, m.z] = [x / sum, y / sum, z / sum];
+    return sum;
+  };
+  for (;;) {
+    const top = !masses.length, w = size * Math.exp(rng.range(-0.25, 0.22)), h = w * flat * rng.range(0.9, 1.1), far = top ? 1 : rng.range(0.95, 1.07);
+    const clear = (m: Mass) => masses.every((o) => from(m, o) > 0.98);
+    let best = null as Mass | null, most = 0;
+    for (let i = Math.floor(rng.next() * 12); i < leaves.length; i += 12) {
+      const l = leaves[i], m: Mass = { x: l.x, y: top ? height : l.y, z: l.z, r: w, ...even(h) };
+      if (top && l.y < height - 2 * h) continue;
+      inside(m, far);
+      if (!clear(m)) continue;
+      const sum = takes(m);
+      if (sum > most) [most, best] = [sum, m];
+    }
+    if (!best) break;
+    for (let i = 0; i < 6; i++) {
+      const m: Mass = { ...best };
+      takes(m, 1.15, true);
+      if (top) m.y = height;
+      for (const o of masses) {
+        const s = 1 / from(m, o);
+        if (s > 1) [m.x, m.y, m.z] = [o.x + (m.x - o.x) * s, o.y + (m.y - o.y) * s, o.z + (m.z - o.z) * s];
+      }
+      inside(m, far);
+      if (!clear(m)) break;
+      best = m;
+    }
+    // (A full one is the sixth fullest: before there are six, one crowded top would end the search at itself.)
+    const sum = takes(best), full = [...taken].sort((a, b) => b - a)[5] ?? 0;
+    if (sum < LEAST_CLUMP * full) break;
+    const m = best;
+    taken.push(sum);
+    masses.push(m);
+    leaves = leaves.filter((l) => outOf(m, l.x, l.y, l.z) >= 1.1);
+  }
+  return masses;
+}
+
+/** From so far down its face (1 its top, -1 its foot) a clump is closed only where wood is within so many sprays: under its own leaves new ones hung alone, on threads. */
+const UNDERSIDE = 0, UNDER_WOOD = 1.2;
+/** Wood is drawn into its clump from so far out in it (1 its face), to no farther than this, by at most this much of its radius. */
+const GATHERS = [0.55, 0.93], GATHERS_BY = 0.6;
+/**
+ * What `move` asks of the thin wood round a crown's clumps, all that is not deep in one: to come in to the nearest, that its
+ * leaves stand close and the air is between the clumps. What is by the stem (`outer`: how far out in the crown) stays.
+ */
+function gather(sk: Skeleton, masses: readonly Mass[], outer: (i: number) => number, move: Float64Array, k: number): void {
+  const [deep, face] = GATHERS;
+  for (let i = 0; i < sk.count; i++) {
+    if (!sk.order[i] || sk.radius[i] > 0.06) continue;
+    const [l, v] = nearestMass(masses, sk.x[i], sk.y[i], sk.z[i]), m = masses[l];
+    if (v <= deep) continue;
+    const to = deep + (face - deep) * (1 - Math.exp(-(v - deep) / (face - deep)));
+    const s = k * smooth(0.2, 0.45, outer(i)) * (1 - smooth(0.03, 0.06, sk.radius[i])) * (1 - to / v) * Math.min(1, GATHERS_BY / Math.max(0.01, v - to));
+    move.set([(m.x - sk.x[i]) * s, (m.y - sk.y[i]) * s, (m.z - sk.z[i]) * s], 3 * i);
+  }
+}
+
+/** A limb to grow, or a side one of a limb: from a node of the stem or the limb to a place, so thick where it leaves (m, radius). */
+interface Bough { on: number; to: Vec; radius: number }
+
+/** How far from its middle a limb may pass a mass and still carry it with branches of its own, of the mass's radius; over or under it, so many times less far. */
+const CARRIES = 1.25, UPRIGHT = 2;
+/** So many limbs a whorl takes at most, and so far apart round the stem at the least (radians). */
+const WHORL = 5, ASIDE = 0.9;
+/** How steeply a new limb goes up to its mass at the top of the crown (m a metre out): low in it they are level. */
+const TOP_RISE = 0.6;
+/** How far out toward its mass a new limb is one limb: past that it has divided. */
+const ENDS = 0.8;
+
+/**
+ * Limbs for the masses that none of the tree's own passes near enough to carry, few and each to several: the farthest out
+ * first, and what one passes is carried. One leaves at a whorl that has room there, or by itself clear of them, and is as
+ * thick for its length as the tree's own, or a little less.
+ */
+function boughsFor(sk: Skeleton, masses: readonly Mass[], line: Outline, height: number, base: number): Bough[] {
+  const { x, y, z, parent, order, radius } = sk, stem: number[] = [], limbs: { y: number; way: number; own: boolean }[] = [], wood: Vec[] = [], reach = new Float64Array(sk.count), sturdy: number[] = [];
+  const out = (px: number, py: number, pz: number) => { const [ox, , oz] = line.from(py); return Math.hypot(px - ox, pz - oz); };
+  for (let i = sk.count - 1; i >= 0; i--) {
+    const p = parent[i];
+    // (The stem under the crown stays clear.)
+    if (!order[i]) { if (y[i] > base - 0.2) stem.push(i); }
+    else if (p >= 0) {
+      if (radius[i] > 0.007) wood.push([x[i], y[i], z[i]]);
+      const to = reach[i] + Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]);
+      if (order[p]) reach[p] = Math.max(reach[p], to);
+      else if (radius[i] > 0.007 || to > 0.8) {
+        limbs.push({ y: y[p], way: Math.atan2(z[i] - z[p], x[i] - x[p]), own: true });
+        sturdy.push(radius[i] / Math.max(0.5, to));
+      }
+    }
+  }
+  if (!stem.length) return [];
+  const thick = 0.8 * (sturdy.sort((a, b) => a - b)[sturdy.length >> 1] ?? 0.01), boughs: Bough[] = [], own = limbsOf(sk);
+  const whorls = [...new Set(limbs.map((l) => l.y))].sort((a, b) => a - b), apart = whorls.length > 1 ? (whorls[whorls.length - 1] - whorls[0]) / (whorls.length - 1) : 1;
+  for (const m of [...masses].sort((a, b) => out(b.x, b.y, b.z) - out(a.x, a.y, a.z))) {
+    const far = out(m.x, m.y, m.z), carries = CARRIES * m.r;
+    if (m.whorl !== undefined) {
+      const side = sideOf(sk, own, m, m.whorl);
+      if (side && !wood.some(([a, b, c]) => Math.hypot(a - side.to[0], UPRIGHT * (b - side.to[1]), c - side.to[2]) < HOLDS * m.r)) {
+        const f = Math.hypot(side.to[0] - x[side.on], side.to[1] - y[side.on], side.to[2] - z[side.on]);
+        boughs.push({ ...side, radius: Math.min(0.7 * radius[side.on], thick * f) });
+        for (let q = 0.3; q <= 1; q += 0.1) wood.push([x[side.on] + (side.to[0] - x[side.on]) * q, y[side.on] + (side.to[1] - y[side.on]) * q, z[side.on] + (side.to[2] - z[side.on]) * q]);
+      }
+      if (side) continue;
+    }
+    if (far < 0.4 || wood.some(([a, b, c]) => Math.hypot(a - m.x, UPRIGHT * (b - m.y), c - m.z) < carries && out(a, b, c) > 0.4 * far)) continue;
+    const [ox, , oz] = line.from(m.y), way = Math.atan2(m.z - oz, m.x - ox), up = smooth(0.3, 0.95, (m.y - base) / (height - base)), high = m.y - TOP_RISE * up * far;
+    const cost = (j: number) => {
+      // (None goes down to its mass from high in the crown, and none stands steep low in it.)
+      let c = Math.abs(y[j] - high) + 8 * Math.max(0, y[j] - m.y - 0.15 * (1 - up) * far, high - y[j] - 0.2 * far), at = 0, own = false, near = Infinity;
+      for (const l of limbs) {
+        const off = Math.abs(l.y - y[j]);
+        near = Math.min(near, l.own ? off : Infinity);
+        if (off > 0.12) continue;
+        at++;
+        own ||= l.own;
+        const turn = Math.abs(((l.way - way + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+        if (turn < ASIDE) c += apart * (1 - turn / ASIDE);
+      }
+      // (A few at a whorl, one alone elsewhere, and none just off a whorl.)
+      return c + (own ? (at >= WHORL ? 2 * apart : 0) : 0.4 * apart * at + (near < 0.25 * apart ? 0.3 * apart : 0));
+    };
+    const at = m.whorl === undefined ? stem.reduce((a, b) => (cost(b) < cost(a) ? b : a)) : stem.reduce((a, b) => (Math.abs(y[b] - m.whorl!) < Math.abs(y[a] - m.whorl!) ? b : a)), to: Vec = [ox + (m.x - ox) * ENDS, m.y, oz + (m.z - oz) * ENDS];
+    const len = Math.hypot(to[0] - x[at], to[1] - y[at], to[2] - z[at]);
+    boughs.push({ on: at, to, radius: Math.min(0.7 * radius[at], thick * len) });
+    limbs.push({ y: y[at], way, own: false });
+    for (let f = 0.1; f <= 1; f += 0.1) wood.push([x[at] + (to[0] - x[at]) * f, y[at] + (to[1] - y[at]) * f, z[at] + (to[2] - z[at]) * f]);
+  }
+  return boughs;
+}
+
+/** A side limb leaves its limb at near this angle (radians), on wood no thinner than this (m, radius), for a mass no farther round the stem than this (radians) and up and out into it, so much of its height and radius; not much steeper than this (a sine). */
+const SIDE_ANGLE = 0.75, SIDE_FROM = 0.01, SIDE_ROUND = 1.2, SIDE_UP = 0.35, SIDE_OUT = 0.35, SIDE_STEEP = 0.5;
+/** How far from the wood of the plates a new spray of theirs may be, in sprays: one farther off would hang from a wire. */
+const PLATE_SPAN = 1.7;
+/** How near its place a mass of a plate has wood that holds it up there, of its radius. */
+const HOLDS = 0.35;
+/** The side limb that carries a mass of a whorl's plate: from a limb of that whorl, forward and up. None where they are all too far round. */
+function sideOf(sk: Skeleton, limbs: readonly Limb[], m: Mass, whorl: number): Omit<Bough, "radius"> | undefined {
+  const { x, y, z, parent, radius } = sk, near = limbs.filter((l) => Math.abs(l.y - whorl) <= ONE_WHORL);
+  if (!near.length) return undefined;
+  const foot = parent[near[0].way[0]], away = Math.hypot(m.x - x[foot], m.z - z[foot]) || 1, past = 1 + (SIDE_OUT * m.r) / away;
+  const to: Vec = [x[foot] + (m.x - x[foot]) * past, m.y + SIDE_UP * m.h, z[foot] + (m.z - z[foot]) * past];
+  let on = -1, least = Infinity;
+  for (const l of near) {
+    for (const j of l.way) {
+      const p = parent[j], u: Vec = [x[j] - x[p], y[j] - y[p], z[j] - z[p]], v: Vec = [to[0] - x[j], to[1] - y[j], to[2] - z[j]], far = Math.hypot(...v), ul = Math.hypot(...u);
+      if (radius[j] < SIDE_FROM || ul < 1e-4 || far < 0.3) continue;
+      const round = Math.atan2(z[j] - z[foot], x[j] - x[foot]) - Math.atan2(to[2] - z[foot], to[0] - x[foot]);
+      if (Math.cos(round) < Math.cos(SIDE_ROUND)) continue;
+      const angle = Math.acos(clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (ul * far), -1, 1)), c = far * (1 + 2 * Math.abs(angle - SIDE_ANGLE) + 4 * Math.max(0, v[1] / far - SIDE_STEEP));
+      if (c < least) [least, on] = [c, j];
+    }
+  }
+  return on < 0 ? undefined : { on, to };
 }
 
 /**
@@ -546,23 +902,24 @@ function boughsFor(sk: Skeleton, masses: readonly Mass[], line: Outline): Bough[
  * more than a spray (`long`) away. The `boughs` are grown first. A point with no wood within `longest` of it is left out, and
  * so is wood that is not `leafy`: a dead stub would send wires to a mass. The new sprays have room after the kept.
  */
-function branchOut(sk: Skeleton, t: TwigInstances, stay: readonly number[], points: { at: Vec; node: number }[], boughs: readonly Bough[], long: number, longest: number, rng: Random, leafy?: Uint8Array) {
+function branchOut(sk: Skeleton, t: TwigInstances, stay: readonly number[], points: { at: Vec; node: number; within?: number }[], boughs: readonly Bough[], long: number, longest: number, rng: Random, leafy?: Uint8Array) {
   const w = new Growth(sk, (i) => sk.order[i] > 0 && (!leafy || leafy[i] > 0));
-  for (const { stem, to } of boughs) {
-    const { x, y, z } = w, len = Math.hypot(to[0] - x[stem], to[1] - y[stem], to[2] - z[stem]), steps = Math.max(2, Math.ceil(len / 0.45)), bend = rng.range(-0.05, 0.05) * len;
-    const across: Vec = [-(to[2] - z[stem]) / len, 0, (to[0] - x[stem]) / len];
-    let p = stem;
+  for (const { on, to, radius } of boughs) {
+    const { x, y, z } = w, len = Math.hypot(to[0] - x[on], to[1] - y[on], to[2] - z[on]), steps = Math.max(2, Math.ceil(len / 0.45)), bend = rng.range(-0.05, 0.05) * len;
+    const across: Vec = [-(to[2] - z[on]) / len, 0, (to[0] - x[on]) / len];
+    let p = on;
+    // (It sags a little under its own weight, and its end turns up.)
     for (let i = 1; i <= steps; i++) {
       const f = i / steps, bow = 4 * f * (1 - f);
-      p = w.add(p, x[stem] + (to[0] - x[stem]) * f + across[0] * bow * bend, y[stem] + (to[1] - y[stem]) * f + 0.05 * len * bow, z[stem] + (to[2] - z[stem]) * f + across[2] * bow * bend, (0.007 + 0.0055 * len) * (1 - 0.8 * f) + 0.002);
+      p = w.add(p, x[on] + (to[0] - x[on]) * f + across[0] * bow * bend, y[on] + (to[1] - y[on]) * f - 0.04 * len * bow, z[on] + (to[2] - z[on]) * f + across[2] * bow * bend, radius * (1 - 0.75 * f) + 0.002);
     }
   }
-  // (The nearest to wood first, so that a branch grown for one carries those past it.)
-  const inTurn = points.map((p) => ({ p, d: w.closest(p.at)[1] })).sort((a, b) => a.d - b.d);
+  // (The nearest to wood first, so that a branch grown for one carries those past it. A plate's go no farther than its limbs hold them.)
+  const inTurn = points.map((p) => ({ p, d: w.closest(p.at)[1] })).sort((a, b) => a.d - b.d).filter(({ d }) => leafy || d <= longest);
   points.length = 0;
   for (const { p } of inTurn) {
     const [j, d] = w.closest(p.at);
-    if (j < 0 || d > longest) continue;
+    if (j < 0 || d > (p.within ?? longest)) continue;
     p.node = w.toward(j, p.at, long, 0.55, rng);
     points.push(p);
   }
@@ -621,13 +978,13 @@ class Growth {
     if (bears) this.wood.put(id, x, y, z);
     return id;
   }
-  /** The nearest node to a place, and how far it is. */
-  closest([px, py, pz]: Vec): [number, number] {
+  /** The nearest node to a place, and how far it is; `off`: how much farther a node counts than it is. */
+  closest([px, py, pz]: Vec, off: (i: number) => number = () => 0): [number, number] {
     const { x, y, z, wood } = this;
     let node = -1, least = Infinity;
     for (let out = 1; out <= 4 && node < 0; out++) for (let a = -out; a <= out; a++) for (let b = -out; b <= out; b++) for (let c = -out; c <= out; c++) {
       for (const j of wood.at.get(wood.key(px + a, py + b, pz + c)) ?? []) {
-        const d = Math.hypot(x[j] - px, y[j] - py, z[j] - pz);
+        const d = Math.hypot(x[j] - px, y[j] - py, z[j] - pz) + off(j);
         if (d < least) [least, node] = [d, j];
       }
     }
@@ -642,6 +999,16 @@ class Growth {
       const now = far(j);
       if (now >= d) break;
       d = now;
+    }
+    return j;
+  }
+  /** Grow from a node to a place in one arch, by `step`: it rises from the wood it leaves and comes to the place from over it. Gives the last node. */
+  arch(j: number, [px, py, pz]: Vec, step: number): number {
+    const [ax, ay, az] = [this.x[j], this.y[j], this.z[j]], far = Math.hypot(px - ax, py - ay, pz - az), steps = Math.max(1, Math.ceil(far / step));
+    const [cx, cy, cz] = [ax + 0.4 * (px - ax), Math.max(ay, py) + 0.1 * far, az + 0.4 * (pz - az)];
+    for (let i = 1; i <= steps; i++) {
+      const f = i / steps, a = (1 - f) ** 2, c = 2 * f * (1 - f), b = f * f;
+      j = this.add(j, a * ax + c * cx + b * px, a * ay + c * cy + b * py, a * az + c * cz + b * pz);
     }
     return j;
   }
@@ -666,6 +1033,8 @@ class Growth {
       const p = parent[i];
       sk.radius[i] = Math.min(sk.radius[p], Math.max(this.least.get(i) ?? 0, 0.0022 * Math.sqrt(1 + carried[i]) + 0.0008));
       sk.order[i] = on[p] === i ? sk.order[p] : Math.min(9, sk.order[p] + 1);
+      // (What grows on a new limb is no limb: how it divides is laid when the tree is finished.)
+      if (this.least.size && !this.least.has(i)) sk.order[i] = Math.max(3, sk.order[i]);
       sk.limb[i] = sk.order[p] ? sk.limb[p] : i;
       sk.along[i] = sk.along[p] + Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]);
     }
@@ -675,56 +1044,90 @@ class Growth {
   }
 }
 
+/** A closed crown's limbs are calm over so much of its depth, an open one's in the sky between its pads over so much: a longer bend is the limb's own. */
+const CALM = 0.1, CALM_IN_AIR = 0.25;
 /**
- * Draw the limbs taut between the stem and the masses: wood in open air that sags, hooks or loops comes in to the line it
- * runs along, and a fork up to what it bears. Its sprays go with it.
+ * Draw wood taut between what it leaves and what it bears, where it is `free` to move: a limb that sags, hooks or loops
+ * comes in to the line it runs along, and a bend longer than `over` (m) stays, as the limb's own sweep. Its sprays go with it.
  */
-function drawTaut(sk: Skeleton, t: TwigInstances, masses: readonly Mass[], k: number): void {
+function drawTaut(sk: Skeleton, t: TwigInstances, over: number, k: number, even: boolean, free: (i: number) => boolean = () => true): void {
   const n = sk.count, { x, y, z, parent } = sk, was = [x.slice(0, n), y.slice(0, n), z.slice(0, n)], on: number[][] = Array.from({ length: n }, () => []);
   // (A stub without a leaf comes off the finished tree: it holds nothing.)
   const is = leafy(sk, t.nodeIndex);
   for (let i = 0; i < n; i++) if (is[i] && parent[i] >= 0) on[parent[i]].push(i);
-  const open = on.flatMap((c, i) => (sk.order[i] && c.length && nearestMass(masses, x[i], y[i], z[i])[1] > 1 ? [i] : []));
+  const open = on.flatMap((c, i) => (sk.order[i] && c.length && free(i) ? [i] : []));
+  // (Each piece pulls as its thickness: a thin branch does not draw the limb it leaves into a corner. And each is held a little where
+  // it was. `even`: the wood before a place pulls it only as hard as all that goes on from there, so that a limb gets thinner over
+  // the way it grew to, where its thick end would draw that way in.)
+  const pull = new Float64Array(n), hold = new Float64Array(n), share = new Float64Array(n), thick = (i: number) => Math.max(1e-4, sk.radius[i]) ** 2;
+  for (let i = 0; i < n; i++) {
+    const p = parent[i], l = p < 0 ? 1 : Math.max(0.02, Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p])), w = even ? 1 : thick(i);
+    [pull[i], hold[i]] = [w / l, (w * l) / over ** 2];
+    const all = on[i].reduce((a, j) => a + thick(j), 0);
+    for (const j of on[i]) share[j] = even ? thick(j) / all : 1;
+  }
   // (From the tips in, then from the stem out: a pull runs the whole limb in one sweep.)
   for (let sweep = 0; sweep < 80; sweep++) {
-    for (const i of open.reverse()) for (const a of [x, y, z]) {
-      let sum = a[parent[i]];
-      for (const c of on[i]) sum += a[c];
-      a[i] += k * (sum / (1 + on[i].length) - a[i]);
+    for (const i of open.reverse()) for (const [c, a] of [x, y, z].entries()) {
+      let sum = pull[i] * a[parent[i]] + hold[i] * was[c][i], all = pull[i] + hold[i];
+      for (const j of on[i]) {
+        sum += share[j] * pull[j] * a[j];
+        all += share[j] * pull[j];
+      }
+      a[i] += k * (sum / all - a[i]);
     }
   }
   for (let i = 0; i < t.count; i++) { const j = t.nodeIndex[i]; t.x[i] += x[j] - was[0][j]; t.y[i] += y[j] - was[1][j]; t.z[i] += z[j] - was[2][j]; }
 }
 
-/** How far wood may run through open air to its mass, in times its own radius: past it it is a wire, or a hook, and its sprays go. */
-const OPEN_AIR = 70;
+/** How far wood may run through open air to its mass, in times its own radius: past it it is a wire, or a hook, and its sprays go. A branch to so many sprays (`WIRE_BEARS`) is no wire: it may run `WIRE_ANYWAY` times as far. */
+const OPEN_AIR = 70, WIRE_BEARS = 20, WIRE_ANYWAY = 3;
 /** Drop the sprays that hang so, on the wood from node `first` on. (A spruce's own shoots cross from tier to tier.) */
 function dropHung(sk: Skeleton, t: TwigInstances, masses: readonly Mass[], first: number, k: number): TwigInstances {
-  const air = new Float32Array(sk.count);
+  const air = new Float32Array(sk.count), alone = new Float32Array(sk.count), bears = sprayCount(sk, t);
   for (let i = first; i < sk.count; i++) {
     const p = sk.parent[i];
     if (p < 0 || sk.radius[i] > 0.04) continue;
-    const open = nearestMass(masses, sk.x[i], sk.y[i], sk.z[i])[1] > 1.1;
-    air[i] = air[p] + (open ? Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) / (OPEN_AIR * sk.radius[i]) : 0);
+    const open = nearestMass(masses, sk.x[i], sk.y[i], sk.z[i])[1] > 1.1, far = open ? Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) / (OPEN_AIR * sk.radius[i]) : 0;
+    air[i] = air[p] + far;
+    alone[i] = bears[i] < WIRE_BEARS ? alone[p] + far : 0;
   }
-  for (let i = 0; i < t.count; i++) if (air[t.nodeIndex[i]] > 1) t.scale[i] *= 1 - k;
+  for (let i = 0; i < t.count; i++) if (alone[t.nodeIndex[i]] > 1 || air[t.nodeIndex[i]] > WIRE_ANYWAY) t.scale[i] *= 1 - k;
   return pick(t, Array.from(t.scale.keys()).filter((i) => t.scale[i] > 0.08));
 }
 
-/** A branch this many times its own radius long with no needles by it (`dropHung` counts a pad's empty underside as in it) is a wire if it bears few sprays, and at so many times that whatever it bears. */
-const WIRE = 60, WIRE_BEARS = 20, WIRE_ANYWAY = 3;
+/** How many sprays each node bears, on it and farther out. */
+function sprayCount(sk: Skeleton, t: TwigInstances): Int32Array {
+  const bears = new Int32Array(sk.count);
+  for (let i = 0; i < t.count; i++) bears[t.nodeIndex[i]]++;
+  for (let i = sk.count - 1; i >= 0; i--) if (sk.parent[i] >= 0) bears[sk.parent[i]] += bears[i];
+  return bears;
+}
+
+/** Wood no thicker than this (m, radius) that runs so many times its own radius with no needles by it is a wire, if it bears fewer sprays than `WIRE_BEARS`. */
+const WIRE_THIN = 0.03, WIRE = 90;
+/** Below the leaves, against the sky, a wire is seen so many times as well: it may be that much shorter, and must bear that much more. */
+const UNDER = 2;
+/** How often the wood is laid and looked at: most trees are clean after three. */
+const ROUNDS = 8;
+/** And how often a broad crown's of clumps: later rounds take a few sprays each. */
+export const BROAD_ROUNDS = 3;
 /** How near a spray's middle stands to wood it clothes (m). */
 const CLOTHES = 0.5;
-/** Drop the sprays at the ends of a flat-padded crown's wires: a thin branch seen bare under it against the sky. */
-function dropWires(sk: Skeleton, t: TwigInstances, k: number): TwigInstances {
-  const near = new Cubes(CLOTHES), at: Vec[] = [], bears = new Int32Array(sk.count), air = new Float32Array(sk.count), cut = new Uint8Array(sk.count);
+/** The sprays at the ends of a tree's wires: thin branches seen bare against the sky under a flat-padded crown. */
+function onWires({ skeleton: sk, cambium }: GrownTree): Set<number> {
+  const t = cambium!.twigs, near = new Cubes(CLOTHES), at: Vec[] = [], bears = sprayCount(sk, t), bare = new Float32Array(sk.count), cut = new Uint8Array(sk.count);
+  /** How low the leaves hang within a metre or so of a place. */
+  const floor = new Map<string, number>(), column = (x: number, z: number) => `${Math.floor(x)},${Math.floor(z)}`;
   for (let i = 0; i < t.count; i++) {
     const e = 0.4 * t.scale[i], p: Vec = [t.x[i] + e * t.dx[i], t.y[i] + e * t.dy[i], t.z[i] + e * t.dz[i]];
     at.push(p);
     near.put(i, ...p);
-    bears[t.nodeIndex[i]]++;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const c = column(p[0] + a, p[2] + b);
+      floor.set(c, Math.min(floor.get(c) ?? Infinity, p[1]));
+    }
   }
-  for (let i = sk.count - 1; i >= 0; i--) if (sk.parent[i] >= 0) bears[sk.parent[i]] += bears[i];
   const clothed = (x: number, y: number, z: number) => {
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++)
       for (const i of near.at.get(near.key(x + a * CLOTHES, y + b * CLOTHES, z + c * CLOTHES)) ?? [])
@@ -735,22 +1138,126 @@ function dropWires(sk: Skeleton, t: TwigInstances, k: number): TwigInstances {
     const p = sk.parent[i];
     if (p < 0 || !sk.order[i]) continue;
     cut[i] = cut[p];
-    if (cut[i] || sk.radius[i] > 0.03 || clothed(sk.x[i], sk.y[i], sk.z[i])) continue;
-    air[i] = air[p] + Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) / (WIRE * sk.radius[i]);
-    if (air[i] > (bears[i] < WIRE_BEARS ? 1 : WIRE_ANYWAY)) cut[i] = 1;
+    const seen = sk.y[i] < (floor.get(column(sk.x[i], sk.z[i])) ?? Infinity) ? UNDER : 1;
+    if (cut[i] || sk.radius[i] > WIRE_THIN || bears[i] >= WIRE_BEARS * seen || clothed(sk.x[i], sk.y[i], sk.z[i])) continue;
+    bare[i] = bare[p] + (seen * Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p])) / (WIRE * sk.radius[i]);
+    if (bare[i] > 1) cut[i] = 1;
   }
-  for (let i = 0; i < t.count; i++) if (cut[t.nodeIndex[i]]) t.scale[i] *= 1 - k;
-  return pick(t, Array.from(t.scale.keys()).filter((i) => t.scale[i] > 0.08));
+  return new Set(Array.from({ length: t.count }, (_, i) => i).filter((i) => cut[t.nodeIndex[i]]));
+}
+
+/**
+ * A flat-padded tree without the few sprays that would hang on wires. The wood between its limbs and its leaves is laid
+ * anew when it is finished (`lay`), and only there it shows which do: judged on the wood they grew on, a quarter of a
+ * stone pine's leaves went, and its limbs stayed behind bare. What went leaves other wood to lay, so it is looked at again.
+ */
+export function withoutWires(tree: GrownTree, k: number, lay: (tree: GrownTree) => GrownTree, rounds = ROUNDS): GrownTree {
+  for (let round = 0; round < rounds; round++) {
+    const native = tree.cambium!, t = native.twigs, off = onWires(lay(tree));
+    if (!off.size) break;
+    const scale = t.scale.map((l, i) => (off.has(i) ? l * (1 - k) : l));
+    tree = { ...tree, cambium: { ...native, twigs: pick({ ...t, scale }, Array.from(scale.keys()).filter((i) => scale[i] > 0.08)) } };
+  }
+  return tree;
+}
+
+/** The least window that is closed, beside the square of the crown's half width: a light crown keeps its many small ones. */
+const HOLE = 0.0005;
+/** The sides a closed crown is looked through from, over half a turn (level, one sees the same windows from behind). */
+const SIDES = 12;
+/** How steeply two looks in three go up (their rise by their run), one from each end: a crown is mostly seen from the ground. */
+const UPWARD = 0.18;
+/** How often it is looked through: a spray grows from the wood near its place, not quite where it was asked. */
+const LOOKS = 3;
+/** A gap this wide with no spray before or behind it is a window, and so far to each side of its line a spray's leaves close one, beside a middling spray's length. */
+const WINDOW = 0.2, LEAFY = 0.1;
+/** Wood so far below the highest place on its way out hangs, beside a middling spray's length, and a window there stays: with more sprays to bear, a thin branch that arched over became a thick hook (a Southern magnolia's low limbs). */
+const HANGS = 0.8;
+/**
+ * Where one still sees right through a closed crown, a spray more on the face of the mass there. Each mass was closed by
+ * itself, by how many sprays stand near a place on its face, and those are short and thin. Where their gaps fall behind
+ * each other the sky shows. So it is looked through with its sprays in their places; what closed one side may do for the next.
+ */
+function shutWindows(sk: Skeleton, t: TwigInstances, from: number[], masses: readonly Mass[], wide: number, median: number, rise: number, k: number, rng: Random): { twigs: TwigInstances; from: number[] } {
+  const old = sk.count - from.length, cell = (WINDOW * median) / 3, half = Math.ceil((LEAFY * median) / cell), far = Math.max(...masses.map((m) => Math.hypot(m.x, m.z) + m.r));
+  // (A picture of the crown for each side: `high` cells to a column, a border round it.)
+  const foot = Math.min(...masses.map((m) => m.y - m.h)) - UPWARD * far, edge = half + 2, high = Math.ceil((Math.max(...masses.map((m) => m.y + m.h)) + UPWARD * far - foot) / cell) + 2 * edge, columns = Math.ceil((2 * far) / cell) + 2 * edge;
+  const at = (u: number, y: number) => (Math.round((u + far) / cell) + edge) * high + Math.round((y - foot) / cell) + edge;
+  const disc: number[] = [];
+  for (let p = -half; p <= half; p++) for (let q = -half; q <= half; q++) if (Math.hypot(p, q) * cell <= LEAFY * median + 0.5 * cell) disc.push(p * high + q);
+  for (let round = 0; round < LOOKS; round++) {
+    const points: { mass: number; at: Vec; way: Vec; node: number }[] = [], wood = new Growth(sk), crest = new Float32Array(sk.count);
+    for (let i = 0; i < sk.count; i++) { const p = sk.parent[i]; crest[i] = p >= 0 && sk.order[p] > 0 ? Math.max(crest[p], sk.y[i]) : sk.y[i]; }
+    const hangs = (at: Vec) => { const [j] = wood.closest(at); return j < 0 || crest[j] - sk.y[j] > HANGS * median; };
+    for (let side = 0; side < SIDES; side++) {
+      // (`tilt`: how much a look climbs on its way, from the one end or the other.)
+      const a = (side * Math.PI) / SIDES, ca = Math.cos(a), sa = Math.sin(a), tilt = [0, UPWARD, -UPWARD][side % 3], shut = new Uint8Array(columns * high);
+      const cover = (x: number, y: number, z: number) => {
+        const u = x * ca + z * sa, v = y + tilt * (z * ca - x * sa);
+        if (Math.abs(u) > far || v < foot || v > foot + (high - 2 * edge) * cell) return;
+        const o = at(u, v);
+        for (const d of disc) shut[o + d] = 1;
+      };
+      for (let i = 0; i < t.count; i++) for (let f = 0.15; f < 0.95; f += 0.15) { const e = f * t.scale[i]; cover(t.x[i] + e * t.dx[i], t.y[i] + e * t.dy[i], t.z[i] + e * t.dz[i]); }
+      const closes = ({ at: [x, y, z], way }: { at: Vec; way: Vec }) => { for (let f = 0; f < 0.6; f += 0.15) cover(x - f * median * way[0], y - f * median * way[1], z - f * median * way[2]); };
+      points.forEach(closes);
+      const clear = (o: number) => { for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) if (shut[o + b * high + c]) return false; return true; };
+      const gaps = new Map<number, { mass: number; u: number; up: number; ends: number[] }>();
+      masses.forEach((m, mass) => {
+        const mid = m.x * ca + m.z * sa, eye = m.y + tilt * (m.z * ca - m.x * sa), h2 = m.h * m.h, A = 1 / (m.r * m.r) + (tilt * tilt) / h2;
+        const rows = Math.floor(Math.hypot(m.h, tilt * m.r) / cell), across = Math.floor(m.r / cell);
+        for (let q = -rows; q <= rows; q++) for (let p = -across; p <= across; p++) {
+          // (How near the look comes to the mass's middle, 1 its face, and where it goes in and out of it.)
+          const u = p * cell, up = q * cell, B = (up * tilt) / h2, C = (u * u) / (m.r * m.r) + (up * up) / h2, f = Math.sqrt(Math.max(0, C - (B * B) / A)), o = at(mid + u, eye + up);
+          if (f > 0.8 || gaps.has(o) || !clear(o)) continue;
+          // (Under its lowest masses a crown is open: a spray there hangs below it on wood that sags.)
+          if (up < -0.55 * m.h && !masses.some((n) => n.y < m.y - 0.3 * m.h && Math.abs(n.x * ca + n.z * sa - mid - u) < 0.8 * n.r)) continue;
+          const deep = Math.sqrt((0.9 - f * f) / A);
+          gaps.set(o, { mass, u, up, ends: [B / A + deep, B / A - deep] });
+        }
+      });
+      const seen = new Set<number>();
+      for (const first of gaps.keys()) {
+        if (seen.has(first)) continue;
+        const hole = [first];
+        seen.add(first);
+        for (let i = 0; i < hole.length; i++) for (const o of [hole[i] - high, hole[i] + high, hole[i] - 1, hole[i] + 1]) if (gaps.has(o) && !seen.has(o)) { seen.add(o); hole.push(o); }
+        if (hole.length * cell * cell < HOLE * wide * wide) continue;
+        for (const o of hole) {
+          if (!clear(o)) continue;
+          const { mass, u, up, ends } = gaps.get(o)!, m = masses[mass];
+          for (const w of ends) {
+            const x = m.x + u * ca - w * sa, y = m.y + up - w * tilt, z = m.z + u * sa + w * ca;
+            if (masses.some((n, j) => j !== mass && outOf(n, x, y, z) < 0.82) || hangs([x, y, z])) continue;
+            const point = { mass, at: [x, y, z] as Vec, way: facing(m, x, y, z), node: -1 };
+            points.push(point);
+            closes(point);
+            break;
+          }
+        }
+      }
+    }
+    if (!points.length) break;
+    const more = branchOut(sk, t, Array.from({ length: t.count }, (_, i) => i), points, [], 1.1 * median, Infinity, rng);
+    points.forEach((p, i) => {
+      dress(more.twigs, more.first + i, p.at, p.way, rise, median, sk, rng);
+      light(more.twigs, more.first + i, masses, p.mass, 1, k);
+    });
+    // (Where new wood stands on new wood, the wood of the tree's own under both.)
+    for (const j of more.from) from.push(j < old ? j : from[j - old]);
+    t = more.twigs;
+  }
+  return { twigs: t, from };
 }
 
 /** A new spray, from its node toward its point and a little out of its mass, its top side up; `rise` turns it upward, as a pine's shoots stand. */
-function dress(t: TwigInstances, i: number, at: Vec, way: Vec, rise: number, median: number, sk: Skeleton, rng: Random): void {
+function dress(t: TwigInstances, i: number, at: Vec, way: Vec, rise: number, median: number, sk: Skeleton, rng: Random, least = 0.62): void {
   const j = t.nodeIndex[i], len = Math.hypot(at[0] - sk.x[j], at[1] - sk.y[j], at[2] - sk.z[j]) || 1;
   const x = (at[0] - sk.x[j]) / len + 0.25 * way[0], y = (at[1] - sk.y[j]) / len + 0.25 * way[1] + rise + rng.range(-0.08, 0.12), z = (at[2] - sk.z[j]) / len + 0.25 * way[2], d = Math.hypot(x, y, z) || 1;
   [t.x[i], t.y[i], t.z[i]] = [sk.x[j], sk.y[j], sk.z[j]];
   [t.dx[i], t.dy[i], t.dz[i]] = [x / d, y / d, z / d];
   t.boneT[i] = 1;
-  t.scale[i] = clamp(len * 1.02, 0.62 * median, 1.1 * median);
+  t.scale[i] = clamp(len * 1.02, least * median, 1.1 * median);
   const up: Vec = [0.4 * way[0], 0.4 * way[1] + 0.8, 0.4 * way[2]], along = up[0] * t.dx[i] + up[1] * t.dy[i] + up[2] * t.dz[i];
   const ux = up[0] - along * t.dx[i], uy = up[1] - along * t.dy[i], uz = up[2] - along * t.dz[i], ul = Math.hypot(ux, uy, uz) || 1;
   [t.upx[i], t.upy[i], t.upz[i]] = [ux / ul, uy / ul, uz / ul];
@@ -815,6 +1322,10 @@ function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: n
     if (root[p] >= 0) root[i] = root[p];
     else if (sk.radius[i] < STRAND_THIN && (sk.y[i] - sk.y[p]) / (Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]) || 1) < STRAND_FALL) root[i] = p;
   }
+  // The kinks of its growing come out of the limbs first, and the strands go with them.
+  const grew = [sk.x.slice(0, old), sk.y.slice(0, old), sk.z.slice(0, old)];
+  drawTaut(sk, t, CALM * (height - base), k, true, (i) => root[i] < 0);
+  for (let i = 0; i < old; i++) if (root[i] >= 0) for (const [c, a] of [sk.x, sk.y, sk.z].entries()) a[i] = grew[c][i] + a[root[i]] - grew[c][root[i]];
   // How far its limbs reach each way, smoothed, and drawn to the dome from there.
   const reach = new Float64Array(AROUND).fill(0), at = [sk.x.slice(0, old), sk.y.slice(0, old), sk.z.slice(0, old)];
   const place = (i: number) => line.bearing(at[0][i], at[1][i], at[2][i]);
@@ -822,21 +1333,16 @@ function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: n
     const [d, a, b] = place(i), f = d / line.ideal(b);
     for (let q = -3; q <= 3; q++) { const c = (Math.floor(a) + q + AROUND) % AROUND; reach[c] = Math.max(reach[c], f * (1 - 0.05 * Math.abs(q))); }
   }
+  const move = new Float64Array(3 * old);
   for (let i = 0; i < old; i++) {
-    if (!sk.order[i]) continue;
-    if (root[i] >= 0) {
-      const j = root[i];
-      [sk.x[i], sk.y[i], sk.z[i]] = [at[0][i] + sk.x[j] - at[0][j], at[1][i] + sk.y[j] - at[1][j], at[2][i] + sk.z[j] - at[2][j]];
-      continue;
-    }
+    if (!sk.order[i] || root[i] >= 0) continue;
     const [d, a, b] = place(i), full = line.ideal(b);
     if (d < 1e-3) continue;
     const f = d / full, now = 0.5 * (reach[Math.floor(a) % AROUND] + 1), to = Math.min(0.9, f / Math.max(0.4, now)), w = k * r.dome * smooth(0.2, 0.8, f), s = 1 + w * (to / f - 1);
-    sk.x[i] = cx + (sk.x[i] - cx) * s;
-    sk.y[i] = mid + (sk.y[i] - mid) * s;
-    sk.z[i] = cz + (sk.z[i] - cz) * s;
-    if (clear) [sk.x[i], , sk.z[i]] = clear(sk.x[i], sk.y[i], sk.z[i], HILL_ROOM);
+    const px = cx + (sk.x[i] - cx) * s, py = mid + (sk.y[i] - mid) * s, pz = cz + (sk.z[i] - cz) * s, [tx, , tz] = clear ? clear(px, py, pz, HILL_ROOM) : [px, py, pz];
+    move.set([tx - sk.x[i], py - sk.y[i], tz - sk.z[i]], 3 * i);
   }
+  moveWood(sk, move, (i) => root[i] >= 0);
   // The crown's billows, each with a fall of strands of its own.
   let billows = domeMasses((up) => line.ideal((up / Math.PI + 0.5) * UP), wide, cx, mid, cz, median, r, rng);
   if (slope) billows = massesClear(billows, slope, line);
@@ -887,9 +1393,10 @@ function idealizeCurtain(sk: Skeleton, t: TwigInstances, height: number, base: n
     d *= rng.range(0.94, 1);
     const p: Vec = [cx + way[0] * d, mid + way[1] * d, cz + way[2] * d], face = facing(on, ...p), flat = Math.hypot(face[0], face[2]) || 1, out: Vec = [face[0] / flat, 0, face[2] / flat];
     if (cover.count(...p) >= 2) continue;
-    const [j, far] = w.closest(p);
+    // (From wood that lies in under it: a branch does not come back in, or down, to a strand.)
+    const [j, far] = w.closest(p, (i) => Math.max(0, w.y[i] - p[1]) + Math.max(0, Math.hypot(w.x[i] - cx, w.z[i] - cz) - Math.hypot(p[0] - cx, p[2] - cz)));
     if (j < 0 || far > 0.4 * wide) continue;
-    let node = w.toward(j, p, 0.3, 0.4, rng), [x, y, z] = [w.x[node], w.y[node], w.z[node]];
+    let node = w.arch(j, p, 0.4), [x, y, z] = [w.x[node], w.y[node], w.z[node]];
     // (The twig it hangs from is leafy too where it comes out of the crown.)
     for (let c = 0, q = node; c < 3 && q >= old; c++, q = w.parent[q]) {
       nodes.push(q);

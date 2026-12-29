@@ -314,6 +314,8 @@ const stride = 9;
 interface Port {
   node: number;
   incoming: boolean;
+  /** The wood that comes in runs on into it. */
+  main: boolean;
   station: number;
   row: number[];
   direction: Vec3;
@@ -325,6 +327,8 @@ interface Junction {
   node: number;
   origin: Vec3;
   ports: Port[];
+  /** Each port's wood as it is drawn, from where its line starts at the node to the port: rows of the line. */
+  arms: number[][][];
 }
 interface Cut {
   start?: Port;
@@ -361,6 +365,28 @@ function sample(p: Path, station: number): number[] {
 /** A piece of a limb its foot (`limbFoot`) lies on: whose foot, and how far along the piece it reaches (m). */
 export type FootHold = { limb: number; to: number };
 
+/**
+ * A limb at least this share as thick as the wood it leaves divides it, and the two are one surface; a thinner one
+ * grows out of its side, on a foot or collar of its own (limbFoot.ts, geometry.ts). Joined as well, a conifer's bough
+ * a tenth as thick as its trunk stood on a cone of bark as deep as the trunk.
+ */
+const DIVIDES = 0.5;
+
+/** The rows of a limb's lines from the node on (or back from it) to `port`. */
+function armOf(sk: Skeleton, wood: WoodLines, root: number, port: Port): number[][] {
+  const rows: number[][] = [];
+  for (let id = root; ; id = port.incoming ? sk.parent[id] : wood.main[id]) {
+    const p = path(wood.line[id]!), n = p.arc.length;
+    for (let q = 0; q < n; q++) {
+      const j = port.incoming ? n - 1 - q : q;
+      if (id !== port.node || (port.incoming ? p.arc[j] > port.station + 1e-6 : p.arc[j] < port.station - 1e-6)) rows.push([...p.line.subarray(j * stride, (j + 1) * stride)]);
+    }
+    if (id === port.node) break;
+  }
+  rows.push(port.row);
+  return rows;
+}
+
 export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8Array, held?: ReadonlyMap<number, FootHold>) {
   const cuts = new Map<number, Cut>(),
     lines = new Map<number, Float64Array>(),
@@ -372,6 +398,7 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8
     const p = sk.parent[i];
     if (p >= 0) degree[p]++;
     if (p < 0 || nodeState?.[i] === 2 || nodeState?.[p] === 2 || sk.radius[i] < 0.044 || sk.radius[p] < 0.085 || sk.parent[p] < 0 || sk.y[p] < 2.8) continue;
+    if (wood.main[p] !== i && sk.radius[i] < DIVIDES * sk.radius[p]) continue;
     const group = children.get(p);
     if (group) group.push(i);
     else children.set(p, [i]);
@@ -440,6 +467,7 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8
           ports.push({
             node: id,
             incoming,
+            main: roots[ix] === wood.main[node],
             station,
             row,
             direction: toward,
@@ -475,7 +503,7 @@ export function planJoinedForks(sk: Skeleton, wood: WoodLines, nodeState?: Uint8
       else cut.start = port;
       cuts.set(port.node, cut);
     }
-    junctions.push({ node, origin, ports });
+    junctions.push({ node, origin, ports, arms: ports.map((port, i) => armOf(sk, wood, roots[i], port)) });
   }
   for (const [id, cut] of cuts) {
     const p = path(wood.line[id]!);
@@ -511,6 +539,16 @@ export function barkGrain(x: number, y: number, z: number): number {
   return 1 + GRAIN_BEARINGS * tilt + bearing;
 }
 
+/** How wide the hollow is that a limb leaves a fork's stem in, in the limb's radii, and over which last share of the way to a port it closes. */
+const HOLLOW = 0.9;
+const HOLLOW_CLOSES = 0.3;
+/**
+ * It opens over this much of the limb's way from where it starts inside the stem, in its radii: on the stem's far side there is none.
+ * (There was, and the stem stood out all round; opened over half a radius, its edge ran round the stem as a wrinkle.)
+ */
+const HOLLOW_OPENS = 3;
+const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
 export function joinForkSurface(b: Builder, junction: Junction, triangles: number[]) {
   const { ports, origin } = junction;
   const ends = ports.map((p) => new Vec3(...p.row.slice(0, 3)).sub(origin));
@@ -521,63 +559,42 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
   const grain = ports[0].direction.clone().negate();
   const grainCode = barkGrain(grain.x, grain.y, grain.z);
   const core = Math.max(...radii) * 0.78;
-  const k = core * 0.36;
-  // Match the centerline tangent at each cut. A straight capsule can meet a
-  // turning bough obliquely and leave a folded lip on the inside of the elbow.
-  const segments = ports.map((port, i) => {
-    const tangent = new Vec3(...port.row.slice(3, 6)).multiplyScalar(port.incoming ? -1 : 1);
-    const end = ends[i],
-      control = end.clone().addScaledVector(tangent, -lengths[i] * 0.45);
+  // Each arm is its own tube, just as thick and where it is drawn without the fork: so the surface is the tube's at
+  // every port. (Drawn from the node at one thickness for all, the trunk drew in there and stood out again in a ring.)
+  const arms = junction.arms.map((rows, i) => {
     const pieces = [];
-    let start = new Vec3();
-    for (let n = 1; n <= 5; n++) {
-      const t = n / 5;
-      const stop = control
-        .clone()
-        .multiplyScalar(2 * (1 - t) * t)
-        .addScaledVector(end, t * t);
-      const delta = stop.clone().sub(start);
-      pieces.push({
-        start,
-        delta,
-        inverseLengthSq: 1 / Math.max(1e-12, delta.lengthSq()),
-        r0: core + ((radii[i] - core) * (n - 1)) / 5,
-        dr: (radii[i] - core) / 5,
-      });
-      start = stop;
+    for (let q = 1; q < rows.length; q++) {
+      const start = new Vec3(...rows[q - 1].slice(0, 3)).sub(origin);
+      const delta = new Vec3(...rows[q].slice(0, 3)).sub(origin).sub(start);
+      if (delta.lengthSq() < 1e-12) continue;
+      pieces.push({ start, delta, inverseLengthSq: 1 / delta.lengthSq(), r0: rows[q - 1][6], dr: rows[q][6] - rows[q - 1][6] });
     }
-    return pieces;
+    // (A limb's line starts back inside the stem, under the node.)
+    const start = pieces[0].start, way = ends[i].clone().sub(start), length = way.length();
+    return { pieces, stem: ports[i].incoming || ports[i].main, start, way: way.multiplyScalar(1 / length), length, radius: radii[i] };
   });
-  const maxPortR = Math.max(...radii);
-  const armMeta = ends.map((end, i) => ({
-    invLen2: 1 / Math.max(1e-12, end.lengthSq()),
-    isSubordinateCollar: origin.y > 0.65 && !ports[i].incoming && radii[i] < 0.82 * maxPortR,
-    collarAmp: 0.085 * radii[i],
-    end,
-  }));
+  const off = (arm: (typeof arms)[number], point: Vec3): number => {
+    let closest = Infinity;
+    for (const { start, delta, inverseLengthSq, r0, dr } of arm.pieces) {
+      const x = point.x - start.x, y = point.y - start.y, z = point.z - start.z;
+      const t = Math.max(0, Math.min(1, (x * delta.x + y * delta.y + z * delta.z) * inverseLengthSq));
+      closest = Math.min(closest, Math.sqrt((x - t * delta.x) ** 2 + (y - t * delta.y) ** 2 + (z - t * delta.z) ** 2) - r0 - t * dr);
+    }
+    return closest;
+  };
+  const stem = arms.filter((arm) => arm.stem), limbs = arms.filter((arm) => !arm.stem);
+  /** How far out toward an arm's port a point is, along the straight way there from its start. (By the nearest piece of the arm it jumped at every bend, and the light with it.) */
+  const out = ({ start, way }: (typeof arms)[number], point: Vec3) => (point.x - start.x) * way.x + (point.y - start.y) * way.y + (point.z - start.z) * way.z;
+  // The stem runs on through the fork, and each limb leaves it in a hollow as wide as the limb asks, which closes before the ports.
   function field(point: Vec3) {
-    let distance = Infinity;
-    for (let ai = 0; ai < segments.length; ai++) {
-      const arm = segments[ai];
-      let closest = Infinity;
-      for (const { start, delta, inverseLengthSq, r0, dr } of arm) {
-        const x = point.x - start.x,
-          y = point.y - start.y,
-          z = point.z - start.z;
-        const t = Math.max(0, Math.min(1, (x * delta.x + y * delta.y + z * delta.z) * inverseLengthSq));
-        closest = Math.min(
-          closest,
-          Math.sqrt((x - t * delta.x) ** 2 + (y - t * delta.y) ** 2 + (z - t * delta.z) ** 2) - r0 - t * dr,
-        );
-      }
-      const meta = armMeta[ai];
-      if (meta.isSubordinateCollar) {
-        const proj = Math.max(0, Math.min(1, point.dot(meta.end) * meta.invLen2));
-        const tOff = (proj - 0.24) / 0.22;
-        closest -= meta.collarAmp * Math.exp(-tOff * tOff);
-      }
-      const overlap = Math.max(0, k - Math.abs(distance - closest));
-      distance = Math.min(distance, closest) - (overlap * overlap) / (4 * k);
+    let distance = Infinity, open = 1;
+    for (const arm of stem) distance = Math.min(distance, off(arm, point));
+    for (const arm of arms) open *= smooth((1 - out(arm, point) / arm.length) / HOLLOW_CLOSES);
+    for (const arm of limbs) {
+      const d = off(arm, point);
+      const k = Math.max(1e-6, HOLLOW * arm.radius * open * smooth(out(arm, point) / (HOLLOW_OPENS * arm.radius)));
+      const overlap = Math.max(0, k - Math.abs(distance - d));
+      distance = Math.min(distance, d) - (overlap * overlap) / (4 * k);
     }
     return distance;
   }
@@ -611,9 +628,15 @@ export function joinForkSurface(b: Builder, junction: Junction, triangles: numbe
       a = j * 2.399963229728653;
     const dir = new Vec3(h * Math.cos(a), y, h * Math.sin(a));
     if (ports.some((p) => p.direction.dot(dir) > Math.cos(p.aperture + borderAngle))) continue;
+    // (Out from the node to where the way first leaves the wood: past there it may run into an arm again.)
     let lo = 0,
       hi = Math.max(...lengths) + 2 * Math.max(...radii);
-    for (let it = 0; it < 14; it++) {
+    for (let it = 0, s = 0; it < 40 && s < hi; it++) {
+      const f = field(dir.clone().multiplyScalar(s));
+      if (f >= 0) hi = s;
+      else (lo = s), (s += Math.max(-f, 0.02 * core));
+    }
+    for (let it = 0; it < 12; it++) {
       const mid = 0.5 * (lo + hi);
       if (field(dir.clone().multiplyScalar(mid)) < 0) lo = mid;
       else hi = mid;
