@@ -56,8 +56,12 @@ const FEW = 20, BARE = 1, BY = 0.5, AGAIN = [0, 0.4], BETTER = 0.15, IN = 0.11, 
 const BETWEEN = 0.9;
 /** How far a laid path may stray from what it was, and how long a piece may be before it is divided to bend in the wind. */
 const STRAY = 0.034, PIECE = 0.8;
-/** The same for the shoots that hang from a tree that weeps with age (`weeps`): each bends over in one arc, which had two corners in it. */
-const ARC_STRAY = 0.012;
+/**
+ * The same for a tree that weeps with age (`weeps`), whose crown is all fine twigs, and for the shoots that hang from it:
+ * those bend over in one arc, which had two corners in it, and then hang straight, in longer pieces. `GAUGE`: how much
+ * farther than on another tree a piece's thickness may be from what it was, where a twig is a few millimetres through.
+ */
+const TWIGS_STRAY = 0.045, ARC_STRAY = 0.018, ARC_PIECE = 1.2, GAUGE = 2.5;
 /** How much thicker a limb gets toward its stem with nothing leaving it (m of radius a metre), and the way over which wood comes down to the thickness of what goes on from it. */
 const TAPER = 0.03, CONE = 0.35;
 /** Past a limb at least this share of its thickness, wood that goes on as thick as this at least comes down to its own no faster than this (m per m). */
@@ -1302,7 +1306,7 @@ function finish(tree: GrownTree, native: CambiumNativeData, wood: Wood, strand: 
     while (p >= 0 && !holds(p)) { run.push(p); p = wood.parent[p]; }
     if (p >= 0) run.push(p);
     run.reverse();
-    const pick = p >= 0 ? thin(wood, run, radius, arcs && hanging(i) ? ARC_STRAY : STRAY) : run;
+    const pick = p >= 0 ? (!arcs ? thin(wood, run, radius) : hanging(i) ? thin(wood, run, radius, ARC_STRAY, ARC_PIECE, GAUGE) : thin(wood, run, radius, TWIGS_STRAY, PIECE, GAUGE)) : run;
     let q = p >= 0 ? index[p] : -1;
     for (const j of pick) if (j !== p) { index[j] = used.length; used.push(j); parentOf.push(q); q = index[j]; }
     for (let a = 0, c = 0; c < run.length; c++) {
@@ -1454,16 +1458,16 @@ function across(ux: number, uy: number, uz: number, x: number, y: number, z: num
  * Of a run of nodes, those it takes to stay near the whole of it, its thickness with it (Ramer, Douglas and Peucker), in
  * pieces that still bend in the wind.
  */
-function thin(wood: Wood, run: readonly number[], radius: Float64Array, stray = STRAY): number[] {
+function thin(wood: Wood, run: readonly number[], radius: Float64Array, stray = STRAY, piece = PIECE, gauge = 1): number[] {
   const { x, y, z } = wood, out = [run[0]];
   const walk = (a: number, b: number): void => {
     let worst = 1, at = -1;
     const i = run[a], j = run[b], dx = x[j] - x[i], dy = y[j] - y[i], dz = z[j] - z[i], l2 = dx * dx + dy * dy + dz * dz || 1e-12;
-    const long = l2 > (PIECE * wood.fine) ** 2, r = a ? radius[i] : Math.min(radius[i], radius[run[1]]);
+    const long = l2 > (piece * wood.fine) ** 2, r = a ? radius[i] : Math.min(radius[i], radius[run[1]]);
     for (let c = a + 1; c < b; c++) {
       const k = run[c], u = clamp(((x[k] - x[i]) * dx + (y[k] - y[i]) * dy + (z[k] - z[i]) * dz) / l2, 0, 1);
       const off = Math.hypot(x[k] - x[i] - u * dx, y[k] - y[i] - u * dy, z[k] - z[i] - u * dz), thicker = Math.abs(radius[k] - r - u * (radius[j] - r));
-      const d = off / Math.max(stray * wood.fine, 0.4 * radius[k]) + thicker / Math.max(0.001, 0.2 * radius[k]) + (long ? 2 - 2 * Math.abs(2 * u - 1) : 0);
+      const d = off / Math.max(stray * wood.fine, 0.4 * radius[k]) + thicker / Math.max(0.001 * gauge, 0.2 * radius[k]) + (long ? 2 - 2 * Math.abs(2 * u - 1) : 0);
       if (d > worst) [worst, at] = [d, c];
     }
     if (at < 0) out.push(run[b]);

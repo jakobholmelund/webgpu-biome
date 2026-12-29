@@ -997,7 +997,7 @@ function leafy(sk: Skeleton, nodes: Iterable<number>): Uint8Array {
 }
 
 /** The sprays that `stay`, with room for `more` after them. */
-function pick(t: TwigInstances, stay: readonly number[], more = 0): TwigInstances {
+export function withSprays(t: TwigInstances, stay: readonly number[], more = 0): TwigInstances {
   const count = stay.length + more, twigs = { count } as unknown as Record<string, unknown>;
   for (const [name, a] of Object.entries(t) as [string, unknown][]) {
     if (!ArrayBuffer.isView(a)) continue;
@@ -1100,7 +1100,7 @@ class Growth {
       sk.limb[i] = sk.order[p] ? sk.limb[p] : i;
       sk.along[i] = sk.along[p] + Math.hypot(x[i] - x[p], y[i] - y[p], z[i] - z[p]);
     }
-    const made = pick(t, stay, nodes.length);
+    const made = withSprays(t, stay, nodes.length);
     nodes.forEach((node, i) => { made.nodeIndex[stay.length + i] = node; });
     return { twigs: made };
   }
@@ -1155,7 +1155,7 @@ function dropHung(sk: Skeleton, t: TwigInstances, masses: readonly Mass[], first
     alone[i] = bears[i] < WIRE_BEARS ? alone[p] + far : 0;
   }
   for (let i = 0; i < t.count; i++) if (alone[t.nodeIndex[i]] > 1 || air[t.nodeIndex[i]] > WIRE_ANYWAY) t.scale[i] *= 1 - k;
-  return pick(t, Array.from(t.scale.keys()).filter((i) => t.scale[i] > 0.08));
+  return withSprays(t, Array.from(t.scale.keys()).filter((i) => t.scale[i] > 0.08));
 }
 
 /** How many sprays each node bears, on it and farther out. */
@@ -1218,13 +1218,13 @@ export function withoutWires(tree: GrownTree, k: number, lay: (tree: GrownTree) 
     const native = tree.cambium!, t = native.twigs, off = onWires(lay(tree));
     if (!off.size) break;
     const scale = t.scale.map((l, i) => (off.has(i) ? l * (1 - k) : l));
-    tree = { ...tree, cambium: { ...native, twigs: pick({ ...t, scale }, Array.from(scale.keys()).filter((i) => scale[i] > 0.08)) } };
+    tree = { ...tree, cambium: { ...native, twigs: withSprays({ ...t, scale }, Array.from(scale.keys()).filter((i) => scale[i] > 0.08)) } };
   }
   return tree;
 }
 
-/** Wood is a bare wire that goes so far without a fork (of the tree's height) and bears fewer sprays than this (for that length); what falls steeper than this from a limb hangs, and is none. */
-const LONE_LIMB = 0.12, LONE_BEARS = 12, LONE_FALL = -0.3;
+/** Wood is a bare wire that goes so far without a fork (of the tree's height; less on one that is not old) and bears fewer sprays than this (for that length; there, or than this share of all it has); what falls steeper than this from a limb hangs, and is none. */
+const LONE_LIMB = 0.12, LONE_YOUNG = 0.1, LONE_SIDE = 0.14, LONE_BEARS = 12, LONE_SHARE = 0.026, LONE_FALL = -0.3;
 
 /**
  * An old weeping tree, or one whose crown is wider than deep, without the few sprays for which a bare wire would leave its
@@ -1232,8 +1232,9 @@ const LONE_LIMB = 0.12, LONE_BEARS = 12, LONE_FALL = -0.3;
  */
 export function withoutLoneLimbs(tree: GrownTree, laid: GrownTree, lay: (tree: GrownTree) => GrownTree, old: boolean): GrownTree {
   for (let round = 0; round < ROUNDS; round++) {
-    const sk = laid.skeleton, t = laid.cambium!.twigs, height = tree.size.height, bears = new Int32Array(sk.count), kids = new Int32Array(sk.count), run = new Float64Array(sk.count), lone = new Uint8Array(sk.count), off = new Uint8Array(sk.count);
+    const sk = laid.skeleton, t = laid.cambium!.twigs, height = tree.size.height, bears = new Int32Array(sk.count), kids = new Int32Array(sk.count), run = new Float64Array(sk.count), lone = new Uint8Array(sk.count), off = new Uint8Array(sk.count), side = new Uint8Array(sk.count);
     for (let k = 0; k < t.count; k++) bears[t.nodeIndex[k]]++;
+    const here = bears.slice();
     for (let i = sk.count - 1; i > 0; i--) if (sk.parent[i] >= 0) { bears[sk.parent[i]] += bears[i]; kids[sk.parent[i]]++; }
     // (A wire is found at its far end, and all it bears goes.)
     const wire = new Uint8Array(sk.count);
@@ -1242,13 +1243,15 @@ export function withoutLoneLimbs(tree: GrownTree, laid: GrownTree, lay: (tree: G
       if (p < 0 || sk.order[i] === 0) continue;
       const l = Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]);
       off[i] = sk.order[p] === 0 || (off[p] && kids[p] === 1) ? 1 : 0;
-      run[i] = (sk.order[p] === 0 ? 0 : kids[p] > 1 ? (old ? 0 : -Infinity) : run[p]) + (off[i] || sk.y[i] - sk.y[p] > LONE_FALL * l ? l : 0);
-      if (run[i] > LONE_LIMB * height && bears[i] < LONE_BEARS * (old ? run[i] / (LONE_LIMB * height) : 1)) for (let j = i; !wire[j]; j = sk.parent[j]) { wire[j] = 1; if (sk.order[sk.parent[j]] === 0 || kids[sk.parent[j]] > 1) break; }
+      // (Off a limb of a tree that is not old, only wood that bears nothing all along is a wire.)
+      side[i] = !old && sk.order[p] > 0 && (kids[p] > 1 || side[p]) ? 1 : 0;
+      run[i] = (sk.order[p] === 0 || kids[p] > 1 || (side[i] && here[p]) ? 0 : run[p]) + (off[i] || sk.y[i] - sk.y[p] > LONE_FALL * l ? l : 0);
+      if (run[i] > (old ? LONE_LIMB : side[i] ? LONE_SIDE : LONE_YOUNG) * height && bears[i] < (old ? (LONE_BEARS * run[i]) / (LONE_LIMB * height) : side[i] ? LONE_BEARS : Math.max(LONE_BEARS, LONE_SHARE * t.count))) for (let j = i; !wire[j]; j = sk.parent[j]) { wire[j] = 1; if (sk.order[sk.parent[j]] === 0 || kids[sk.parent[j]] > 1) break; }
     }
     for (let i = 1; i < sk.count; i++) lone[i] = wire[i] || (sk.parent[i] >= 0 && sk.order[i] > 0 && lone[sk.parent[i]]) ? 1 : 0;
     const native = tree.cambium!, stays = Array.from({ length: t.count }, (_, k) => k).filter((k) => !lone[t.nodeIndex[k]]);
     if (stays.length === t.count) break;
-    tree = { ...tree, cambium: { ...native, twigs: pick(native.twigs, stays) } };
+    tree = { ...tree, cambium: { ...native, twigs: withSprays(native.twigs, stays) } };
     laid = lay(tree);
   }
   return laid;

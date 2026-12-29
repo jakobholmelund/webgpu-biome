@@ -17,7 +17,8 @@ import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, typ
 import { type CambiumDna, clampDna, fullyWeeps, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
 import { clumpsOfSprays, fromNearest } from "./cambium/clumps.ts";
 import { lobeCount } from "./lobes.ts";
-import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, withoutLoneLimbs, withoutWires } from "./cambium/ideal.ts";
+import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, withoutLoneLimbs, withoutWires, withSprays } from "./cambium/ideal.ts";
+import { spraysThatShow } from "./cambium/overlap.ts";
 import { RIM_HANG_LEAST, RIM_HANG_MOST } from "./cambium/scaffold.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { buildTwigPrototypes } from "./cambium/twigs.ts";
@@ -1499,6 +1500,24 @@ function overHill(tree: GrownTree): GrownTree {
   return turned ? { ...tree, cambium: { ...native, twigs } } : tree;
 }
 
+/** A tree with the limbs that stand out past its outline drawn in, `k` of the way (`drawIn`), and all that is on them. */
+function evenOutline(tree: GrownTree, k: number): GrownTree {
+  const native = tree.cambium!, by = drawIn(tree.skeleton, native.twigs, k), sk = tree.skeleton, tw = native.twigs;
+  const beside = <T extends { node: Int32Array; x: Float32Array; z: Float32Array }>(a: T): T => ({ ...a, x: a.x.map((v, i) => v + by.x[a.node[i]]), z: a.z.map((v, i) => v + by.z[a.node[i]]) });
+  return {
+    ...tree,
+    skeleton: { ...sk, x: sk.x.map((v, i) => v + by.x[i]), z: sk.z.map((v, i) => v + by.z[i]) },
+    clumps: beside(tree.clumps),
+    ...(tree.grafts ? { grafts: beside(tree.grafts) } : {}),
+    cambium: { ...native, twigs: { ...tw, x: tw.x.map((v, i) => v + by.x[tw.nodeIndex[i]]), z: tw.z.map((v, i) => v + by.z[tw.nodeIndex[i]]) } },
+  };
+}
+
+/** How far a natural young tree's outline is evened (`evenOutline`), of a species that weeps with age: a single limb out of a slim young crown is a mistake to the eye. */
+const YOUNG_EVEN = 0.7;
+/** The least of what a spray of such a tree covers that it must cover alone to stay (`spraysThatShow`): when it is young, with few sprays, and when old. */
+const SHOWS_YOUNG = 0.03, SHOWS_OLD = 0.06;
+
 /** A tree grown from its ideal genes, its crown then drawn to its ideal (cambium/ideal.ts). */
 function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: Stand | undefined, options: CambiumGrowthOptions, dna: CambiumDna, k: number): GrownTree {
   const recipe = idealRecipe(dna);
@@ -1506,16 +1525,7 @@ function idealTree(species: TreeSpecies, size: TreeSize, seed: number, stand: St
     if (dna.weeps === undefined) return matureCambiumTree(species, size, seed, stand, options);
     // (A tree that weeps only with age is not drawn anew: it is the one it grows as, of calmer genes and with an even outline.)
     const tree = matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...idealGenes(dna, k) } }), native = tree.cambium;
-    if (!native?.twigs.count) return tree;
-    const by = drawIn(tree.skeleton, native.twigs, k), sk = tree.skeleton, tw = native.twigs;
-    const beside = <T extends { node: Int32Array; x: Float32Array; z: Float32Array }>(a: T): T => ({ ...a, x: a.x.map((v, i) => v + by.x[a.node[i]]), z: a.z.map((v, i) => v + by.z[a.node[i]]) });
-    return {
-      ...tree,
-      skeleton: { ...sk, x: sk.x.map((v, i) => v + by.x[i]), z: sk.z.map((v, i) => v + by.z[i]) },
-      clumps: beside(tree.clumps),
-      ...(tree.grafts ? { grafts: beside(tree.grafts) } : {}),
-      cambium: { ...native, twigs: { ...tw, x: tw.x.map((v, i) => v + by.x[tw.nodeIndex[i]]), z: tw.z.map((v, i) => v + by.z[tw.nodeIndex[i]]) } },
-    };
+    return native?.twigs.count ? evenOutline(tree, k) : tree;
   }
   // (Its crown is drawn with its sprays at their full size, and they keep the one they get there.)
   const genes = idealGenes(dna, k), tree = fullSprays(matureCambiumTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...genes } }), { ...dna, ...genes });
@@ -1569,9 +1579,9 @@ export function cambiumTreeAsGrown(
 ): { tree: GrownTree; dna: CambiumDna; drawn: boolean } {
   const k = clamp(options.ideal ?? 0, 0, 1);
   const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), levelStand(stand), hasHostFoot(options)), ...options.dna });
-  return k > 0
-    ? { tree: idealTree(species, size, seed, stand, options, dna, k), dna: { ...dna, ...idealGenes(dna, k) }, drawn: Boolean(idealRecipe(dna)) }
-    : { tree: matureCambiumTree(species, size, seed, stand, options), dna, drawn: false };
+  if (k > 0) return { tree: idealTree(species, size, seed, stand, options, dna, k), dna: { ...dna, ...idealGenes(dna, k) }, drawn: Boolean(idealRecipe(dna)) };
+  const tree = matureCambiumTree(species, size, seed, stand, options), even = dna.weeps === undefined ? 0 : YOUNG_EVEN * (1 - Math.min(1, dna.weeps));
+  return { tree: even && tree.cambium?.twigs.count ? evenOutline(tree, even) : tree, dna, drawn: false };
 }
 
 /**
@@ -1580,9 +1590,11 @@ export function cambiumTreeAsGrown(
  * the wood is laid where they end up.
  */
 export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiumTreeAsGrown>, seed: number): GrownTree {
+  // (An airy crown of many small sprays has no use for those that no one sees, nor for the wood under them.)
+  if (dna.weeps !== undefined && tree.cambium?.twigs.count) tree = { ...tree, cambium: { ...tree.cambium, twigs: withSprays(tree.cambium.twigs, spraysThatShow(tree.cambium.twigs, SHOWS_YOUNG + (SHOWS_OLD - SHOWS_YOUNG) * Math.min(1, dna.weeps))) } };
   // (A natural tree of a species that has an ideal keeps the limbs that arch over as it grew them.)
   const lay = (t: GrownTree): GrownTree => ramify(t, dna, seed, drawn || !idealRecipe(dna)), first = lay(tree);
-  const laid = first.cambium && (dna.wideCrown || fullyWeeps(dna)) ? withoutLoneLimbs(tree, first, lay, fullyWeeps(dna) > 0) : first;
+  const laid = first.cambium && dna.weeps !== undefined ? withoutLoneLimbs(tree, first, lay, !dna.wideCrown || fullyWeeps(dna) > 0) : first;
   return taperStem(overHill(drawn ? laid : fullSprays(laid, dna)), dna);
 }
 

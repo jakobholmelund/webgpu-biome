@@ -4409,7 +4409,7 @@ function finishingSlots(dna: CambiumDna): number {
 /** The size of the sprays on the limbs of a tree whose habit goes with its age (`weepHeight`), by its height (m): the smaller the tree, the shorter its twigs. */
 export const agedSpray = (height: number): number => 0.55 * mix(0.7, 1, clamp((height - 4) / 9, 0, 1));
 /** The size of those on what hangs from them, how much more steeply than their wood those rise that do not nod, and how far each turns from that (as a share of its length): side by side they were the bristles of a brush. */
-const PENDANT_SPRAY = 0.55, YOUNG_RISE = 0.4, SPRAY_STRAYS = 0.55;
+const PENDANT_SPRAY = 0.55, YOUNG_RISE = 0.4, SPRAY_STRAYS = 0.55, SPRAY_ROLLS = 1.1, YOUNG_NODS = -0.35;
 /** How long the shoots are that hang from a tree's limbs, for each metre of its height (times the root of `weeps`: the first are few, and no stubs), over how much of its length one bends (m), the most it turns (radians) and is long (m) in one piece, the most nodes they have, and the most metres over the square of its height. */
 const PENDANT_NODES = 9000, PENDANT_METRES = 3.75, PENDANT = 0.17, PENDANT_BEND = 0.65, PENDANT_TURN = 0.3, PENDANT_PIECE = 0.5;
 /** The share of an old weeping tree's shoots that end at the crown's foot, and how far over it that reaches, of its height. */
@@ -6238,7 +6238,7 @@ function extractCambiumTree(
     selIdx = idxs;
   }
 
-  if (rwLen && (dna.wideCrown || fullyWeeps(dna))) {
+  if (rwLen && dna.weeps !== undefined) {
     const all = selIdx ?? Int32Array.from({ length: rwLen }, (_, i) => i);
     selIdx = inCompany(sprays, all.subarray(0, Math.min(maxTwigs, all.length)), LONE_WITHIN * maxSkY);
   }
@@ -6347,7 +6347,7 @@ function extractCambiumTree(
         : stool || onPendant
           ? twDy
         : aged
-          ? nods ? twDy * 0.3 - 0.45 : twDy + youngRise + 0.5 * SPRAY_STRAYS * (stray(twVar, 7) - 0.5)
+          ? nods ? twDy * 0.3 - 0.45 : twDy + youngRise * mix(YOUNG_NODS, 1, stray(twVar, 13)) + 0.5 * SPRAY_STRAYS * (stray(twVar, 7) - 0.5)
         : dna.apicalDominance < 0.68 && !isExcurrentWhorled
           ? twDy * 0.26 + 0.06 * (1 - dna.leafDroop)
           : sprayTaper > 0
@@ -6419,6 +6419,13 @@ function extractCambiumTree(
     twigs.ux[k] = uLen > 1e-9 ? uxRaw / uLen : 0;
     twigs.uy[k] = uLen > 1e-9 ? uyRaw / uLen : 1;
     twigs.uz[k] = uLen > 1e-9 ? uzRaw / uLen : 0;
+    if (dna.weeps !== undefined) {
+      // (A birch's twigs lie every way round their shoot. All of them level, each was seen on edge from the side: a comb.)
+      const roll = SPRAY_ROLLS * (2 * stray(twVar, 11) - 1), c = Math.cos(roll), s = Math.sin(roll);
+      twigs.ux[k] = c * twigs.ux[k] + s * side0;
+      twigs.uy[k] = c * twigs.uy[k] + s * side1;
+      twigs.uz[k] = c * twigs.uz[k] + s * side2;
+    }
 
     let finalScale = twScale;
     // (A leaf is as large on a young tree, and its twigs are short: a long spray on one is a branch of its own. What hangs from an old one is thin as well.)

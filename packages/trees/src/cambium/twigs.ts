@@ -1039,14 +1039,14 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       const waveSign = vIdx === 1 ? -1 : 1;
       const lat = 0.22 + 0.04 * (vIdx % 2);
       const c1: V3 = [0.02 * waveSign, -0.04, 0.36];
-      const c2: V3 = [-0.02 * waveSign, -0.14, 0.72];
-      const c3: V3 = [0.01 * waveSign, -0.26, shootLen];
+      const c2: V3 = [-0.03 * waveSign, -0.15, 0.71];
+      const c3: V3 = [0.04 * waveSign, -0.34, shootLen - 0.03];
       const l0: V3 = [-0.03, -0.01, 0.16];
-      const l1: V3 = [-lat, -0.08, 0.50];
-      const l2: V3 = [-lat * 1.05, -0.22, 0.86];
+      const l1: V3 = [-lat * 0.9, -0.06, 0.48];
+      const l2: V3 = [-lat * 1.3, -0.26, 0.80];
       const r0: V3 = [0.03, -0.01, 0.18];
-      const r1: V3 = [lat, -0.10, 0.52];
-      const r2: V3 = [lat * 1.02, -0.24, 0.84];
+      const r1: V3 = [lat * 0.9, -0.11, 0.54];
+      const r2: V3 = [lat * 1.15, -0.31, 0.86];
 
       // Each strand is wood to its last leaf, the side strands leaving the middle one; its leaves hang from the curve.
       const twigR = rBase * 0.60;
@@ -1058,14 +1058,15 @@ export function buildTwigPrototype(form: TwigForm, options?: TwigBuildOptions): 
       const populateBirch = (pts: V3[], count: number, idxOff: number) => {
         for (let i = 0; i < count; i++) {
           const sp = pickSprite(i + idxOff);
-          const f = (i + 0.5) / count;
+          // (Each leaf hangs on a long thin stalk of its own, turned as it likes: set out evenly they were the teeth of a comb.)
+          const f = (i + 0.5 + rng.range(-0.4, 0.4)) / count;
           const seg = Math.min(pts.length - 2, Math.floor(f * (pts.length - 1)));
           const lf = f * (pts.length - 1) - seg;
           const a = pts[seg];
           const b = pts[seg + 1];
           const org: V3 = [a[0] + (b[0] - a[0]) * lf, a[1] + (b[1] - a[1]) * lf, a[2] + (b[2] - a[2]) * lf];
           const sSign = i % 2 === 0 ? 1 : -1;
-          const d = norm(sSign * 0.52 + rng.range(-0.14, 0.14), -0.18 - 0.24 * f, 0.80);
+          const d = norm(sSign * rng.range(0.25, 0.85), rng.range(-0.75, 0.2) - 0.24 * f, rng.range(0.35, 0.9));
           const lenM = clamp((leafSet.lengthCm * sp.size / 100) * 1.24 * (0.86 + 0.28 * rng.next()), 0.11, 0.19);
           addScannedLeafQuad3D(
             acc,
