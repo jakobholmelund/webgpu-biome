@@ -82,7 +82,7 @@ import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
 import { SOUTHERN_MAGNOLIA_COLOURS, SOUTHERN_MAGNOLIA_FLOWER } from "./flowers/description.ts";
 import { FLOWER_DETAILS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_FLOATS, FLOWER_LAYOUT, FLOWER_SHAPES, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, type PackedFlowers, flowerMeshBank, packFlowers, shootEnd } from "./flowers/pack.ts";
 import { type FlowerForm, farFlower, flowerRoom } from "./flowers/shoots.ts";
-import { buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
+import { type TwigForm, buildTwigPrototypesLod, clampDna, speciesToCambiumDna } from "./cambium/index.ts";
 import { combSpan } from "./cambium/twigs.ts";
 import { cornersOfPieces, thickWood } from "./cambium/farWood.ts";
 import { fewShoots, sparseShoots } from "./cambium/sparse.ts";
@@ -1206,6 +1206,12 @@ const twigSheet = (look: ScanLook): LeafSet | undefined => {
   return set && look.needleStars ? starSet(set, look.needleCm ?? 20) : set;
 };
 
+/** Which species' thin wood is still green with needles: a needled evergreen's, drawn needle by needle. (A larch's is bare between its rosettes.) */
+const clothedSpecies = (dna: readonly { twigForm: TwigForm }[], looks: readonly ScanLook[], scanned: boolean) => (si: number): boolean => {
+  const spray = scanned && dna[si].twigForm === "conifer-comb" ? looks[si].needleSpray : undefined;
+  return !!spray && !spray.rosetteCm;
+};
+
 /** Build non-indexed LOD 0/1/2 twig prototype banks across active species grouped into `TWIG_FORM_BUCKET_COUNT` draw buckets. */
 function buildTwigPrototypeBank(
   species: readonly TreeSpecies[],
@@ -1297,6 +1303,7 @@ function buildTwigPrototypeBank(
       leafSet: scanned ? lSet : undefined,
       lobeDensity: dna.foliageLobeDensity ?? 0,
       pairedTwigs: dna.phyllotaxis === "opposite",
+      needleSpray: scanned && dna.twigForm === "conifer-comb" ? sl.needleSpray : undefined,
     };
     const lod0 = buildTwigPrototypesLod(dna.twigForm, 0, PROTO_VARS, opts);
     const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);
@@ -2399,7 +2406,7 @@ export function cookTrees(options: TreesOptions, cookOpts: CookTreesOptions = {}
     if (hasTwigAssets(setup, grown)) {
       const protoBank = buildTwigPrototypeBank(species, usedSpecies, looks, setup.scanned, setup.instanced ? undefined : options.cambium?.dna, setup.instanced);
       const packedReal = packTwigAssets(grown, pre.plan.variants, boneRigs,
-        setup.instanced ? { volumes, buckets: protoBank.speciesBucket } : undefined);
+        setup.instanced ? { volumes, buckets: protoBank.speciesBucket } : undefined, clothedSpecies(protoBank.speciesDna, looks, setup.scanned));
       cambiumReal = {
         ...packedReal,
         protoVerts: protoBank.protoVerts,
@@ -2772,7 +2779,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     setup.instanced ? undefined : options.cambium?.dna, setup.instanced, cookedGeom?.cambiumReal) : null;
   const cambiumReal: CookedCambiumRealData | null = twigProtoBank
     ? (cookedGeom?.cambiumReal ?? packTwigAssets(grown, plan.variants, boneRigs,
-      setup.instanced ? { volumes, buckets: twigProtoBank.speciesBucket } : undefined))
+      setup.instanced ? { volumes, buckets: twigProtoBank.speciesBucket } : undefined, clothedSpecies(twigProtoBank.speciesDna, looks, scanned)))
     : null;
   const speciesCount = Math.max(1, species.length);
   const speciesData = new Float32Array(speciesCount * SPECIES_ROWS * 4);
@@ -7158,7 +7165,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const varTwigsAttr = new THREE.StorageBufferAttribute(cambiumReal.varTwigs, 4);
     // (One bank of twigs for the card, the sparse ones and the few after the rest.)
     const bankOf = (lod: 1 | 2) => ({
-      verts: twigProtoBank.protoVerts, formOf: twigProtoBank.speciesBucket, slots: twigProtoBank.bucketMaxVerts.map((m) => m[lod]), shapes: 3,
+      verts: twigProtoBank.protoVerts, formOf: twigProtoBank.speciesBucket, slots: twigProtoBank.bucketMaxVerts.map((m) => m[lod]), shapes: 3, clothed: clothedSpecies(twigProtoBank.speciesDna, looks, scanned),
       from: (si: number) => species[si].architecture === "palm" || !twigProtoBank.bucketHasSpecies[twigProtoBank.speciesBucket[si]] ? null : twigProtoBank.protoOffsets[si * 3 + lod],
     });
     const plainer = plainerTwigs ? { sparse: sparseShoots(bankOf(1)), few: fewShoots(bankOf(2)) } : null;

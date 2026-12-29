@@ -9,6 +9,8 @@
 const ROW = 12;
 /** What a sparse twig's leaf grows by, along and across, to cover for the one beside it that is left out. */
 const GROW = Math.SQRT2;
+/** And a clothed twig's (twigs.ts, `clothedFronds`): its sprays lie over one another, and grown as much, the half that is kept hid more sky than they all. */
+const GROW_CLOTHED = 1.25;
 /** How many of the last twig's leaves the few are. */
 const FEW = 0.3;
 
@@ -32,13 +34,15 @@ export interface ShootBank {
   slots: readonly number[];
   /** How many shapes a species has. */
   shapes: number;
+  /** Whether a species' twigs are clothed all along their wood. */
+  clothed?: (si: number) => boolean;
 }
 
 /** The sparse twigs of a bank's plain ones. */
 export function sparseShoots(plain: ShootBank): PlainerShoots {
   // (Two by two: leaves stand by turns left and right of a shoot, and every other one would be all of one side. Grown about
   // its foot: where it flutters least, a corner or the middle of an edge.)
-  return chosen(plain, (leaves) => ({ leaves: leaves.filter((_, i) => i % 4 === 0 || i % 4 === 3), grow: GROW }), (P, k) => {
+  return chosen(plain, (leaves, si) => ({ leaves: leaves.filter((_, i) => i % 4 === 0 || i % 4 === 3), grow: plain.clothed?.(si) ? GROW_CLOTHED : GROW }), (P, k) => {
     const corners = [0, 1, 2, 5], still = Math.min(...corners.map((j) => P[(k + j) * ROW + 11]));
     return corners.filter((j) => P[(k + j) * ROW + 11] <= still + 1e-6);
   });
@@ -69,7 +73,7 @@ export function fewShoots(last: ShootBank): PlainerShoots {
 }
 
 /** Twigs of some of a bank's leaves, each grown about the middle of the corners `about` names. */
-function chosen(bank: ShootBank, pick: (leaves: number[]) => { leaves: number[]; grow: number }, about: (P: Float32Array, k: number) => number[]): PlainerShoots {
+function chosen(bank: ShootBank, pick: (leaves: number[], si: number) => { leaves: number[]; grow: number }, about: (P: Float32Array, k: number) => number[]): PlainerShoots {
   const { verts, from, formOf, slots, shapes } = bank;
   const kept: { si: number; leaves: number[]; grow: number }[] = [];
   const room = slots.map(() => 0), first = new Int32Array(formOf.length);
@@ -80,7 +84,7 @@ function chosen(bank: ShootBank, pick: (leaves: number[]) => { leaves: number[];
       const at = start + v * slot, all: number[] = [];
       // (Not its wood, nor the corners that fill a slot up: all in one place.)
       for (let k = 0; k + 5 < slot; k += 6) if (verts[(at + k) * ROW + 8] >= 0.5 && span(verts, at + k) >= 1e-12) all.push(at + k);
-      const some = pick(all);
+      const some = pick(all, si);
       kept.push({ si, ...some });
       room[formOf[si]] = Math.max(room[formOf[si]], some.leaves.length * 6);
     }

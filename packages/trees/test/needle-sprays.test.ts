@@ -65,14 +65,14 @@ const averaged = (level0: Uint8Array): Uint8Array[] => {
   return out;
 };
 
-/** A sprite at a mip as a card shows it, cut out: 4 places to a texel each way, in cm on a twig of size `twig`. */
-function shown(set: LeafSet, q: number, mip: Uint8Array, twig: number) {
+/** A sprite at a mip as a card shows it, cut out: 4 places to a texel each way, in cm on a twig of size `twig`, laid as narrow as its species' are (`NeedleSpray.narrow`). */
+function shown(set: LeafSet, q: number, mip: Uint8Array, twig: number, narrow = 1) {
   const s = set.sprites[q], n = Math.round(Math.sqrt(mip.length / 4));
   const cm = (100 * combSpan(set, s) * twig) / Math.hypot(s.tip[0] - s.base[0], s.tip[1] - s.base[1]);
-  const step = 0.12, w = Math.floor((s.w * cm) / step), h = Math.floor((s.h * cm) / step), shut = new Uint8Array(w * h);
+  const step = 0.12, w = Math.floor((s.w * cm * narrow) / step), h = Math.floor((s.h * cm) / step), shut = new Uint8Array(w * h);
   const a = (x: number, y: number) => mip[(Math.min(n - 1, Math.max(0, y)) * n + Math.min(n - 1, Math.max(0, x))) * 4 + 3] / 255;
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const u = ((s.x + ((i + 0.5) * step) / cm) / set.size[0]) * n - 0.5, v = ((s.y + ((j + 0.5) * step) / cm) / set.size[1]) * n - 0.5;
+    const u = ((s.x + ((i + 0.5) * step) / cm / narrow) / set.size[0]) * n - 0.5, v = ((s.y + ((j + 0.5) * step) / cm) / set.size[1]) * n - 0.5;
     const x = Math.floor(u), y = Math.floor(v), fx = u - x, fy = v - y;
     if ((a(x, y) * (1 - fx) + a(x + 1, y) * fx) * (1 - fy) + (a(x, y + 1) * (1 - fx) + a(x + 1, y + 1) * fx) * fy >= TWIG_CUT) shut[j * w + i] = 1;
   }
@@ -144,7 +144,7 @@ test("from 3 to 9 m a needled shoot is a slim brush with a broken edge, not a le
   for (const [name, { set, spray, was, now }] of drawn) for (const metres of [3, 6, 9, 12]) {
     const mip = mipAt(set, spray, metres), least = mip < 3 ? 10 : 7.6, twig = twigSize(spray);
     for (const q of set.sprites.keys()) {
-      const a = shown(set, q, was[mip], twig), b = shown(set, q, now.albedo[mip], twig);
+      const a = shown(set, q, was[mip], twig), b = shown(set, q, now.albedo[mip], twig, spray.narrow);
       const told = `${name}, ${metres} m (mip ${mip}): ${broadest(b).toFixed(1)} cm across, outline ${edgeOf(b).toFixed(1)}; averaged ${broadest(a).toFixed(1)} cm, ${edgeOf(a).toFixed(1)}`;
       if (process.env.TELL) console.log(told);
       assert.ok(edgeOf(b) > 1.03 * edgeOf(a), told);
@@ -164,7 +164,7 @@ test("from 3 to 9 m a needled shoot is a slim brush with a broken edge, not a le
 
 test("a crown keeps its fullness from mip to mip, and far away has what its photographs cover", () => {
   for (const [name, { set, spray, was, now }] of drawn) for (const q of set.sprites.keys()) {
-    const share = [0, 1, 2, 3, 4, 5].map((mip) => shown(set, q, now.albedo[mip], twigSize(spray)).share), photo = [0, 1, 2, 3, 4, 5].map((mip) => shown(set, q, was[mip], twigSize(spray)).share);
+    const share = [0, 1, 2, 3, 4, 5].map((mip) => shown(set, q, now.albedo[mip], twigSize(spray), spray.narrow).share), photo = [0, 1, 2, 3, 4, 5].map((mip) => shown(set, q, was[mip], twigSize(spray)).share);
     const told = `${name}: ${share.map((v) => v.toFixed(2)).join(" ")}, averaged ${photo.map((v) => v.toFixed(2)).join(" ")}`;
     if (process.env.TELL) console.log(told);
     // (A mip to a doubling of the distance: a quarter more of a card, spread over 25 m of walking, is no flicker.)

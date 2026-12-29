@@ -4,13 +4,15 @@ import { Random, hashSeed } from "../random.ts";
 /**
  * A spruce's, a fir's, a hemlock's or a larch's shoots as Cambium's twigs carry them (`ScanLook.needleSpray`), drawn
  * needle by needle over the photographs, each in its own rectangle of the sheet: a leading shoot with side shoots to
- * either hand all along it, as wide as the species' are. The photographs are one shoot or three, laid some 35 cm long,
- * and averaged down for distance their needles, a texel wide, closed to a smooth green lobe: an oak's leaf from 3 to 12 m.
+ * either hand from its foot on, a feather, its needles as long as the species' are. The photographs are one shoot or
+ * three, laid some 35 cm long, and averaged down for distance their needles, a texel wide, closed to a smooth green lobe:
+ * an oak's leaf from 3 to 12 m.
  *
  * The first five mips are a drawing each: its needles as wide as its texels show and as many fewer, so that a shoot's
  * edge stays broken and the sky stays between two shoots for as long as either is a texel wide. The rest, which a tree
- * shows from some 20 to 40 m on, by the size of its twigs, are the photographs' own, averaged as they were: far away it
- * looks as it did. (In the last that is drawn a shoot is a texel or two wide, and those of one twig still run together.)
+ * shows from some 20 to 40 m on, by the size of its twigs, are the photographs' own averages, thinned for the sprays being
+ * more than they were (twigs.ts, `clothedFronds`). (In the last that is drawn a shoot is a texel or two wide, and those of
+ * one spray run together: so it is laid slim there, `NeedleSpray.narrow`, a brush and not a blade.)
  */
 
 /** The alpha a twig's leaf is cut out at (engine.ts, the twigs' `Discard`). */
@@ -29,9 +31,21 @@ const FILLED = 0.7;
  */
 const OPEN = 0.42;
 const SHUT = [0.85, 0.85, 0.8, 0.72, 0.8];
+/**
+ * And how much of that, now that a twig is clothed (twigs.ts, `clothedFronds`), and has more sprays. In the last that is
+ * drawn as much as before: the step to the photographs' averages is long.
+ */
+const AIRY = [0.8, 0.8, 0.8, 0.8, 1];
+/** A larch's, whose rosettes have air between them as it is. */
+const AIRY_LARCH = 0.9;
 const coverAt = (spray: NeedleSpray, level: number, photo: number): number =>
   // (A larch's as its photographs in the last: their next closes by a third at once.)
-  spray.rosetteCm && level === DRAWN - 1 ? photo : Math.min(photo, OPEN + SHUT[level] * (photo - OPEN));
+  spray.rosetteCm && level === DRAWN - 1 ? photo : (spray.rosetteCm ? AIRY_LARCH : AIRY[level]) * Math.min(photo, OPEN + SHUT[level] * (photo - OPEN));
+/**
+ * How much thinner the averages of a photograph are laid, after those that are drawn, for what it shuts of its rectangle
+ * over `OPEN`: there are more of them.
+ */
+const FAR = 1.5;
 /**
  * How far a mip's spray is turned towards its photographs' mean colour: not at all near to, where needles have the
  * photograph's greens and their twig its brown; far away as its mips mixed the two, for a tree there to keep its colour.
@@ -39,10 +53,27 @@ const coverAt = (spray: NeedleSpray, level: number, photo: number): number =>
 const hueAt = (level: number): number => clamp((level - 1) / 4, 0, 1);
 /** How wide a larch's rosette opens (radians). */
 const FAN = 3.7;
-/** The air between two needles, in texels of the mip they are drawn for. */
-const AIR = 2;
+/** How much of its leader a spray's side shoots leave, from its foot on. */
+const FORKED = 0.66;
+/** And how near two of one hand stand, of their width: nearer, and they close to a blade. */
+const NEXT = 0.72;
+/**
+ * The air between two needles, in texels of the mip they are drawn for: less where a needle is no more to be told from the
+ * next, and a shoot is a slim brush. (With as much there, its edge was an oak's.)
+ */
+const AIR = [2, 2, 2, 1.5, 0.5];
+/** From where on a shoot narrows to its bud. */
+const YOUNG = 0.35;
+/**
+ * How much shorter its last needles are, and how much closer they lie, mip by mip: near to it is a brush up to its bud (as
+ * pointed there as further off, it was a thorn), further off, where it is a few texels wide, a point.
+ */
+const SHORT = [0.35, 0.35, 0.5, 0.55, 0.55];
+const CLOSE = [0.5, 0.5, 0.65, 0.65, 0.65];
 /** How far apart two side shoots of one hand are at least, in texels of the mip they are drawn for: nearer, and the sky between them closes. */
 const PART = 3.6;
+/** (In the last mip that is drawn, where a shoot is a texel wide: fewer were one lump.) */
+const PART_LAST = 2.2;
 /** How far out of its leader's needles a side shoot's own begin, of their reach: from its foot on, they closed the fork to a leaf's blade. */
 const BARE = 1.1;
 /** How far a needle's surface turns to its own side (of 127): a shoot is round, and no two needles shine together. */
@@ -52,6 +83,8 @@ const NEEDLE = 0.055;
 /** A leading shoot's twig: its half width beside its needles' length, and the widest (cm). (One width for all drew White spruce's and hemlock's crowns brown.) */
 const TWIG = 0.085;
 const TWIG_MOST = 0.19;
+/** How much of its colour is hidden by the needles on its back, where they are `crowded`: with all of it, a shoot was a fern's leaf with its rib. */
+const HIDDEN = 0.5;
 /** A needle's half width: at least this much of a texel, so that it is over the cut wherever it falls. */
 const THIN = 0.34;
 
@@ -99,28 +132,28 @@ function shootsOf(spray: NeedleSpray, left: number, right: number, h: number, ar
     }
     return { pts, len, lit, wood, slim, hand, up, bare };
   };
-  const bow = rng.range(-0.2, 0.2);
+  const most = spray.rosetteCm ? 0.2 : 0.14, bow = rng.range(-most, most);
   const leader = grow([0, 0], turned([0, 1], -bow / 2), h - 0.8 * spray.needleCm, bow, 0.8, 1, 1);
-  // (Long and slim, sweeping forward beside the leader: as wide as they are long, they were a leaf's lobes. Those low
-  // down the longest, to either hand in turn: as many as come nearest to filling the sheet as the photograph does.)
+  // (In pairs, not quite opposite, from the leader's foot on, the lowest the longest: a feather, its leader well ahead of
+  // them all. Bunched half way up and ending level, they were an oak's leaf on its stalk. As many as come nearest to filling
+  // the sheet as `coverAt` says, and no more than there is sky between.)
   const slim = SLIM * reach, wanted = Math.max(0, area / (2 * reach * filled) - leader.len) / SLIM;
   let sides: Shoot[] = [], off = Infinity;
   // (A larch's long shoot bears tufts, and no room for another beside it.)
-  if (!spray.rosetteCm) for (let n = 10; n >= 2; n--) {
+  const pairs = spray.rosetteCm ? 0 : Math.max(2, Math.floor((FORKED * leader.len * Math.sin(spray.angle)) / (NEXT * 2 * slim)));
+  for (let n = pairs; n >= 2; n--) {
     const turn = new Random(hashSeed(rng.int(1 << 30) + n));
-    let sum = 0, hand = turn.next() < 0.5 ? 1 : -1;
-    const these: Shoot[] = [];
-    for (let i = 0; i < n; i++) {
-      hand = -hand;
-      const t = 0.03 + (Math.min(0.68, 0.17 * n) * (i + turn.range(0.3, 0.7))) / n, { p, dir } = at(leader, t);
-      // (As far out as the picture has room for on that side, bending the way the leader grows: shorter rather than along it.)
-      const room = Math.max(0.1, (hand > 0 ? right : left) - hand * p[0] - 0.8 * slim), turnOut = spray.angle * turn.range(0.85, 1.15);
-      const long = Math.min(Math.max(6 * slim, spray.sideCm * (1.12 - 0.72 * t)) * turn.range(0.8, 1.15), (1 - t) * leader.len * 0.95);
-      const len = Math.min(long, (1.15 * room) / Math.sin(0.7 * turnOut)), out = Math.min(turnOut, Math.asin(Math.min(1, (1.15 * room) / len)));
-      if (len < 2 * slim) continue;
+    let sum = 0;
+    const these: Shoot[] = [], first = turn.next() < 0.5 ? 1 : -1;
+    for (let i = 0; i < 2 * n; i++) {
+      const hand = i % 2 ? -first : first, t = 0.03 + (FORKED * ((i >> 1) + (i % 2 ? 0.45 : 0) + turn.range(0, 0.2))) / n, { p, dir } = at(leader, t);
+      // (As far out as the picture has room for on that side, and the less the higher up.)
+      const room = Math.max(0.1, (hand > 0 ? right : left) - hand * p[0] - 0.75 * slim), out = spray.angle * turn.range(0.92, 1.08), taper = 1 - 0.6 * t;
+      const len = Math.min(spray.sideCm * taper * turn.range(0.9, 1.1), (taper * room * turn.range(0.85, 1.1)) / Math.sin(0.82 * out), (1 - t) * leader.len * 0.8);
       const bare = (BARE * reach) / Math.sin(out);
-      these.push(grow(p, turned(dir, -hand * out), len, hand * out * turn.range(0.3, 0.7), turn.range(0.15, 0.95), 0.6, SLIM, hand, t * leader.len * Math.sin(out), bare));
-      sum += Math.max(0, len - bare);
+      if (len < bare + slim) continue;
+      these.push(grow(p, turned(dir, -hand * out), len, 0.35 * hand * out, turn.range(0.15, 0.95), 0.6, SLIM, hand, t * leader.len * Math.sin(out), bare));
+      sum += len - bare;
     }
     if (Math.abs(sum - wanted) < off) [sides, off] = [these, Math.abs(sum - wanted)];
   }
@@ -180,15 +213,16 @@ interface Hues {
 }
 
 /** Draws one sprite's spray at one mip. */
-function drawSpray(L: Layer, F: Frame, spray: NeedleSpray, shoots: readonly Shoot[], hues: Hues, seed: number, calm: number): void {
+function drawSpray(L: Layer, F: Frame, spray: NeedleSpray, shoots: readonly Shoot[], hues: Hues, seed: number, level: number): void {
+  const calm = 0.6 * hueAt(level), apart = level === DRAWN - 1 ? PART_LAST : PART;
   const thin = Math.max(NEEDLE * (spray.rosetteCm ? 0.8 : 1.3), THIN * F.texel);
   // (As many needles to a side as leave air between two that the cut does not close, and never more than grow there.)
-  const pitch = Math.max(0.14, (2 * thin + AIR * F.texel) / Math.sin(spray.lean));
+  const pitch = Math.max(0.14, (2 * thin + AIR[level] * F.texel) / Math.sin(spray.lean));
   const tone = (c: readonly number[], k: number) => c.map((v) => v * k);
   const mix = (a: readonly number[], b: readonly number[], t: number) => a.map((v, k) => v + (b[k] - v) * t);
   // (Far off fewer side shoots, those that stay as they were, the longest first.)
   const kept: Shoot[] = [];
-  for (const s of [...shoots].sort((a, b) => b.len - a.len)) if (!s.hand || kept.every((k) => k.hand !== s.hand || Math.abs(k.up - s.up) > PART * F.texel)) kept.push(s);
+  for (const s of [...shoots].sort((a, b) => b.len - a.len)) if (!s.hand || kept.every((k) => k.hand !== s.hand || Math.abs(k.up - s.up) > apart * F.texel)) kept.push(s);
   shoots.forEach((s, si) => {
     if (!kept.includes(s)) return;
     const rng = new Random(hashSeed(seed + si * 131));
@@ -215,7 +249,7 @@ function drawSpray(L: Layer, F: Frame, spray: NeedleSpray, shoots: readonly Shoo
       for (let q = 0.3 * gap; q <= s.len; q += gap * rng.range(0.85, 1.15)) {
         const { p, dir } = at(s, q / s.len), last = q + gap > s.len, k = shade * rng.range(0.65, 1.3);
         hand = -hand;
-        const out = last ? 0 : hand * rng.range(1.15, 1.5), n = Math.round(clamp((FAN * spray.needleCm) / (2 * thin + 1.4 * AIR * F.texel), 5, 15));
+        const out = last ? 0 : hand * rng.range(1.15, 1.5), n = Math.round(clamp((FAN * spray.needleCm) / (2 * thin + 1.4 * AIR[0] * F.texel), 5, 15));
         for (let i = 0; i < n; i++) {
           const a = ((i + rng.range(0.35, 0.65)) / n - 0.5) * FAN;
           needle(p, dir, out + a, spray.needleCm * (0.8 + 0.2 * Math.cos(a)) * rng.range(0.75, 1.1), k * rng.range(0.7, 1.3));
@@ -232,18 +266,18 @@ function drawSpray(L: Layer, F: Frame, spray: NeedleSpray, shoots: readonly Shoo
         const t = (i + from + hand * 0.25 + rng.range(-loose, loose)) / count;
         if (t * s.len < s.bare || t > 1) continue;
         // (Shorter towards the shoot's end, where the young ones close round its bud.)
-        const young = clamp((t - 0.62) / 0.38, 0, 1), { p, dir } = at(s, t);
-        needle(p, dir, hand * spray.lean * (1 - 0.65 * young) * rng.range(1 - loose, 1 + loose), long * reach * (1 - 0.35 * young) * rng.range(0.84, 1.08), shade * light * (0.85 + 0.3 * t) * rng.range(0.78, 1.22));
+        const young = clamp((t - YOUNG) / (1 - YOUNG), 0, 1), { p, dir } = at(s, t);
+        needle(p, dir, hand * spray.lean * (1 - CLOSE[level] * young) * rng.range(1 - loose, 1 + loose), long * reach * (1 - SHORT[level] * young) * rng.range(0.84, 1.08), shade * light * (0.85 + 0.3 * t) * rng.range(0.78, 1.22));
       }
     };
     comb(0.5, 0.52 * Math.max(1, spray.crowded ?? 0), 0.34, 0.1);
     comb(0, 1, 1, 0.1);
-    // (Those on its back, towards the light, seen shorter, and its twig between them.)
-    if (spray.crowded && F.texel < 0.25) for (let i = 0; i < 0.5 * count * spray.crowded; i++) {
+    // (Its twig, and over it the needles on its back, towards the light, seen shorter.)
+    wood(1 - HIDDEN * Math.min(1, spray.crowded ?? 0));
+    if (spray.crowded && F.texel < 0.25) for (let i = 0; i < 1.1 * count * spray.crowded; i++) {
       const { p, dir } = at(s, rng.next());
       needle(p, dir, spray.lean * rng.range(-0.8, 0.8), long * rng.range(0.4, 0.6), shade * rng.range(0.85, 1.3));
     }
-    wood(1);
   });
 }
 
@@ -287,9 +321,10 @@ const boxOf = (set: LeafSet, s: LeafSprite, n: number): [number, number, number,
  * the photographs resampled to `size` texels square; `spanCm` says how long a sprite is laid on a twig of size 1.
  */
 export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: LeafSprite) => number, size: number, albedo: Uint8Array, normal: Uint8Array): { albedo: Uint8Array[]; normal: Uint8Array[] } {
-  const hues = huesOf(albedo), size1 = twigSize(spray);
+  const hues = huesOf(albedo), size1 = twigSize(spray), narrow = spray.narrow ?? 1;
   const out: { albedo: Uint8Array[]; normal: Uint8Array[] } = { albedo: [], normal: [] };
-  let photo: Float32Array = Float32Array.from({ length: size * size }, (_, i) => albedo[i * 4 + 3] / 255);
+  const full = Float32Array.from({ length: size * size }, (_, i) => albedo[i * 4 + 3] / 255);
+  let photo: Float32Array = full;
   let through = 0, covered = 0;
   for (let i = 0; i < size * size; i++) {
     through += normal[i * 4 + 2] * photo[i];
@@ -298,8 +333,8 @@ export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: L
   through = Math.round(through / Math.max(1, covered));
   const shoots = set.sprites.map((s, q) => {
     const u = Math.hypot(s.tip[0] - s.base[0], s.tip[1] - s.base[1]) / (spanCm(s) * size1);
-    const area = coverAt(spray, 0, shutOf(photo, size, boxOf(set, s, size))) * (s.w / u) * (s.h / u);
-    return shootsOf(spray, s.base[0] / u, (s.w - s.base[0]) / u, s.base[1] / u, area, new Random(hashSeed(4177 + q * 71)));
+    const area = coverAt(spray, 0, shutOf(photo, size, boxOf(set, s, size))) * ((narrow * s.w) / u) * (s.h / u);
+    return shootsOf(spray, (narrow * s.base[0]) / u, (narrow * (s.w - s.base[0])) / u, s.base[1] / u, area, new Random(hashSeed(4177 + q * 71)));
   });
   for (let level = 0, n = size; level < DRAWN && n >= 1; level++, n >>= 1) {
     if (level > 0) photo = half(photo, n * 2, 1);
@@ -307,18 +342,20 @@ export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: L
     for (const [q, s] of set.sprites.entries()) {
       // (A sheet's rows run down from a shoot's tip to its foot.)
       const cm = (spanCm(s) * size1) / Math.hypot(s.tip[0] - s.base[0], s.tip[1] - s.base[1]);
-      const kx = n / set.size[0] / cm, ky = n / set.size[1] / cm;
+      const kx = n / set.size[0] / (cm * narrow), ky = n / set.size[1] / cm;
       const F: Frame = {
         to: ([x, y]) => [((s.x + s.base[0]) * n) / set.size[0] + x * kx, ((s.y + s.base[1]) * n) / set.size[1] - y * ky],
         back: [1 / kx, 0, 0, -1 / ky], box: boxOf(set, s, n), texel: 1 / Math.sqrt(kx * ky),
       };
-      drawSpray(L, F, spray, shoots[q], hues, 977 + q * 5003, 0.6 * hueAt(level));
+      drawSpray(L, F, spray, shoots[q], hues, 977 + q * 5003, level);
     }
     out.albedo.push(new Uint8Array(n * n * 4));
     out.normal.push(new Uint8Array(n * n * 4));
     finish(set, spray, L, level, photo, hues, through, out.albedo[level], out.normal[level]);
   }
-  out.albedo.push(...averaged(albedo, size));
+  const whole = set.sprites.reduce((sum, s) => sum + shutOf(full, size, boxOf(set, s, size)), 0) / set.sprites.length;
+  const thin = spray.rosetteCm ? 1 : clamp(1 - FAR * (whole - OPEN), 0.5, 1);
+  out.albedo.push(...averaged(albedo, size).map((px) => px.map((c, i) => (i % 4 === 3 ? Math.round(c * thin) : c))));
   out.normal.push(...averaged(normal, size));
   return out;
 }
