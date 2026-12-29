@@ -22,14 +22,19 @@ export function twigSeed(tw: Pick<TwigInstances, "variant">, i: number, v: numbe
 
 /** One packed GPU representation. Native input retains its simulation atlas and twig transforms.
  * Shared input is built once per variant from clumps and the grower-independent extinction field. */
-export function packTwigAssets(
+export function packTwigAssets(...of: Parameters<typeof twigAssetSteps>): CookedCambiumRealData {
+  for (const steps = twigAssetSteps(...of); ; ) { const r = steps.next(); if (r.done) return r.value; }
+}
+
+/** `packTwigAssets` a tree at a time, with a `yield` after each whose thin wood was clothed: a tall one takes a frame or two. */
+export function* twigAssetSteps(
   grown: readonly GrownTree[],
   variants: Plan["variants"],
   boneRigs: readonly TreeBoneRig[],
   shared?: { volumes: readonly LightVolume[]; buckets: readonly number[] },
   /** Whether a species' thin wood has its needles still (cambium/clothe.ts). */
   clothed: (species: number) => boolean = () => false,
-): CookedCambiumRealData {
+): Generator<undefined, CookedCambiumRealData, undefined> {
   const V = variants.length;
   const V1 = Math.max(1, V);
   const nx = CANOPY_SIDE, ny = CANOPY_SIDE, nz = CANOPY_SIDE;
@@ -63,6 +68,7 @@ export function packTwigAssets(
       writeCanopyAtlas(volume, directions, volSun, volMeta, volW, Math.floor(v / volPerColumn) * nx, (v % volPerColumn) * nz);
     } else if (tw && clothed(variants[v].species)) {
       tw = clothedTwigs(g, tw, boneRigs[v].nodeT);
+      yield;
     }
     shoots.push(tw);
     const tc = tw?.count ?? 0;

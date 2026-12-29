@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { TWIG_CUT, drawNeedleSprays, halfWidth, twigSize } from "../src/cambium/needleSprays.ts";
+import { TWIG_CUT, drawNeedleSprays, needleSpraySteps, halfWidth, twigSize } from "../src/cambium/needleSprays.ts";
 import { combSpan } from "../src/cambium/twigs.ts";
 import { speciesToCambiumDna } from "../src/cambium/index.ts";
 import { type LeafSet, type NeedleSpray, SCAN_LOOKS, leafSet, scanLookOf } from "../src/scans.ts";
@@ -220,6 +220,15 @@ test("a sheet is drawn the same every time, down to one texel", () => {
   const again = drawNeedleSprays(set, spray, (s) => 100 * combSpan(set, s), S, photo.albedo, photo.normal);
   assert.deepEqual(again, now);
   assert.deepEqual(now.albedo.map((m) => m.length), [256, 128, 64, 32, 16, 8, 4, 2, 1].map((n) => n * n * 4));
+});
+
+test("a sheet can be drawn a sprite at a time, for a page to take its turn between", () => {
+  const { set, spray, photo, now } = drawn.get("Spruce")!;
+  const steps = needleSpraySteps(set, spray, (s) => 100 * combSpan(set, s), S, photo.albedo, photo.normal);
+  let turns = 0, r = steps.next();
+  for (; !r.done; r = steps.next()) turns++;
+  assert.ok(turns >= 3 * set.sprites.length, `${turns} turns`);
+  assert.deepEqual(r.value, now);
 });
 
 test("a needle's surface turns the way the needle points, up the sheet and to its own side, as a pine's stars do", () => {

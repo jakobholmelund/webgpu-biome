@@ -333,7 +333,12 @@ const boxOf = (set: LeafSet, s: LeafSprite, n: number): [number, number, number,
  * 2.2, as the shader reads it) and cover, and the surface's turn and the light let through. `albedo` and `normal` are
  * the photographs resampled to `size` texels square; `spanCm` says how long a sprite is laid on a twig of size 1.
  */
-export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: LeafSprite) => number, size: number, albedo: Uint8Array, normal: Uint8Array): { albedo: Uint8Array[]; normal: Uint8Array[] } {
+export function drawNeedleSprays(...of: Parameters<typeof needleSpraySteps>): { albedo: Uint8Array[]; normal: Uint8Array[] } {
+  for (const steps = needleSpraySteps(...of); ; ) { const r = steps.next(); if (r.done) return r.value; }
+}
+
+/** `drawNeedleSprays` a sprite at a time: a page that shows something meanwhile takes its turn at each `yield`. */
+export function* needleSpraySteps(set: LeafSet, spray: NeedleSpray, spanCm: (s: LeafSprite) => number, size: number, albedo: Uint8Array, normal: Uint8Array): Generator<undefined, { albedo: Uint8Array[]; normal: Uint8Array[] }, undefined> {
   const taken = huesOf(albedo), day = (c: number[]) => inDaylight(spray, c), size1 = twigSize(spray), narrow = spray.narrow ?? 1;
   // (Its twigs keep their brown.)
   const hues: Hues = { dark: day(taken.dark), mid: day(taken.mid), light: day(taken.light), wood: taken.wood, mean: day(taken.mean) };
@@ -346,11 +351,13 @@ export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: L
     covered += photo[i];
   }
   through = Math.round(through / Math.max(1, covered));
-  const shoots = set.sprites.map((s, q) => {
+  const shoots: ReturnType<typeof shootsOf>[] = [];
+  for (const [q, s] of set.sprites.entries()) {
     const u = Math.hypot(s.tip[0] - s.base[0], s.tip[1] - s.base[1]) / (spanCm(s) * size1);
     const area = coverAt(spray, 0, shutOf(photo, size, boxOf(set, s, size))) * ((narrow * s.w) / u) * (s.h / u);
-    return shootsOf(spray, (narrow * s.base[0]) / u, (narrow * (s.w - s.base[0])) / u, s.base[1] / u, area, new Random(hashSeed(4177 + q * 71)));
-  });
+    shoots.push(shootsOf(spray, (narrow * s.base[0]) / u, (narrow * (s.w - s.base[0])) / u, s.base[1] / u, area, new Random(hashSeed(4177 + q * 71))));
+    yield;
+  }
   for (let level = 0, n = size; level < DRAWN && n >= 1; level++, n >>= 1) {
     if (level > 0) photo = half(photo, n * 2, 1);
     const L: Layer = { n, rgb: new Float32Array(n * n * 3), a: new Float32Array(n * n), turn: new Float32Array(n * n * 2) };
@@ -363,10 +370,12 @@ export function drawNeedleSprays(set: LeafSet, spray: NeedleSpray, spanCm: (s: L
         back: [1 / kx, 0, 0, -1 / ky], box: boxOf(set, s, n), texel: 1 / Math.sqrt(kx * ky),
       };
       drawSpray(L, F, spray, shoots[q], hues, 977 + q * 5003, level);
+      yield;
     }
     out.albedo.push(new Uint8Array(n * n * 4));
     out.normal.push(new Uint8Array(n * n * 4));
     finish(set, spray, L, level, photo, hues, through, out.albedo[level], out.normal[level]);
+    yield;
   }
   const whole = set.sprites.reduce((sum, s) => sum + shutOf(full, size, boxOf(set, s, size)), 0) / set.sprites.length;
   const thin = spray.rosetteCm ? 1 : clamp(1 - FAR * (whole - OPEN), 0.5, 1);

@@ -196,6 +196,25 @@ test("a far trunk's stroke is given the light its tree's box has along it, in le
   }
 });
 
+test("a far trunk's stroke hangs on its own tree's bones, its numbers held in 16 bits or 32", () => {
+  // (Its numbers were read as three reads a 16-bit attribute's bits: where there is no Float16Array, as in Node 22, every trunk but the first stood still in the wind.)
+  const species = ["Oak", "Spruce", "Silver birch"].map((n) => ALL_SPECIES.find((s) => s.name === n)!);
+  const [half, full] = (["half", "full"] as const).map((vertices) => {
+    woodOf(["Oak"], real);
+    const trees = createTrees({ species, look: "real", growthModel: "cambium", vertices, trees: species.map((_, i) => ({ x: i * 60, y: 0, z: 0, species: i, height: 12, seed: i + 3 })) } as never);
+    const bone = (trees.object.children as THREE.Mesh[]).find((m) => m.name.startsWith("trees-strokes"))!.geometry.getAttribute("aBone");
+    const all = Array.from({ length: bone.count }, (_, i) => [bone.getX(i), bone.getY(i)]);
+    trees.dispose();
+    return all;
+  });
+  assert.ok(half.length >= 3 * (STROKE_LENGTHS + 1) * 2);
+  half.forEach(([bone, along], i) => {
+    assert.ok(bone >= 0, `corner ${i} has no bone`);
+    assert.equal(bone, full[i][0], `corner ${i}`);
+    assert.ok(Math.abs(along - full[i][1]) < 0.01, `corner ${i}: ${along} along it, ${full[i][1]} in 32 bits`);
+  });
+});
+
 test("a tree's two barks meet in the near wood's tongues in the mid tier too, and one bark has none", () => {
   const TONGUE = /sin\( \(? ?\(? ?\w+[^;]*4\.1/, two = woodOf(["Silver birch"], real), one = woodOf(["Oak"], real);
   const { fragment } = two.get("trees-wood-1")!;

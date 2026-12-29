@@ -78,8 +78,8 @@ import { type CambiumGrowthOptions } from "./cambium.ts";
 import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS, attachShoots, directionalCanopy } from "./canopy.ts";
 import { drawStars, starSet } from "./cambium/needleStars.ts";
 import { clusterTufts } from "./cambium/tuftAtlas.ts";
-import { drawNeedleSprays, inDaylight } from "./cambium/needleSprays.ts";
-import { packTwigAssets, twigFormBucketOf } from "./twigAssets.ts";
+import { inDaylight, needleSpraySteps } from "./cambium/needleSprays.ts";
+import { packTwigAssets, twigAssetSteps, twigFormBucketOf } from "./twigAssets.ts";
 import { SOUTHERN_MAGNOLIA_COLOURS, SOUTHERN_MAGNOLIA_FLOWER } from "./flowers/description.ts";
 import { FLOWER_DETAILS, FLOWER_FULL_M, FLOWER_REDUCED_M, FLOWER_FLOATS, FLOWER_LAYOUT, FLOWER_SHAPES, FLOWER_VERTEX_FLOATS, FLOWER_VERTICES, type PackedFlowers, flowerMeshBank, packFlowers, shootEnd } from "./flowers/pack.ts";
 import { type FlowerForm, farFlower, flowerRoom } from "./flowers/shoots.ts";
@@ -2802,8 +2802,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const twigProtoBank = activeTwigs ? buildTwigPrototypeBank(species, usedSpecies, looks, scanned,
     setup.instanced ? undefined : options.cambium?.dna, setup.instanced, cookedGeom?.cambiumReal) : null;
   const cambiumReal: CookedCambiumRealData | null = twigProtoBank
-    ? (cookedGeom?.cambiumReal ?? packTwigAssets(grown, plan.variants, boneRigs,
-      setup.instanced ? { volumes, buckets: twigProtoBank.speciesBucket } : undefined, clothedSpecies(twigProtoBank.speciesDna, looks, scanned)))
+    ? (cookedGeom?.cambiumReal ?? (yield* twigAssetSteps(grown, plan.variants, boneRigs,
+      setup.instanced ? { volumes, buckets: twigProtoBank.speciesBucket } : undefined, clothedSpecies(twigProtoBank.speciesDna, looks, scanned))))
     : null;
   const speciesCount = Math.max(1, species.length);
   const speciesData = new Float32Array(speciesCount * SPECIES_ROWS * 4);
@@ -7073,8 +7073,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (name === "aDab") heights.forEach(({ top, ys }, i) => ys.forEach((y, r) => [0, 1].forEach((side) => cut.setY((i * rows + r) * 2 + side, (y / top) * 2 - 1))));
       g.setAttribute(name, cut);
     }
-    // (Which bone the wind bends each height by.)
-    const floats = (name: string, size: number) => { const a = g.getAttribute(name); return { array: Float32Array.from({ length: a.count * size }, (_, i) => a.getComponent(Math.floor(i / size), i % size)), size }; };
+    // (Which bone the wind bends each height by. Read by `getX` and the like: `getComponent` gives a half float's bits, not its number, where the browser has no Float16Array.)
+    const floats = (name: string, size: number) => { const a = g.getAttribute(name), of = [a.getX, a.getY, a.getZ, a.getW]; return { array: Float32Array.from({ length: a.count * size }, (_, i) => of[i % size].call(a, Math.floor(i / size))), size }; };
     const bones = bindPiecesToBoneRig({ position: floats("position", 3), aDab: floats("aDab", 4), aLimb: floats("aLimb", 4) }, boneRigs, "stroke");
     const bone = g.getAttribute("aBone");
     for (let i = 0; i < bone.count; i++) bone.setXY(i, bones[i * 2], bones[i * 2 + 1]);
@@ -10207,7 +10207,16 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               const resampled = resampleLeafSheet256(sh.albedo, sh.normal, twigProtoBank.tuftSets[layer]);
               const spray = twigProtoBank.needleSprays[layer], set = leafSet(twigProtoBank.leafIds[layer]);
               if (spray && set) {
-                const { albedo, normal } = drawNeedleSprays(set, spray, (sprite) => 100 * combSpan(set, sprite), S, resampled.albedo, resampled.normal);
+                // (A frame's worth at a time: a sheet is a tenth of a second's work and more.)
+                const steps = needleSpraySteps(set, spray, (sprite) => 100 * combSpan(set, sprite), S, resampled.albedo, resampled.normal);
+                let since = performance.now(), drawn = steps.next();
+                for (; !drawn.done; drawn = steps.next()) {
+                  if (performance.now() - since < STEP_MS) continue;
+                  await yieldToPage();
+                  if (disposed) return false;
+                  since = performance.now();
+                }
+                const { albedo, normal } = drawn.value;
                 [resampled.albedo, resampled.normal] = [albedo[0], normal[0]];
                 drawnMips.push({ layer, albedo: albedo.slice(1), normal: normal.slice(1) });
               }
