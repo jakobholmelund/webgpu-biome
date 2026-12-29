@@ -1,7 +1,7 @@
 // The light the air scatters, after Hillaire (2020): three small tables that everything else reads. From Tripmosphere, an earlier project by the same author.
 
 import { clamp01, clampRange } from "../num.ts";
-import { ATMOS_CONSTANTS } from "./constants.ts";
+import { ATMOS_CONSTANTS, SUN_SHARE_WGSL } from "./constants.ts";
 
 export const ATMOS_LUT_WGSL = /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
@@ -230,7 +230,7 @@ fn bakeSkyViewLUT(@builtin(global_invocation_id) id: vec3<u32>) {
     let psiMs = textureSampleLevel(multiScatIn, linClampSampler, msUv, 0.0).rgb * msFactor;
     let singleScat = (med.scatR * phaseR + med.scatM * phaseM) * tSun * earthShadow;
     let multiScat = (med.scatR + med.scatM) * psiMs;
-    let skyIllumScale = select(0.54, 0.18, isNight > 0.5);
+    let skyIllumScale = ${SUN_SHARE_WGSL};
     let S = (singleScat + multiScat * 0.64) * sunIllum * skyIllumScale * solarSpectrum;
     accum += trans * ((S - S * stepTrans) / max(med.ext, vec3<f32>(1e-6)));
     trans *= stepTrans;

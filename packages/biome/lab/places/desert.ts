@@ -199,7 +199,7 @@ export const DESERT: Place = {
   opens: { clock: 18.45, date: 130 },
   day: [5.2, 20.6],
   year: [40, 340],
-  clouds: { cover: 0.5, seed: 12 },
+  clouds: { cover: 0.5, seed: 12, land: [0.36, 0.24, 0.15] },
   wind: new THREE.Vector3(0.8, -0.6, 2.2),
   views: [[4, 26, -4, -30, 1], [-20, 4, -40, -18, 6], [6, -8, -2, -60, 4], [27, 26, 46, 37, 4], [-25, 8, 6, -60, -3], [10, 60, 30, 0, 3]],
   heightAt,

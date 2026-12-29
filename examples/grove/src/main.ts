@@ -9,7 +9,7 @@ import { FIRST, LAST, OPENS, SUMMER, YEAR_FIRST, YEAR_LAST, clockFace, dateFace,
 import { LEVELS, LEVEL_NAMES, type LevelName } from "./grove/levels.ts";
 import { createPace } from "./grove/pace.ts";
 import { WIND, makeGrove } from "./grove/scene.ts";
-import { type GroveDay, createGroveSky } from "./grove/sky.ts";
+import { GREEN_LAND, type GroveDay, createGroveSky } from "./grove/sky.ts";
 import TREES from "./grove/trees.ctrees?url";
 import { addYours } from "./yours.ts";
 import { createWalk } from "./walk.ts";
@@ -37,7 +37,7 @@ async function main() {
   const camera = new THREE.PerspectiveCamera(52, 1, 0.12, 1900);
 
   // ---- The day: change `clock` and `date` whenever you like, and the light, the leaves and the flowers follow ----
-  const day: GroveDay = { clock: asked("time", OPENS, FIRST, LAST), date: asked("date", SUMMER, YEAR_FIRST, YEAR_LAST), cover: 0.64, seed: 83, later: 0 };
+  const day: GroveDay = { clock: asked("time", OPENS, FIRST, LAST), date: asked("date", SUMMER, YEAR_FIRST, YEAR_LAST), cover: 0.64, seed: 83, land: GREEN_LAND, later: 0 };
   const light = () => lightAtHour(day.clock, day.date);
 
   // ---- The grove ----

@@ -9,12 +9,17 @@ import type { lightAtHour } from "./hours.ts";
 type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
 
+/** Meadow, wood and bare rock from far above, all together. */
+export const GREEN_LAND = [0.09, 0.1, 0.07] as const;
+
 /** Read at every update. */
 export interface GroveDay {
   /** How much of the sky the clouds take, 0..1. */
   cover: number;
   /** Which day's clouds. */
   seed: number;
+  /** The colour of the land far about (linear): the clouds' undersides have some of it. */
+  land: readonly [number, number, number];
   /** The hour, by the clock (hours.ts). */
   clock: number;
   /** The day of the year. */
@@ -31,7 +36,7 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
   const update = (seconds: number, light: HourLight) => sky.update(renderer, camera, {
     // (It stays where it is while a walker goes about: a hundred metres are nothing to a cloud.)
     timeS: seconds + day.later, camWorldX: 0, camWorldY: 2, camWorldZ: 0, sunDir: light.skySun, preset: light.preset, formationId: "fair-cumulus",
-    pictureHeight, steps, coverage: day.cover, valleyMist: 0, sunOnClouds: THREE.MathUtils.smoothstep(light.degrees, -4.5, 0.5), windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed,
+    pictureHeight, steps, coverage: day.cover, valleyMist: 0, sunOnClouds: THREE.MathUtils.smoothstep(light.degrees, -4.5, 0.5), windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed, land: day.land,
   });
   update(0, first);
 

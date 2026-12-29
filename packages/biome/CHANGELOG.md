@@ -16,7 +16,7 @@ Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1
 - `GroundScans.colorOf`: one look at a layer's colour and height, for what stands in the ground and has some of it on.
 - `createGroundLitter`: `kinds` picks what is strewn, `pebbles` is a new kind, and `rock` gives its colours. Left out, it strews what it did.
 - `createEndlessVolumetricSky({ clouds: "domes" })`: fair-weather clouds with a flat, dark base and a lumpy top, many small ones toward the horizon, and fibres of ice high up. They take fewer texture reads a step than the old ones and no fluid pass, and 5 MB more for the weather map, which is made once at the start. The default is still `"towers"`.
-- `EndlessSkyEnvironment.sunOnClouds` (0 to 1, default 1): how much of the sun still reaches the clouds, for the hour after it has set. Only the domes read it.
+- What `update` of that sky takes besides, all three read by the domes alone: `sunOnClouds` (0 to 1, default 1), how much of the sun still reaches the clouds, for the hour after it has set; `land`, the colour of the land under them, which lights them from below; and `cloudLight` (default 1), how much of the sun they get beside what the blue is drawn with.
 
 ## 0.2.0
 

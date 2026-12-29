@@ -13,3 +13,9 @@ export const ATMOS_CONSTANTS = Object.freeze({
   FLUID_GRID_SIZE: 64,
   FLUID_SLICES_PER_FRAME: 16,
 });
+
+/**
+ * How much of its sun the sky is drawn with, by day and under a moon: less than all of it, for a blue that reads deeper. The clouds in it
+ * are lit by the same share, or they would stand far too bright before it. Asks for an `isNight` where it is written.
+ */
+export const SUN_SHARE_WGSL = "select(0.54, 0.18, isNight > 0.5)";

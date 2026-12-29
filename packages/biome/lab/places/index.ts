@@ -42,8 +42,8 @@ export interface Place {
   opens: { clock: number; date: number };
   day: readonly [number, number];
   year?: readonly [number, number];
-  /** How much of its sky the clouds take, and which day's they are. */
-  clouds: { cover: number; seed: number };
+  /** How much of its sky the clouds take, which day's they are, and the colour of the land they hang over where it is not green. */
+  clouds: { cover: number; seed: number; land?: readonly [number, number, number] };
   /** Where the wind blows to (x, z), and how fast (m/s). */
   wind: THREE.Vector3;
   /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */

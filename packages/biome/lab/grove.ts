@@ -11,7 +11,7 @@ import { createFinish } from "./grove/finish.ts";
 import { clockFace, dateFace, lightAtHour } from "./grove/hours.ts";
 import { LEVELS, LEVEL_NAMES, type LevelName } from "./grove/levels.ts";
 import { createPace, levelName } from "./grove/pace.ts";
-import { type GroveDay, createGroveSky } from "./grove/sky.ts";
+import { GREEN_LAND, type GroveDay, createGroveSky } from "./grove/sky.ts";
 import { createTake } from "./grove/take.ts";
 import { placeAt } from "./links.ts";
 import { PLACES } from "./places/index.ts";
@@ -50,7 +50,7 @@ places.addEventListener("change", () => {
 // (Come back to by the browser's Back button, the page is as it was left: with the place gone to in its list.)
 addEventListener("pageshow", () => { places.value = made ? "" : placeName; });
 const [FIRST, LAST] = place.day, [YEAR_FIRST, YEAR_LAST] = place.year ?? [place.opens.date, place.opens.date];
-const DAY: GroveDay = { cover: Number(query.get("cover") ?? place.clouds.cover), seed: Number(query.get("sky") ?? place.clouds.seed), clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? place.opens.clock))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? place.opens.date))), later: 0 };
+const DAY: GroveDay = { cover: Number(query.get("cover") ?? place.clouds.cover), seed: Number(query.get("sky") ?? place.clouds.seed), land: place.clouds.land ?? GREEN_LAND, clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? place.opens.clock))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? place.opens.date))), later: 0 };
 const lightNow = () => lightAtHour(DAY.clock, DAY.date, place.where);
 
 const slider = document.querySelector<HTMLInputElement>("#hour")!, clock = document.querySelector<HTMLOutputElement>("#clock")!, play = document.querySelector<HTMLButtonElement>("#play")!;

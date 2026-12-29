@@ -58,3 +58,15 @@ test("shadows on the land lie where their map was made, and a jump makes a new m
   sky.dispose();
   assert.equal(resources.size, 0);
 });
+
+test("the domes are told the land's colour and how bright to be, and are lit as they are where nothing is said", () => {
+  const { device, frames } = card(), renderer = { backend: { device }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
+  const sky = createVolumetricSky({ form: "domes" }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000);
+  const told = (more: object) => { frames.length = 0; sky.update(renderer as never, camera, { time: 0, ...more }); return frames.filter((f) => f.length === 80).at(-1)!.slice(40, 44).map((v) => +v.toFixed(3)); };
+  assert.deepEqual(told({}), [...CLEAR_DAY.groundAlbedo, 1]);
+  assert.deepEqual(told({ land: [0.8, 0.82, 0.86], cloudLight: 0.54 }), [0.8, 0.82, 0.86, 0.54]);
+  assert.deepEqual(told({ air: { ...CLEAR_DAY, groundAlbedo: [0.5, 0.3, 0.16] } }), [0.5, 0.3, 0.16, 1]);
+  assert.deepEqual(told({ cloudLight: -1 }), [...CLEAR_DAY.groundAlbedo, 0]);
+  assert.deepEqual(told({ land: [-1, 0.5, 40] }), [0, 0.5, 1, 1], "no land gives back more than it gets");
+  sky.dispose();
+});

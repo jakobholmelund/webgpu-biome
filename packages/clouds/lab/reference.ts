@@ -194,7 +194,7 @@ fn follow(o0: vec3f, w0: vec3f) -> vec4f {
       o += w * ground;
       o.y += 0.5;
       if (ask.trial == 3u) { break; }
-      keeps *= select(extra.e[6].xyz, vec3f(1.0), ask.trial == 1u);
+      keeps *= select(extra.e[10].xyz, vec3f(1.0), ask.trial == 1u);
       let up = normalize(vec3f(o.x, R_EARTH, o.z));
       if (sunOn > 0.0 && dot(up, sun) > 0.0 && fly(o, sun, NONE) >= NONE) { light += keeps * sunAt(o) * dot(up, sun) / PI; }
       w = turnedBy(up, sqrt(roll()));

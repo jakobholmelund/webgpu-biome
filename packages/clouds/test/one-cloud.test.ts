@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { SUN_SHARE_WGSL } from "../src/air/constants.ts";
+import { ATMOS_LUT_WGSL } from "../src/air/luts.ts";
 import { DOMES_FORM, DOMES_SHADOW_WGSL } from "../src/forms/domes.ts";
 import { CLOUD_LIGHT_WGSL, DOMES_LEAN, MOST_LEAN, TOWERS_LEAN, leanOf } from "../src/forms/form.ts";
 import { TOWERS_FORM, TOWERS_SHADOW_WGSL } from "../src/forms/towers.ts";
@@ -25,4 +27,8 @@ test("clouds lean more by the minute, but never past the most", () => {
     assert.ok(leanOf(rate, 14 * 60) > 0 && leanOf(rate, 14 * 120) > leanOf(rate, 14 * 60));
     for (const hours of [1, 24, 1000]) assert.equal(leanOf(rate, 14 * 3600 * hours), MOST_LEAN);
   }
+});
+
+test("the clouds have the share of the sun that the blue is drawn with", () => {
+  for (const text of [ATMOS_LUT_WGSL, DOMES_FORM.walk]) assert.ok(text.includes(SUN_SHARE_WGSL));
 });

@@ -80,6 +80,10 @@ export interface VolumetricSkyFrame {
    * of the sky, 0.7 half of it, and from 0.8 on it is closed.
    */
   coverage?: number;
+  /** Of the domes: the colour of the land round about (linear, 0 to 1), which lights them from below. The air's `groundAlbedo` where it is left out. */
+  land?: readonly [number, number, number];
+  /** Of the domes: how much of the sun they get, 1 (default) as much as the blue behind them is drawn with. More makes them glare, less gives them more form. */
+  cloudLight?: number;
   /** How thick they are, about 1. */
   density?: number;
   /** Of the towers: 0 flat to 1 tall; how far their tops spread, 0 to 1; how torn their edges are, 0 to 1. */
@@ -824,6 +828,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       extraF32[24] = air.groundAlbedo[0];
       extraF32[25] = air.groundAlbedo[1];
       extraF32[26] = air.groundAlbedo[2];
+      extraF32.set((frame.land ?? air.groundAlbedo).map((v) => clampRange(v, 0, 1)), 40);
+      extraF32[43] = Math.max(0, frame.cloudLight ?? 1);
       extraF32[27] = air.ozoneScale;
       extraF32[28] = air.rayleighScale;
       extraF32[29] = air.mieScale;

@@ -13,6 +13,9 @@ export interface View {
   sun: number; side: number; pitch: number; cover: number;
   /** Metres over the sea. */
   eye?: number; time?: number; fov?: number;
+  /** The land's colour, where it is not a fair day's. */
+  land?: [number, number, number];
+  density?: number;
 }
 /** Fixed: a change here makes every number written down before worthless. */
 export const VIEWS: View[] = [
@@ -29,6 +32,20 @@ export const VIEWS: View[] = [
   { name: "among", says: "from among the clouds", sun: 35, side: 90, pitch: 0, cover: 0.55, eye: 2500 },
   { name: "above", says: "from above them", sun: 40, side: 70, pitch: -14, cover: 0.6, eye: 6000 },
 ];
+/** More of them: other lands, a closed sky, a low sun behind. The light of the domes is fitted to all but "sand" and "far", which were kept back to try it on, and to the twelve but for "towers", "among" and "above". */
+export const MORE: View[] = [
+  { name: "snow", says: "undersides over snow", sun: 30, side: 100, pitch: 50, cover: 0.62, land: [0.8, 0.82, 0.86] },
+  { name: "sand", says: "undersides over red sand", sun: 55, side: 40, pitch: 40, cover: 0.6, land: [0.5, 0.3, 0.16] },
+  { name: "sea", says: "over a dark sea", sun: 50, side: 130, pitch: 45, cover: 0.62, land: [0.03, 0.05, 0.07] },
+  { name: "closed", says: "a closed sky", sun: 45, side: 60, pitch: 35, cover: 0.85 },
+  { name: "evening", says: "a low sun behind you", sun: 7, side: 170, pitch: 16, cover: 0.55 },
+  { name: "closedsnow", says: "a closed sky over snow", sun: 45, side: 60, pitch: 35, cover: 0.85, land: [0.8, 0.82, 0.86] },
+  { name: "thick", says: "very thick clouds under a high sun", sun: 75, side: 120, pitch: 25, cover: 0.55, density: 3 },
+  { name: "far", says: "another place in the same sky", sun: 50, side: 110, pitch: 24, cover: 0.55, time: 4000 },
+];
+/** The exact way has the whole sun; the sky draws with a share of it (SUN_SHARE_WGSL). */
+const ALL_OF_IT = 1 / 0.54;
+const ALL = [...VIEWS, ...MORE];
 
 const canvas = document.createElement("canvas"), renderer = new THREE.WebGPURenderer({ canvas, antialias: false });
 await renderer.init();
@@ -44,7 +61,7 @@ function setUp(view: View, wide: number, high: number) {
   camera.rotation.set(THREE.MathUtils.degToRad(view.pitch), 0, 0, "YXZ");
   const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - view.sun), THREE.MathUtils.degToRad(180 - view.side));
   const eye = [4000, view.eye ?? 14, -2500];
-  const frame = (more: Partial<VolumetricSkyFrame> = {}) => sky.update(renderer, camera, { time: view.time ?? 60, sun: [sun.x, sun.y, sun.z], coverage: view.cover, air: CLEAR_DAY, eye: eye as [number, number, number], ...more });
+  const frame = (more: Partial<VolumetricSkyFrame> = {}) => sky.update(renderer, camera, { time: view.time ?? 60, sun: [sun.x, sun.y, sun.z], coverage: view.cover, density: view.density, cloudLight: ALL_OF_IT, air: view.land ? { ...CLEAR_DAY, groundAlbedo: view.land } : CLEAR_DAY, eye: eye as [number, number, number], ...more });
   return { sky, camera, frame, eye };
 }
 const settled = (frame: () => void, frames = STEADY) => { for (let i = 0; i < frames; i++) frame(); return device.queue.onSubmittedWorkDone(); };
@@ -114,16 +131,16 @@ function between(quick: Float32Array, exact: Float32Array, counts: Uint8Array) {
 }
 
 const yard = {
-  names: VIEWS.map((v) => v.name), views: VIEWS,
+  names: VIEWS.map((v) => v.name), more: MORE.map((v) => v.name), views: ALL,
   /** The error of one view. `known`: the slow picture of an earlier run, where the clouds' shape has not changed since. */
-  async measure(name: string, { wide = 640, high = 360, paths = 512, known = "" } = {}) {
-    const view = VIEWS.find((v) => v.name === name)!, { sky: own, frame } = setUp(view, wide, high);
+  async measure(name: string, { wide = 640, high = 360, paths = 512, seconds: long = 120, known = "" } = {}) {
+    const view = ALL.find((v) => v.name === name)!, { sky: own, frame } = setUp(view, wide, high);
     await settled(frame);
     const reference = await createReference(insidesOf.get(own)!, wide, high), quick = await reference.quick();
     let exact: Float32Array, grain = 0, seconds = 0, done = 0, counts: Uint8Array;
     if (known) { exact = unpacked(known); counts = sky(view, exact, wide, high); }
     else {
-      const slow = await reference.light(paths);
+      const slow = await reference.light(paths, { seconds: long });
       exact = slow.picture; seconds = slow.seconds; done = slow.paths; counts = sky(view, exact, wide, high);
       const other = exact.map((v, i) => v + slow.grain[i]);
       grain = apart((await shown(exact, wide, high)).dots, (await shown(other, wide, high)).dots, counts);
@@ -136,7 +153,7 @@ const yard = {
   },
   /** What each pass takes at 1920 by 1080, in ms: the middle of many frames, by the card's own clock. */
   async pace(name: string, { wide = 1920, high = 1080, frames = 96 } = {}) {
-    const { sky, frame } = setUp(VIEWS.find((v) => v.name === name)!, wide, high);
+    const { sky, frame } = setUp(ALL.find((v) => v.name === name)!, wide, high);
     if (!device.features.has("timestamp-query")) return { name, passes: null };
     await settled(frame);
     const inside = insidesOf.get(sky)!, set = device.createQuerySet({ type: "timestamp", count: 32 }), took: Record<string, number[]> = {};
@@ -163,8 +180,8 @@ const yard = {
   },
   /** After a cut to a place 9 km on: how many frames the old picture is still to be seen in the new one. */
   async smear(name: string, { wide = 640, high = 360 } = {}) {
-    const { sky, frame, eye } = setUp(VIEWS.find((v) => v.name === name)!, wide, high), there = [eye[0] + 9000, eye[1], eye[2] + 5000] as [number, number, number];
-    const own = setUp(VIEWS.find((v) => v.name === name)!, wide, high);
+    const { sky, frame, eye } = setUp(ALL.find((v) => v.name === name)!, wide, high), there = [eye[0] + 9000, eye[1], eye[2] + 5000] as [number, number, number];
+    const own = setUp(ALL.find((v) => v.name === name)!, wide, high);
     await settled(() => own.frame({ eye: there }));
     const reference = await createReference(insidesOf.get(own.sky)!, wide, high), steady: Uint8ClampedArray[] = [];
     // (A settled picture still trembles a little: that much is no smear.)
@@ -188,7 +205,7 @@ const yard = {
     const mean = (p: Float32Array, k = 0) => { let s = 0; for (let i = k; i < p.length; i += 4) s += p[i]; return s / (p.length / 4); };
     const out: Record<string, unknown> = {};
     for (const name of ["side", "broken", "towers"]) {
-      const { sky, frame } = setUp(VIEWS.find((v) => v.name === name)!, wide, high);
+      const { sky, frame } = setUp(ALL.find((v) => v.name === name)!, wide, high);
       await settled(frame, 8);
       const reference = await createReference(insidesOf.get(sky)!, wide, high);
       const white = await reference.light(16, { trial: 1, most: 20000 });

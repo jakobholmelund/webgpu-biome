@@ -1,5 +1,6 @@
 // Fair-weather clouds with a flat base and a round top, large and small, that change slowly.
 
+import { SUN_SHARE_WGSL } from "../air/constants.ts";
 import { type CloudForm, DOMES_LEAN, MOST_LEAN } from "./form.ts";
 import { HASH_2D_WGSL } from "./noise.ts";
 
@@ -128,6 +129,8 @@ interface DomesWiring {
   cover: string; boil: string;
   /** What to add to a place in the world for its place on the map (vec2), and in the noises (vec3; `high` is its height over the base). */
   onMap: string; inNoise: string;
+  /** What to take of the cloud so many metres over its base (`high - level`): a factor. Without it a cloud is whole from there on. */
+  grows?: string;
 }
 
 /**
@@ -189,9 +192,10 @@ fn domeBody(at: vec3<f32>, depth: f32, air: vec3<f32>) -> vec2<f32> {
 fn domeThere(air: vec3<f32>) -> f32 { let much = smoothstep(0.015, 0.12, air.x); return much * much; }
 
 /** The flat base: the air's level at which water comes out, almost the same everywhere. */
+fn domeLevel(air: vec3<f32>, lumps: f32) -> f32 { return air.z * 50.0 + (1.0 - lumps) * 90.0; }
 fn domeFoot(high: f32, air: vec3<f32>, lumps: f32) -> f32 {
-  let level = air.z * 50.0 + (1.0 - lumps) * 90.0;
-  return smoothstep(level, level + 50.0, high);
+  let level = domeLevel(air, lumps);
+  return smoothstep(level, level + 50.0, high)${ask.grows ?? ""};
 }
 
 /** The cloud at a place. skin: metres inside it, under 0 outside. lumps: of its body, folds: with the small ones too, 1 on a lump and 0 in a fold. foot: its height as the base takes it. */
@@ -222,6 +226,8 @@ const DOMES_WGSL = domesWgsl({
   cover: "uni.u[11].x", boil: "uni.u[13].w", onMap: "extra.e[14].zw + uni.u[14].xy * 55.0 + uni.u[13].xy",
   inNoise: `vec3<f32>(extra.e[14].z, 0.0, extra.e[14].w) + vec3<f32>(uni.u[14].x, 0.0, uni.u[14].y) * 32.0
     + vec3<f32>(uni.u[13].x, 0.0, uni.u[13].y) + vec3<f32>(extra.e[8].x, 0.0, extra.e[8].y) * high`,
+  // (Rising air gives up its water little by little: a cloud is thin mist at its foot, and whole some hundred metres up.)
+  grows: " * mix(0.25, 1.0, smoothstep(0.0, 400.0, high - level))",
 });
 
 /** The same body, for the shadow. */
@@ -235,10 +241,17 @@ fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
 }
 `;
 
+/** How much a metre of cloud holds back light that goes every way at once, and what the skin itself does, in the same measure.
+ * BACK: how much of the land's light a closed sky throws back down to it; as much of the sun's it keeps from it. */
+const SOAK_WGSL = /* wgsl */ `const SOAK: f32 = 0.0031;
+const LEAVES: f32 = 0.32;
+const BACK: f32 = 0.46;`;
+
 export const DOMES_FORM: CloudForm = {
   top: `CLOUD_BOT + ${DOMES_DEEP_M}.0`,
   haze: "0.00002",
   body: /* wgsl */ `${DOMES_WGSL}
+${SOAK_WGSL}
 /** The small lumps, for the eye. far: metres from it. (They are only for the skin: deep inside they would change nothing, and far off they are finer than the picture.) */
 fn domeFine(coarse: Dome, at: vec3<f32>, high: f32, air: vec3<f32>, far: f32) -> Dome {
   var c = coarse;
@@ -276,10 +289,15 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
     if (high > 0.0 && domeNear(here, depth)) {
       var c = domeAt(noisePlace(q, high), high, here, depth);
       c.foot += level;
-      way += domeMuch(c, high, here, depth, SOFT_RIM) * array<f32, 3>(90.0, 170.0, 520.0)[i];
+      way += domeMuch(c, high, here, depth, array<f32, 3>(60.0, 110.0, 320.0)[i]) * array<f32, 3>(90.0, 170.0, 420.0)[i];
     }
   }
-  return way * SIGMA * ASIDE * uni.u[11].z;
+  // Farther on only how thick the cloud is there on the whole: a lump more or less is no longer seen from here.
+  let q = p + sunDir * 1050.0;
+  let high = length(q) - R_EARTH - CLOUD_BOT;
+  let here = airAt(q.xz);
+  way += 1875.0 * smoothstep(-500.0, 1400.0, domeDepth(high, here)) * domeThere(here) * smoothstep(-100.0, 200.0, high);
+  return way * uni.u[11].z;
 }
 
 fn cloudMaybe(pos: vec3<f32>, high: f32) -> bool {
@@ -296,9 +314,20 @@ fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
 }
 `,
   walk: /* wgsl */ `    let sunLeft = 1.0 - uni.u[15].z;
-    // Light thrown about hundreds of times comes out again on the side it went in by, white and in every direction. With the sun behind one
-    // it is nearly all there is to see: the first throws go on away from the sun. (A low sun's clouds have their own light, below.)
-    let facing = 0.6 * (1.0 - smoothstep(-0.55, 0.4, cosTheta)) * smoothstep(0.1, 0.36, sunDir.y);
+    // (The sun as it is at the clouds' own height: a low one is far less red there than at sea.)
+    let tSunHere = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + 2.4, sunDir.y), 0.0).rgb;
+    let sunHeld = solarSpectrum * sunIllum * sunLeft * ${SUN_SHARE_WGSL} * extra.e[10].w;
+    let sunIn = sunHeld * tSunHere / (4.0 * PI);
+    // The sky from above, all of it: overhead, and round about.
+    var skyMean = zenithSkyCol * 0.3;
+    for (var i = 0; i < 4; i++) {
+      let round = f32(i) * 1.5708 + 0.785;
+      skyMean += textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3<f32>(cos(round), 0.7, sin(round)))), 0.0).rgb * 0.175;
+    }
+    skyMean *= uni.u[9].w / 1.16;
+    // The land under them: lit by what comes down between the clouds, and by what they throw back to it.
+    let closed = smoothstep(0.2, 0.85, uni.u[11].x);
+    let landMean = extra.e[10].xyz * (sunHeld * tSunGround * max(sunDir.y, 0.0) / PI + skyMean) * (1.0 - BACK * closed) / (1.0 - extra.e[10].xyz * BACK * closed);
     var lastSkin = -1000.0;
     var lastDist = dist;
     for (var s = 0; s < 128; s++) {
@@ -334,27 +363,25 @@ fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
       let d = domeMuch(c, high, air, depth, clamp(dist * 0.009, 16.0, 60.0)) * uni.u[11].z * farFade;
       let stepNow = stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, min(abs(skin), high))) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
       if (d > 0.002) {
-        let tau = domeShade(p, sunDir, air) + 0.9 * (1.0 - smoothstep(0.2, 0.75, folds));
-        let top = domeTop(air.x, air.y);
-        let over = max(top - high, 0.0);
-        let directScatter = p0 * exp(-tau) + 0.52 * p1 * exp(-tau * 0.34) + facing * exp(-tau * 0.3);
-        let sunRad = solarSpectrum * tSunGround * sunIllum * sunLeft * (directScatter + 0.07 * exp(-tau * 0.22)) * 0.095;
-        let warmRimBoost = 1.0 + 0.38 * lowSun;
-        // The sky's light is shut out by the cloud above, and by the lumps on either side of a fold. What still comes through has been
-        // thrown about so often that it is grey, and holds some of the sun's: much where it is thin, so that a base is bright at its rims
-        // and dark in the middle, and no ceiling of one grey.
-        let shut = exp(-over / 320.0);
-        // (Under it only the broad lumps show, as soft bands of light and dark: the small ones were a quilt.)
-        let under = 1.0 - smoothstep(60.0, 420.0, high);
-        let fold = mix(mix(0.5, 1.0, smoothstep(0.1, 0.85, folds)), 0.72 + 0.4 * smoothstep(0.1, 0.9, c.lumps), under);
-        let blue = mix(horizSkyCol * 0.4 + zenithSkyCol, zenithSkyCol * 1.7, smoothstep(0.0, 1.0, high / max(top, 1.0))) * uni.u[9].w * 1.35;
-        // (Its skin too has thrown much of it about: with all of its blue, the shaded side of a white cloud is a stain.)
-        let sky = mix(vec3<f32>(dot(blue, vec3<f32>(0.25, 0.6, 0.15))), blue, 0.6);
-        let grey = dot(sky, vec3<f32>(0.25, 0.6, 0.15)) * vec3<f32>(0.94, 1.0, 1.08) * 0.36 + solarSpectrum * tSunGround * sunIllum * sunLeft * (0.0034 + 0.024 / (1.0 + over / 130.0));
-        let skyAmb = mix(grey, sky, 0.75 * shut) * fold;
-        let apricotBounce = mix(uni.u[10].xyz, vec3<f32>(1.68, 0.92, 0.44), 0.48)
-          * (lowSun * sunLeft * (1.0 - smoothstep(70.0, 2000.0, high)) * (0.34 + 0.48 * exp(-tau * 0.55)) * 0.18);
-        let rad = sunRad * warmRimBoost + skyAmb + apricotBounce;
+        // Light that has been thrown about many times soaks through a cloud as warmth does through a wall: how much of it is at a point is
+        // how much cloud lies on the way to the side it can leave by, against how much there is on both sides. Three lights soak in: the
+        // sun's, the sky's from above and the land's from below. The numbers are fitted to lab/reference.ts (fifteen views at once; two
+        // more, never shown to the fit, came out as near).
+        let way = domeShade(p, sunDir, air);
+        let tau = way * SIGMA;
+        let thick = SOAK * uni.u[11].z;
+        let up = thick * max(depth, 0.0);
+        let down = thick * 0.52 * max(c.foot - domeLevel(air, c.lumps), 0.0);
+        let toSun = SOAK * way;
+        // (What is thin holds none of it: light goes through before it has been thrown about.)
+        let whole = thick * max(domeTop(air.x, air.y), 0.0);
+        let holds = whole / (whole + 2.03);
+        let first = 0.8 * p0 * exp(-tau * 0.38) + 0.246 * p1 * exp(-tau * 0.042);
+        let soaked = (2.75 * max(sunDir.y, 0.0) + 1.2) * (down + LEAVES) / (toSun + down + 2.0 * LEAVES) + 0.67 * exp(-toSun * 1.91);
+        let both = up + down + 2.0 * LEAVES;
+        let rad = sunIn * (first + soaked * holds)
+          + skyMean * 1.24 * (down + LEAVES) / both
+          + landMean * 1.1 * (up + LEAVES) / both * mix(0.6, 1.0, smoothstep(0.1, 0.85, folds));
         let stepTrans = exp(-d * SIGMA * stepNow);
         accumLight += transmittance * rad * (1.0 - stepTrans);
         let w = transmittance * (1.0 - stepTrans);

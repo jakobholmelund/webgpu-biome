@@ -10,14 +10,14 @@ import { join, resolve } from "node:path";
 import { pause, silentChrome } from "./silent-chrome.mjs";
 
 const args = process.argv.slice(2), arg = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; };
-const out = resolve(arg("--out", "around-sky")), keep = arg("--keep", ""), up = Number(arg("--up", 14)), where = args.map((a) => a.split("@"));
+const out = resolve(arg("--out", "around-sky")), more = arg("--query", ""), keep = arg("--keep", ""), up = Number(arg("--up", 14)), where = args.map((a) => a.split("@"));
 mkdirSync(out, { recursive: true });
 const { ask, run, said, home, close } = await silentChrome({ width: 1280, height: 720, keep, minutes: 6 });
 let bad = 0;
 try {
   for (const [seed, hour] of where) {
     const began = performance.now();
-    await ask("Page.navigate", { url: `${home}grove.html?seed=${seed}&quality=high${hour ? `&time=${hour}` : ""}&` });
+    await ask("Page.navigate", { url: `${home}grove.html?seed=${seed}&quality=high${hour ? `&time=${hour}` : ""}&${more}` });
     let there = false;
     while (!(there = await run(`location.search.includes("seed=${seed}&") && !!(window.__grove && __grove.ready && __grove.pictures && document.querySelector("#view.there"))`)) && performance.now() - began < 60000) await pause(300);
     if (!there) { bad++; console.log(`${seed}: did not come`); continue; }

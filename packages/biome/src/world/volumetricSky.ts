@@ -390,6 +390,10 @@ export interface VolumetricSkyUpdateEnv {
   steps?: number;
   /** How much of the sun still reaches the clouds, 1 (default) to 0: after it has set (`clouds: "domes"`). */
   sunOnClouds?: number;
+  /** The colour of the land under the clouds (linear, 0 to 1), which lights them from below: the preset's `groundAlbedo` where it is left out (`clouds: "domes"`). */
+  land?: readonly [number, number, number];
+  /** How much of the sun the clouds get, 1 (default) as much as the blue behind them is drawn with (`clouds: "domes"`). */
+  cloudLight?: number;
 }
 
 export type VolumetricSkyReflectionState = VolumetricSkyPicture;
@@ -426,7 +430,7 @@ export function createEndlessVolumetricSky(opts: { /** Steps along a ray (defaul
       sky.update(renderer, camera, {
         time: env.timeS, eye: [env.camWorldX, env.camWorldY, env.camWorldZ], sun: env.sunDir, air: env.preset ?? SKY_PRESETS[env.presetId ?? "daylight-summer"],
         coverage: env.coverage ?? form.coverage, density: form.densityScale, tall: form.cloudType, anvil: form.anvilSpread, torn: form.erosion,
-        windAngleDeg: env.windAngleDeg, seed: env.seed, sunOnClouds: env.sunOnClouds, steps: env.steps, pictureHeight: env.pictureHeight,
+        windAngleDeg: env.windAngleDeg, seed: env.seed, sunOnClouds: env.sunOnClouds, steps: env.steps, pictureHeight: env.pictureHeight, land: env.land, cloudLight: env.cloudLight,
       });
     },
     getGpuResourceCounts: () => sky.gpuCounts(),
