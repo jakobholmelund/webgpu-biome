@@ -169,8 +169,8 @@ For many trees, `scatterTrees` lays them out from a seed, a spacing and your ter
 | American sweetgum | *Liquidambar styraciflua* | broadleaf | 20 | 6.5 | 18 to 40 |
 | Leyland cypress | *× Cuprocyparis leylandii* | conifer | 20 | 3.2 | 15 to 40 |
 | Canary Island pine | *Pinus canariensis* | pine | 28 | 4.6 | 15 to 40 |
-| Bigleaf maple | *Acer macrophyllum* | broadleaf | 18 | 9 | 15 to 36 |
-| Pacific madrone | *Arbutus menziesii* | broadleaf | 14 | 6.4 | 10 to 38 |
+| Bigleaf maple | *Acer macrophyllum* | broadleaf | 18 | 11.1 | 15 to 36 |
+| Pacific madrone | *Arbutus menziesii* | broadleaf | 14 | 8.9 | 10 to 38 |
 | Grey willow | *Salix cinerea* | shrub | 3.6 | 2.7 | 2 to 10 |
 
 A species is plain data, so you can copy a row and change it. [GROWING.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/GROWING.md#what-a-species-says) explains the fields, and [MORPHOLOGY.md](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/MORPHOLOGY.md) gives the botanical sources behind them.

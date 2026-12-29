@@ -81,7 +81,7 @@ The simulation decides where the limbs go, where the leaves are and how thick th
 
 There is no option for it.
 
-The same seed gives the same tree as long as the grower stays as it is. When a version of the library grows trees differently, files baked before it are not used, and have to be baked again. `checkCooked` tells you: see [LOADING.md](LOADING.md#baking-a-set-of-shapes).
+The same seed gives the same tree as long as the grower stays as it is. When a version of the library grows trees differently, files baked before it are not used, and have to be baked again. `checkCooked` tells you: see [LOADING.md](LOADING.md#baking-a-set-of-shapes). The exception is a file used with `shapes: "pack"`: its old trees are still drawn, with their meshes made again at every load. Nothing says that they are old, so bake it again to get the new ones.
 
 [CAMBIUM_BENCHMARK.md](CAMBIUM_BENCHMARK.md) has the photographs and measures it is held to.
 

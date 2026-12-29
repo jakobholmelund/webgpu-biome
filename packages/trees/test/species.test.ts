@@ -4,6 +4,7 @@
 //   node --test test/species.test.ts
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ALL_SPECIES, MORE_SPECIES, REGION_ROWS, STARTER_SPECIES, checkSpecies } from "../src/species.ts";
 
@@ -85,5 +86,15 @@ test("bad documented crown proportions are caught", () => {
     const bad = { ...STARTER_SPECIES[0], [field]: value };
     assert.equal(checkSpecies(bad).length, 1, `${field} ${JSON.stringify(value)}`);
     assert.match(checkSpecies(bad)[0], new RegExp(field));
+  }
+});
+
+test("the README's table has each species' name, size and range as its row does", () => {
+  const rows = new Map(readFileSync(new URL("../README.md", import.meta.url), "utf8").split("\n").map((l) => l.split("|").map((c) => c.trim())).filter((c) => c.length === 8 && / to \d/.test(c[6])).map((c) => [c[1], c] as const));
+  assert.equal(rows.size, ALL_SPECIES.length);
+  for (const sp of ALL_SPECIES) {
+    const row = rows.get(sp.name);
+    assert.ok(row, sp.name);
+    assert.deepEqual([Number(row[4]), Number(row[5]), row[6]], [sp.height, sp.crownRadius, sp.heightRange!.join(" to ")], sp.name);
   }
 });

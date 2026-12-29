@@ -6,7 +6,9 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 
 ### Changed
 
-- Trees that Cambium grows have other wood, and in many species other crowns. A tree cooked or stored before looks as it did until it is grown again.
+- Trees that Cambium grows have other wood, and in many species other crowns. Trees a browser had stored are grown again once. Bake your packs again: one from an older version is not used, and its trees are grown in the page. Only with `shapes: "pack"` does an old pack go on drawing its old trees, with their meshes made again at every load.
+- Seven species have another size or habit of their own, in every grower, the classic and the seasonal ones too: Eucalyptus, `Shrub`, hawthorn, sea buckthorn, blackthorn, bigleaf maple and Pacific madrone. Where you give no size, a bigleaf maple's crown is 11.1 m in radius (it was 9) and a madrone's 8.9 m (6.4).
+- `Shrub` has 12 stems (it had 5), and about twice the triangles of wood close to. Look at the frame time of a planting with many of them near the camera.
 - Branches leave the wood that bears them the way real ones do. A branch no longer turns back on its way, curls round, or thins at once to a third where it leaves; a shrub's stems no longer end as stumps; a thick limb no longer arches over and hangs like a walking stick, unless its species weeps.
 - Species that branched wrongly are put right: coast live oak and holm oak (few heavy limbs that lose their leaders), hawthorn, sea buckthorn and `Shrub` (several stems from the ground), aspen, black alder and sweetgum (one leader up to the top with light limbs), eucalyptus, western red cedar and western hemlock (limbs that leave singly, a nodding top), and the perfected eastern white, Corsican and Canary Island pines.
 - Pacific madrone and bigleaf maple fork low into heavy limbs that carry their leaves in clumps, with air between them. Their own size is wider and on a thicker trunk.
@@ -15,13 +17,19 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 - A silver birch keeps the habit of its age. Young, it is a narrow spire on light limbs; from about 14 m it grows into a grand tree round an upright leader, with strong low limbs and shoots that hang. Its limbs weigh what measured ones do.
 - A hawthorn asked for with leaves from the ground is a bush on several stems. It was a small tree on a bare trunk.
 - Perfected conifers differ from one another: each species keeps its own way of bearing its limbs.
-- Shoots of spruces, firs, Douglas fir, hemlock and larch are drawn needle by needle (realistic look, `foliage: "native"`). From a few metres off they read as smooth broad leaves before. Norway spruce's are a conifer's dark green. Trees of these species cooked before still load, and build their shoots anew as they do. A forest of them costs about what it did: a shoot has fewer triangles close to than before, and small shoots turn plainer sooner.
+- Shoots of spruces, firs, Douglas fir, hemlock and larch are drawn needle by needle (realistic look, `foliage: "native"`). From a few metres off they read as smooth broad leaves before. Norway spruce's are a conifer's dark green. A pack of these species that is still used (`shapes: "pack"`) builds its shoots anew as it loads. A forest of them costs about what it did: a shoot has fewer triangles close to than before, and small shoots turn plainer sooner.
 - A larch without its needles keeps its fine twigs from a few metres off to where they are too thin to see, in its shadow too, and loses its needles twig by twig (realistic look, `foliage: "native"`).
 - Past the near distance a Cambium tree's trunk and limbs keep the colour and the light they have close to (realistic look), with and without `midBark`. A white birch turned grey one step away, a spruce a third as light.
 
 ### Added
 
-- Genes `limbScatter`, `leaderNod`, `limbFan`, `lowFork`, `stemTaper`, `limbsBetween`, `leaderLimbs`, `bushShoots`, `weepHeight` and `limbWood`. All are 0 where a code does not have them, and an older code reads as it did.
+- Genes `limbScatter`, `leaderNod`, `limbFan`, `lowFork`, `stemTaper`, `limbsBetween`, `leaderLimbs`, `bushShoots`, `weepHeight`, `limbWood` and `leaderLoss`. All are 0 where a code does not have them, and an older code reads as it did.
+
+### Fixed
+
+- Growing a small perfected weeping willow with a low crown on a slope no longer throws.
+- On a slope no spray of a Cambium tree ends in the ground: a bush's lowest ones lie along the hill.
+- A perfected broadleaf of one or two metres keeps to about its height. Wood was grown over its top and under the ground to close windows in its crown.
 
 ## 0.6.1
 
