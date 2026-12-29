@@ -647,7 +647,7 @@ const LEAF_CELL = 1.5;
  * spray is seen to stand off in the air either: of a side of wood at least that long (metres), what has no leaves
  * about it is drawn, and all from there in to the trunk.
  */
-function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array, kept: (i: number) => boolean, open = Infinity): Uint8Array {
+function outToLeaves(tree: GrownTree, sprays: Pick<TreeGrafts, "count" | "x" | "y" | "z" | "dx" | "dy" | "dz" | "scale">, support: Float32Array, kept: (i: number) => boolean, open = Infinity): Uint8Array {
   const sk = tree.skeleton;
   const n = sk.count;
   const goesOn = new Uint8Array(n);
@@ -702,6 +702,27 @@ function outToLeaves(tree: GrownTree, sprays: TreeGrafts, support: Float32Array,
   return on;
 }
 
+/** A strand is thinner than this (m, its radius), and is among a clump's leaves within so much of its radius. */
+const STRAND = 0.006, STRAND_IN = 1.1;
+
+/**
+ * The strands of a tree that has them (`habit.strands`) from where they leave its clumps, and all they bear: hung with
+ * leaves they are a birch's curtain, and where the clumps are its leaves, and not the sprays, a bare thread in the air.
+ */
+function strandsInAir({ skeleton: sk, clumps: cl }: GrownTree): Uint8Array {
+  const out = new Uint8Array(sk.count);
+  for (let i = 1; i < sk.count; i++) {
+    const p = sk.parent[i];
+    if (p < 0 || sk.order[i] === 0 || sk.radius[i] >= STRAND) continue;
+    if (out[p]) { out[i] = 1; continue; }
+    const x = (sk.x[i] + sk.x[p]) / 2, y = (sk.y[i] + sk.y[p]) / 2, z = (sk.z[i] + sk.z[p]) / 2;
+    let among = false;
+    for (let c = 0; c < cl.count && !among; c++) among = Math.hypot(x - cl.x[c], y - cl.y[c], z - cl.z[c]) < STRAND_IN * cl.radius[c];
+    if (!among) out[i] = 1;
+  }
+  return out;
+}
+
 function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   const sk = tree.skeleton;
   const n = sk.count;
@@ -741,8 +762,11 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
   }
   const kept = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
     (R[i] >= thinnest || (support !== undefined && support[i] >= reach));
-  const on = support && tree.grafts?.count ? outToLeaves(tree, tree.grafts, support, kept, fitted ? 0.6 * reach : Infinity) : undefined;
-  const drawn = (i: number) => kept(i) || (i >= 0 && on?.[i] === 1);
+  // (By the sprays themselves in the look that draws them: they have their full size there, and are all its leaves.)
+  const leaves = fitted && tree.cambium?.twigs?.count ? tree.cambium.twigs : tree.grafts;
+  const on = support && leaves?.count ? outToLeaves(tree, leaves, support, kept, fitted ? 0.6 * reach : Infinity) : undefined;
+  const bare = !fitted && tree.cambium && tree.habit?.strands ? strandsInAir(tree) : undefined;
+  const drawn = (i: number) => (kept(i) || (i >= 0 && on?.[i] === 1)) && !bare?.[i];
   const len = new Float64Array(n);
   const dirIn: number[][] = new Array(n);
   for (let i = 0; i < n; i++) {

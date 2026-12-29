@@ -175,6 +175,58 @@ function billow(cl: Clumps, count: number): void {
   }
 }
 
+/** Two clumps make one crown whose middles are nearer than this share of their radii together. */
+const TOUCHES = 0.62;
+
+/**
+ * Clumps with none clear of the crown: a ball of leaves on a stick is a mistake to the eye in a look that draws clumps, where
+ * the sprays themselves, on the same shoot, are none. Those that hang together with no more than a few others are drawn in to
+ * the crown until they touch it, the nearest first, with the ones they hang together with.
+ */
+export function drawnTogether(cl: Clumps): Clumps {
+  const n = cl.count, out = { ...cl, x: cl.x.slice(), y: cl.y.slice(), z: cl.z.slice() }, { x, y, z } = out, r = cl.radius;
+  const gap = (i: number, k: number): number => Math.hypot(x[i] - x[k], y[i] - y[k], z[i] - z[k]) - TOUCHES * (r[i] + r[k]);
+  const of = new Int32Array(n).fill(-1), groups: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    if (of[i] >= 0) continue;
+    const group = [i];
+    of[i] = groups.length;
+    for (const a of group) for (let b = 0; b < n; b++) if (of[b] < 0 && gap(a, b) < 0) { of[b] = of[i]; group.push(b); }
+    groups.push(group);
+  }
+  groups.sort((a, b) => b.length - a.length || a[0] - b[0]);
+  const crown = groups.shift() ?? [], from = (g: readonly number[]): [number, number, number] => {
+    let best: [number, number, number] = [Infinity, 0, 0];
+    for (const i of g) for (const k of crown) { const d = gap(i, k); if (d < best[0]) best = [d, i, k]; }
+    return best;
+  };
+  while (groups.length) {
+    const to = groups.map(from), at = to.reduce((p, d, g) => (d[0] < to[p][0] ? g : p), 0), [d, i, k] = to[at], [group] = groups.splice(at, 1);
+    const by = Math.max(0, d) / (Math.hypot(x[i] - x[k], y[i] - y[k], z[i] - z[k]) || 1), way = [(x[k] - x[i]) * by, (y[k] - y[i]) * by, (z[k] - z[i]) * by];
+    for (const g of group) { x[g] += way[0]; y[g] = Math.max(y[g] + way[1], 0.96 * r[g] + 0.01); z[g] += way[2]; crown.push(g); }
+  }
+  return out;
+}
+
+/** How deep in the crown a clump in the open is said to be, and one with leaves all over it; and how much what is over it counts. */
+const OPEN_DEPTH = 0.28, UNDER_DEPTH = 0.74, SHADES = 1.8;
+
+/**
+ * Clumps each as deep in the crown as the others over it make it: for a crown whose sprays know no more of their light than
+ * that there is little, so that by them its top would be as dark as its middle.
+ */
+export function inItsShade(cl: Clumps): Clumps {
+  const depth = Float32Array.from({ length: cl.count }, (_, i) => {
+    let over = 0;
+    for (let k = 0; k < cl.count; k++) {
+      const up = cl.y[k] - cl.y[i], d2 = (cl.x[k] - cl.x[i]) ** 2 + up * up + (cl.z[k] - cl.z[i]) ** 2;
+      if (k !== i && up > 0) over += (cl.radius[k] ** 2 / Math.max(d2, cl.radius[k] ** 2)) * (up / Math.sqrt(d2)) ** 2;
+    }
+    return OPEN_DEPTH + (UNDER_DEPTH - OPEN_DEPTH) * (1 - Math.exp(-SHADES * over));
+  });
+  return { ...cl, depth };
+}
+
 /** What each of these clumps has of what was said of others (`values`, by clump): the nearest one's. */
 export function fromNearest(clumps: Clumps, others: Clumps, values: Float32Array): Float32Array {
   return Float32Array.from({ length: clumps.count }, (_, i) => {

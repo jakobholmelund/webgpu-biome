@@ -684,7 +684,7 @@ interface ManifestVariant {
     forkSections?: "areaWeighted";
     joinedForks?: boolean;
     buttress?: number;
-    habit?: { sprayHang?: number; pads?: number; clusters?: number };
+    habit?: { sprayHang?: number; pads?: number; clusters?: number; strands?: number };
     palm?: Omit<PalmCrown, "fronds"> & { fronds?: PalmCrown["fronds"]; frondsJson?: SliceRef };
     leafArea?: number;
     clumpShare?: number;

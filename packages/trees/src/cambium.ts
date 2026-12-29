@@ -15,10 +15,11 @@ import { type Slope, type Stand, levelStand, slopeOf } from "./stand.ts";
 import { type LimbAnswer, limbAnswers, riseAt, STEM, stemAnswer } from "./cambium/slope.ts";
 import { type CambiumNativeData, type Clumps, type GrownTree, type Skeleton, type TreeGrafts, type TreeSize } from "./tree.ts";
 import { type CambiumDna, clampDna, fullyWeeps, hasBroadShoots, speciesToCambiumDna } from "./cambium/dna.ts";
-import { clumpsOfSprays, fromNearest } from "./cambium/clumps.ts";
+import { clumpsOfSprays, drawnTogether, fromNearest, inItsShade } from "./cambium/clumps.ts";
 import { lobeCount } from "./lobes.ts";
-import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, withoutLoneLimbs, withoutWires, withSprays } from "./cambium/ideal.ts";
+import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, onlySprays, withoutLoneLimbs, withoutWires } from "./cambium/ideal.ts";
 import { spraysThatShow } from "./cambium/overlap.ts";
+import { leafyTips } from "./cambium/tip.ts";
 import { RIM_HANG_LEAST, RIM_HANG_MOST } from "./cambium/scaffold.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { buildTwigPrototypes } from "./cambium/twigs.ts";
@@ -1513,6 +1514,16 @@ function evenOutline(tree: GrownTree, k: number): GrownTree {
   };
 }
 
+/**
+ * A tree with its clumps gathered from the sprays it has now, where they stand (`clumpsOfSprays`): for one that is not drawn
+ * to an ideal, but whose crown is laid, thinned and drawn in after its clumps were made. Those it grew with ended short of its
+ * top and its outer shoots, and in the drawn looks these stood bare in July.
+ */
+function onItsSprays(tree: GrownTree): GrownTree {
+  const clumps = inItsShade(drawnTogether(clumpsOfSprays(tree.cambium!.twigs, tree.skeleton, tree.clumps)));
+  return { ...tree, clumps, habit: { ...tree.habit, strands: 1 }, ...(tree.clumpEthylene ? { clumpEthylene: fromNearest(clumps, tree.clumps, tree.clumpEthylene) } : {}) };
+}
+
 /** How far a natural young tree's outline is evened (`evenOutline`), of a species that weeps with age: a single limb out of a slim young crown is a mistake to the eye. */
 const YOUNG_EVEN = 0.7;
 /** The least of what a spray of such a tree covers that it must cover alone to stay (`spraysThatShow`): when it is young, with few sprays, and when old. */
@@ -1591,11 +1602,13 @@ export function cambiumTreeAsGrown(
  */
 export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiumTreeAsGrown>, seed: number): GrownTree {
   // (An airy crown of many small sprays has no use for those that no one sees, nor for the wood under them.)
-  if (dna.weeps !== undefined && tree.cambium?.twigs.count) tree = { ...tree, cambium: { ...tree.cambium, twigs: withSprays(tree.cambium.twigs, spraysThatShow(tree.cambium.twigs, SHOWS_YOUNG + (SHOWS_OLD - SHOWS_YOUNG) * Math.min(1, dna.weeps))) } };
+  if (dna.weeps !== undefined && tree.cambium?.twigs.count) tree = onlySprays(tree, spraysThatShow(tree.cambium.twigs, SHOWS_YOUNG + (SHOWS_OLD - SHOWS_YOUNG) * Math.min(1, dna.weeps)));
+  if (dna.weeps !== undefined) tree = leafyTips(tree, seed);
   // (A natural tree of a species that has an ideal keeps the limbs that arch over as it grew them.)
   const lay = (t: GrownTree): GrownTree => ramify(t, dna, seed, drawn || !idealRecipe(dna)), first = lay(tree);
-  const laid = first.cambium && dna.weeps !== undefined ? withoutLoneLimbs(tree, first, lay, !dna.wideCrown || fullyWeeps(dna) > 0) : first;
-  return taperStem(overHill(drawn ? laid : fullSprays(laid, dna)), dna);
+  const laid = first.cambium && dna.weeps !== undefined ? withoutLoneLimbs(tree, first, lay, Boolean(dna.wideCrown) && !fullyWeeps(dna)) : first;
+  const whole = overHill(drawn ? laid : fullSprays(laid, dna));
+  return taperStem(dna.weeps !== undefined && whole.cambium ? onItsSprays(whole) : whole, dna);
 }
 
 /** Grow one tree using Cambium's multi-year developmental & biomechanical simulation. */

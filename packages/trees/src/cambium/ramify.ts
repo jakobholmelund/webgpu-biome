@@ -105,7 +105,7 @@ const RUNG_STEEP = 0.5, UP_THE_STEM = 25;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 /** Places in cubes, to find what is near one. */
-class Near {
+export class Near {
   readonly side: number;
   readonly at = new Map<number, number[]>();
   constructor(side: number) {
@@ -1481,7 +1481,7 @@ function thin(wood: Wood, run: readonly number[], radius: Float64Array, stray = 
 }
 
 /** The nearest of the places a grid holds; `off` counts as distance too (m). */
-function closest(near: Near, s: Places, x: number, y: number, z: number, off: (id: number) => number = () => 0): number {
+export function closest(near: Near, s: Places, x: number, y: number, z: number, off: (id: number) => number = () => 0): number {
   let node = 0, least = Infinity;
   const look = (id: number): void => {
     const v = Math.hypot(s.x[id] - x, s.y[id] - y, s.z[id] - z) + off(id);

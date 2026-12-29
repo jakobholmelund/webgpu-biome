@@ -27,7 +27,8 @@ export function spraysThatShow(t: TwigInstances, least: number): number[] {
     deep = Math.min(deep, t.y[k] - 1.2 * t.scale[k]);
     high = Math.max(high, t.y[k] + 1.2 * t.scale[k]);
   }
-  const wide = Math.ceil((2 * far) / FINE) + 1, low = deep - far, tall = Math.ceil((high - low + far) / FINE) + 1, area = wide * tall;
+  // (Looked up into, a crown on a tall bare stem is lower in the picture than its lowest spray is level.)
+  const wide = Math.ceil((2 * far) / FINE) + 1, low = Math.min(deep - far, Math.cos(STEEP) * deep - Math.sin(STEEP) * far), tall = Math.ceil((high - low + far) / FINE) + 1, area = wide * tall;
   const over = new Uint16Array(area * views.length), whose = new Int32Array(area * views.length), dots: Int32Array[] = [], own = new Int32Array(n), at = new Int32Array(LEAVES.length * views.length);
   for (let k = 0; k < n; k++) {
     const dx = t.dx[k], dy = t.dy[k], dz = t.dz[k], ux = t.upx[k], uy = t.upy[k], uz = t.upz[k], sx = uy * dz - uz * dy, sy = uz * dx - ux * dz, sz = ux * dy - uy * dx, r = t.scale[k];

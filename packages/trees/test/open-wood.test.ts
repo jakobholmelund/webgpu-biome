@@ -21,7 +21,8 @@ test("in the middle distance no wood is left out where one would see that it is 
     ["Silver birch", 18.5, 5, 3.33, 0.31, 708], ["Silver birch", 20, 5.4, 3.6, 0.34, 709], ["Ash", 18, 6, 4, 0.36, 7], ["European larch", 19, 3.9, 2.8, 0.25, 325],
   ] as [string, number, number, number, number, number][]) {
     const tree = growCambiumTree(ALL_SPECIES.find((s) => s.name === name)!, { height, crownRadius, crownBase, trunkRadius }, seed, undefined, { ideal: 1, targetWoodNodes: 1500 });
-    const s = tree.skeleton, g = tree.grafts!, at = (i: number) => [s.x[i], s.y[i], s.z[i]];
+    // (The sprays, which are what is drawn. Not its shoots, `grafts`: they do not have the sprays' full size.)
+    const s = tree.skeleton, g = tree.cambium!.twigs, at = (i: number) => [s.x[i], s.y[i], s.z[i]];
     // How far the wood goes on past each node's piece, that piece with it.
     const side = new Float64Array(s.count);
     for (let i = s.count - 1; i > 0; i--) if (s.parent[i] >= 0) { side[i] += s.along[i] - s.along[s.parent[i]]; side[s.parent[i]] = Math.max(side[s.parent[i]], side[i]); }

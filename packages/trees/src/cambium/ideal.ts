@@ -4,6 +4,7 @@ import { Random, hashSeed } from "../random.ts";
 import type { GrownTree, Skeleton, TwigInstances } from "../tree.ts";
 import { type Slope } from "../stand.ts";
 import { type CambiumDna, hasBroadShoots } from "./dna.ts";
+import { closest, Near } from "./ramify.ts";
 import { riseAt } from "./slope.ts";
 
 /** A mass of leaves: a flattened ball, `r` wide, `h` high from its middle and `b` deep below it. One of a whorl's plate knows how high on the stem that whorl is (`whorl`). */
@@ -1008,6 +1009,18 @@ export function withSprays(t: TwigInstances, stay: readonly number[], more = 0):
   return twigs as unknown as TwigInstances;
 }
 
+/** A tree with only the sprays that `stay`, and of its shoots (`grafts`) only those that are theirs: by the shoots a tree is told where its leaves are when the sprays themselves are not kept. */
+export function onlySprays(tree: GrownTree, stay: readonly number[]): GrownTree {
+  const native = tree.cambium!, t = native.twigs, g = tree.grafts, out = { ...tree, cambium: { ...native, twigs: withSprays(t, stay) } };
+  if (!g?.count || stay.length === t.count) return out;
+  const near = new Near(0.6), stays = new Uint8Array(t.count);
+  for (const k of stay) stays[k] = 1;
+  for (let k = 0; k < t.count; k++) near.put(k, t.x[k], t.y[k], t.z[k]);
+  const own = Array.from({ length: g.count }, (_, i) => i).filter((i) => stays[closest(near, t, g.x[i], g.y[i], g.z[i], (k) => 0.05 * (1 - g.dx[i] * t.dx[k] - g.dy[i] * t.dy[k] - g.dz[i] * t.dz[k]))]);
+  const theirs = Object.entries(g).map(([name, a]) => [name, ArrayBuffer.isView(a) ? (a.constructor as Float32ArrayConstructor).from(own, (i) => (a as Float32Array)[i]) : own.length]);
+  return { ...out, grafts: Object.fromEntries(theirs) as typeof g };
+}
+
 /** Wood added to a finished skeleton, node by node. */
 class Growth {
   readonly sk: Skeleton;
@@ -1223,14 +1236,16 @@ export function withoutWires(tree: GrownTree, k: number, lay: (tree: GrownTree) 
   return tree;
 }
 
-/** Wood is a bare wire that goes so far without a fork (of the tree's height; less on one that is not old) and bears fewer sprays than this (for that length; there, or than this share of all it has); what falls steeper than this from a limb hangs, and is none. */
+/** Wood is a bare wire that goes so far without a fork (of the tree's height; less on one that is `wide` and not old) and bears fewer sprays than this (for that length; there, or than this share of all it has); what falls steeper than this from a limb hangs, and is none. */
 const LONE_LIMB = 0.12, LONE_YOUNG = 0.1, LONE_SIDE = 0.14, LONE_BEARS = 12, LONE_SHARE = 0.026, LONE_FALL = -0.3;
 
 /**
- * An old weeping tree, or one whose crown is wider than deep, without the few sprays for which a bare wire would leave its
- * stem or, on an `old` one, go up from a limb of it: a hoop or a rod clear of the crown. As on a flat-padded one, only the wood laid for them shows it.
+ * A tree that weeps with age without the few sprays for which a bare wire would leave its stem or go up from a limb of it: a
+ * hoop or a rod clear of the crown. As on a flat-padded one, only the wood laid for them shows it. On a young one that was
+ * asked to be `wide` its limbs reach far with little on them, and off a limb only what bears nothing all along goes. The
+ * others are held to the stricter rule, a slim young one as well as an old one: on so few limbs each wire shows.
  */
-export function withoutLoneLimbs(tree: GrownTree, laid: GrownTree, lay: (tree: GrownTree) => GrownTree, old: boolean): GrownTree {
+export function withoutLoneLimbs(tree: GrownTree, laid: GrownTree, lay: (tree: GrownTree) => GrownTree, wide: boolean): GrownTree {
   for (let round = 0; round < ROUNDS; round++) {
     const sk = laid.skeleton, t = laid.cambium!.twigs, height = tree.size.height, bears = new Int32Array(sk.count), kids = new Int32Array(sk.count), run = new Float64Array(sk.count), lone = new Uint8Array(sk.count), off = new Uint8Array(sk.count), side = new Uint8Array(sk.count);
     for (let k = 0; k < t.count; k++) bears[t.nodeIndex[k]]++;
@@ -1243,15 +1258,15 @@ export function withoutLoneLimbs(tree: GrownTree, laid: GrownTree, lay: (tree: G
       if (p < 0 || sk.order[i] === 0) continue;
       const l = Math.hypot(sk.x[i] - sk.x[p], sk.y[i] - sk.y[p], sk.z[i] - sk.z[p]);
       off[i] = sk.order[p] === 0 || (off[p] && kids[p] === 1) ? 1 : 0;
-      // (Off a limb of a tree that is not old, only wood that bears nothing all along is a wire.)
-      side[i] = !old && sk.order[p] > 0 && (kids[p] > 1 || side[p]) ? 1 : 0;
+      // (Off a limb of a wide young tree, only wood that bears nothing all along is a wire.)
+      side[i] = wide && sk.order[p] > 0 && (kids[p] > 1 || side[p]) ? 1 : 0;
       run[i] = (sk.order[p] === 0 || kids[p] > 1 || (side[i] && here[p]) ? 0 : run[p]) + (off[i] || sk.y[i] - sk.y[p] > LONE_FALL * l ? l : 0);
-      if (run[i] > (old ? LONE_LIMB : side[i] ? LONE_SIDE : LONE_YOUNG) * height && bears[i] < (old ? (LONE_BEARS * run[i]) / (LONE_LIMB * height) : side[i] ? LONE_BEARS : Math.max(LONE_BEARS, LONE_SHARE * t.count))) for (let j = i; !wire[j]; j = sk.parent[j]) { wire[j] = 1; if (sk.order[sk.parent[j]] === 0 || kids[sk.parent[j]] > 1) break; }
+      if (run[i] > (!wide ? LONE_LIMB : side[i] ? LONE_SIDE : LONE_YOUNG) * height && bears[i] < (!wide ? (LONE_BEARS * run[i]) / (LONE_LIMB * height) : side[i] ? LONE_BEARS : Math.max(LONE_BEARS, LONE_SHARE * t.count))) for (let j = i; !wire[j]; j = sk.parent[j]) { wire[j] = 1; if (sk.order[sk.parent[j]] === 0 || kids[sk.parent[j]] > 1) break; }
     }
     for (let i = 1; i < sk.count; i++) lone[i] = wire[i] || (sk.parent[i] >= 0 && sk.order[i] > 0 && lone[sk.parent[i]]) ? 1 : 0;
-    const native = tree.cambium!, stays = Array.from({ length: t.count }, (_, k) => k).filter((k) => !lone[t.nodeIndex[k]]);
+    const stays = Array.from({ length: t.count }, (_, k) => k).filter((k) => !lone[t.nodeIndex[k]]);
     if (stays.length === t.count) break;
-    tree = { ...tree, cambium: { ...native, twigs: withSprays(native.twigs, stays) } };
+    tree = onlySprays(tree, stays);
     laid = lay(tree);
   }
   return laid;
