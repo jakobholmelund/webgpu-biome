@@ -69,6 +69,12 @@ const CLOUDS: Recipe = { ...DOME, masses: 1.1, apart: 1.45, flat: 1.05, rough: 0
 const AIRY: Recipe = { ...DOME, borne: true, dome: 0.7, masses: 1, apart: 1.35, flat: 1, rough: 0.6, fill: 1.3, rise: 0.1 };
 /** `boughShyness` from which a broad crown is drawn airy. No closed-crowned kind comes near it (a plane's is 0.88). */
 const APART = 0.93;
+/**
+ * A crown at least so deep, over its width, is drawn closed even if its kind's is airy, its boughs no further apart than
+ * CLOSED. Drawn airy, all its limbs stood in one steep sheaf with their clumps at the ends: a tuft over a gap on the
+ * maple's, a skirt and a top with bare wood between them on the madrone's.
+ */
+const DEEP = 0.8, CLOSED = 0.88;
 
 /** The recipe a tree's own form asks for. None for the forms none was drawn for: columns, palms, shrubs, leaves that hang on limbs that do not. */
 export function idealRecipe(dna: CambiumDna): Recipe | undefined {
@@ -81,6 +87,11 @@ export function idealRecipe(dna: CambiumDna): Recipe | undefined {
   if (dna.twigForm === "pine-tuft") return PADS;
   if (dna.twigForm === "pendulous-lance") return NODDING;
   return hasBroadShoots(dna) ? ((dna.boughShyness ?? 0) >= APART ? AIRY : DOME) : undefined;
+}
+
+/** The genes that change with the size a tree is asked for before it is drawn to its ideal: an airy crown's, where it is deep for its width. */
+export function deepCrown(dna: CambiumDna, { height, crownBase, crownRadius }: { height: number; crownBase: number; crownRadius: number }): Partial<CambiumDna> {
+  return idealRecipe(dna) === AIRY && height - crownBase >= 2 * DEEP * crownRadius ? { boughShyness: CLOSED } : {};
 }
 
 /** `gnarl` above which a broadleaf's limbs are too crooked for an ideal one (an oak's 1, a sweet chestnut's 0.64). A beech's (0.3) are not. */

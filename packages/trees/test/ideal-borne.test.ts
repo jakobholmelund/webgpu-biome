@@ -85,3 +85,34 @@ test("one crowded top does not end the search for a crown's clumps", () => {
   assert.ok(perfected.length > 0.85 * natural.length, `${perfected.length} sprays of ${natural.length}`);
   assert.ok(lowest(perfected) < lowest(natural) + 0.05 * size.height, `leaves from ${lowest(perfected).toFixed(1)} m, not ${lowest(natural).toFixed(1)}`);
 });
+
+/** How much sky is seen through a crown, of any of four sides: the share of it with leaves to its left and to its right, and none there. */
+function skyThrough(all: ReturnType<typeof sprays>, height: number): number {
+  const cell = height / 90, n = 180;
+  let most = 0;
+  for (let side = 0; side < 4; side++) {
+    const c = Math.cos(side * Math.PI / 4), s = Math.sin(side * Math.PI / 4), leaf = new Uint8Array(n * n);
+    for (const q of all) {
+      const u = n / 2 + (q.x * c + q.z * s) / cell, v = q.y / cell, r = Math.max(0.7, 0.35 * q.long / cell);
+      for (let j = Math.max(0, Math.ceil(v - r)); j <= Math.min(n - 1, v + r); j++) for (let i = Math.max(0, Math.ceil(u - r)); i <= Math.min(n - 1, u + r); i++) if ((i - u) ** 2 + (j - v) ** 2 <= r * r) leaf[j * n + i] = 1;
+    }
+    let sky = 0, within = 0;
+    for (let j = 0; j < n; j++) {
+      const row = leaf.subarray(j * n, (j + 1) * n), from = row.indexOf(1), to = row.lastIndexOf(1);
+      for (let i = from; from >= 0 && i <= to; i++) [sky, within] = [sky + 1 - row[i], within + 1];
+    }
+    most = Math.max(most, sky / within);
+  }
+  return most;
+}
+
+test("a perfected maple or madrone as deep as it is wide is closed: no tuft over a gap, no skirt under one", () => {
+  for (const [name, height, crownRadius, crownBase] of [
+    ["Bigleaf maple", 15.3, 5.5, 2.7], ["Bigleaf maple", 7.5, 3.5, 1.4], ["Pacific madrone", 16.6, 6.9, 3.4], ["Pacific madrone", 13.9, 4.6, 2.2], ["Pacific madrone", 7.9, 3.4, 1],
+  ] as const) for (const seed of [7, 31]) {
+    const sp = ALL_SPECIES.find((s) => s.name === name)!, size = { height, crownRadius, crownBase, trunkRadius: sp.trunkRadius * height / sp.height };
+    const sky = skyThrough(sprays(growCambiumTree(sp, size, seed, undefined, { ideal: 1 })), height);
+    // (Drawn airy, as their own wide crowns are, 0.074 to 0.174 of them was sky.)
+    assert.ok(sky < 0.073, `${name} ${height} m high, seed ${seed}: ${sky.toFixed(3)} of it is sky`);
+  }
+});
