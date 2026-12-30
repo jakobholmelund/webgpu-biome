@@ -80,7 +80,7 @@ export function makeLevel(parts: TreeInstance[][], species: TreeSpecies[]) {
 
 ## Memory
 
-- **It goes with the number of shapes, not of trees.** `variants: { mostShapes }` sets the most a species may have. Fewer hold less, and stretch the trees further.
+- **It goes with the number of shapes, not of trees.** `variants: { mostShapes }` sets the most a species may have for each way of standing, `mostVariants` the most trees that are grown for the whole set. Fewer hold less, and stretch the trees further.
 - **On the graphics card** most numbers are kept in 16 bits, which saves a fifth to a quarter and looks the same. `vertices: "full"` keeps them in 32.
 - **In the page** the trees' numbers are let go of once the graphics card has them. So draw a set with one renderer only: a second would find nothing.
 - **`trees.dispose()`** frees all that a set made. `clearTreeCaches()` lets go of the pictures kept from one set to the next, for a page that is done with trees.

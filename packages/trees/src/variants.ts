@@ -24,6 +24,7 @@
 // that way, as far as a lean may go.
 
 import { leastCrownRadius } from "./age.ts";
+import { type PlannedShape, type PlannedTree, fewerShapes } from "./fewer.ts";
 import { formDraw, formsVary } from "./grow.ts";
 import { type Pruning, palmGirth } from "./palm.ts";
 import { type TreeSpecies } from "./species.ts";
@@ -161,6 +162,12 @@ export interface VariantOptions {
   stretch?: number;
   /** The most shapes a species' trees are sorted into for one way of standing, whatever their spread (`MOST_SHAPES` left out). */
   mostShapes?: number;
+  /**
+   * The most trees grown for the whole set. Where its trees ask for more, the shapes that are missed least are given up
+   * one at a time, and their trees wear the nearest one left (fewer.ts): for a set on hills, which asks for up to three
+   * times as many as it would on level ground. Left out, as many as they ask for.
+   */
+  mostVariants?: number;
   /** How many trees are grown for each shape, from different seeds. */
   seeds: number;
   /** How far a tree may lean from upright (degrees), at most. */
@@ -600,6 +607,12 @@ export function sizeOf(packed: Float32Array, i: number, species: TreeSize): Tree
   return { height, crownRadius: Math.max(0.15, crownRadius), crownBase, trunkRadius: Math.max(0.01, trunkRadius) };
 }
 
+/** A tree's own number: the one it is given, or its place's. */
+function seedIn(packed: Float32Array, i: number): number {
+  const o = i * TREE_STRIDE, given = packed[o + 9];
+  return Number.isFinite(given) ? given >>> 0 : seedOfPlace(packed[o], packed[o + 2]);
+}
+
 /** The classes of variant, in the order they are grown, and how many shapes each takes of `shapes`. */
 const STANDINGS: { standing: Standing; shapes: (n: number) => number }[] = [
   { standing: "open", shapes: (n) => n },
@@ -705,6 +718,15 @@ function onItsSlope(variants: readonly Variant[], list: readonly number[], stand
   return off.every((o) => o === least) ? list : list.filter((_, k) => off[k] === least);
 }
 
+/**
+ * The stand a tree is turned and leant by in a shape grown for another way of standing or slope than its own. A shape
+ * grown in the open has no open side to turn to one: it faces as its number says, though a neighbour come or gone. One
+ * grown at a wood's edge is turned as its stand is open, and one grown for a hill to its hill.
+ */
+function facingIn(open: boolean, sloping: boolean, stand: Stand): Stand {
+  return open ? { ...OPEN_STAND, ...(sloping && slopeOf(stand) ? { slopeX: stand.slopeX, slopeZ: stand.slopeZ } : {}) } : sloping ? stand : withoutSlope(stand);
+}
+
 /** The variants by their species' rows. */
 export function variantsBySpecies(variants: readonly Variant[]): Map<number, number[]> {
   const out = new Map<number, number[]>();
@@ -752,11 +774,9 @@ export function fitToVariant(
   const sp = species[s];
   const shape = named !== undefined && variants[named]?.species === s ? named : undefined;
   const size = sizeOf(packed, i, shape === undefined ? sp : variants[shape].size);
-  // (A shape grown in the open has no open side to turn to one: it faces as its number says, though a neighbour come
-  // or gone. One grown at a wood's edge is turned as its stand is open.)
   const among = shape === undefined ? onItsSlope(variants, bySpecies.get(s) ?? variants.map((_, k) => k), stand) : [shape];
   const grownOpen = among.every((v) => variants[v].standing === "open"), sloping = among.some((v) => slopeOf(variants[v].stand));
-  const turned = grownOpen ? { ...OPEN_STAND, ...(sloping && slopeOf(stand) ? { slopeX: stand.slopeX, slopeZ: stand.slopeZ } : {}) } : sloping ? stand : withoutSlope(stand);
+  const turned = facingIn(grownOpen, sloping, stand);
   return placeTree(
     packed, i, sp, stand, options,
     (seed) => {
@@ -836,8 +856,10 @@ export function planVariants(
   workedStands?: readonly Stand[],
 ): Plan {
   const count = Math.floor(packed.length / TREE_STRIDE);
-  const variants: Variant[] = [];
-  const placements: Placement[] = new Array(count);
+  // (The shapes there are to be, each with what its variants are but their seeds; and each tree's.)
+  const made: { species: number; shape: PlannedShape; standing: Standing; seed(k: number, seeds: number): number; rest: Partial<Variant> }[] = [];
+  const planned: PlannedTree[] = new Array(count);
+  const kinds = new Map<string, number>();
   const useFootStems = stemCounts !== undefined;
   // (By species, a palm's pruning, whether the tree has a single-stem stump collider, and optional foot stem count.)
   const bySpecies = new Map<string, { s: number; pruning?: Pruning; single: boolean; stemCount?: number; members: number[] }>();
@@ -896,10 +918,10 @@ export function planVariants(
       const fewest = shapesOf(options.shapes);
       const { centres: scaled, of } = sp.architecture === "palm" ? palmGroups(sizes.map((z) => z.height), shapes, fewest) : coveringGroups(shapes, fewest, Math.max(fewest, mostShapes));
       const centres = scaled.map((c) => sizeOfFeatures([c[0] * aspectLog, c[1] * wholeLog, c[2] * trunkLog]));
-      const firstOf: number[] = [];
-      const seedsOf: number[] = [];
+      const first = made.length;
+      // (Trees that stand on feet of their own keep to their way of standing: the feet are turned as it is.)
+      const group = `${s}|${pruning ?? ""}|${single}|${stemCount}|${stemCount === undefined ? "" : standing}`, kind = kinds.get(group) ?? kinds.set(group, kinds.size).get(group)!;
       for (let c = 0; c < centres.length; c++) {
-        firstOf.push(variants.length);
         const inShape = sizes.filter((_, j) => of[j] === c);
         const { height, crownRadius, crownBase } = centres[c];
         const trunkShare = median(inShape.map((z) => z.trunkRadius / z.height)) || sp.trunkRadius / sp.height;
@@ -920,31 +942,38 @@ export function planVariants(
         const nominal = varied ? Math.max(options.seeds, FORM_SEEDS) : options.seeds;
         const shared = Math.max(1, Math.ceil((fewest * nominal) / centres.length));
         const seeds = Math.max(1, Math.min(nominal, shared, Math.ceil(inShape.length / (varied ? FORM_TREES : SEED_TREES))));
-        for (let k = 0; k < seeds; k++) {
-          const base = (s * 7919 + (c + 16 * which) * 104729 + k * 1299709 + 17 + Math.imul(Math.round(options.seed ?? 0), 0x2545f491)) >>> 0;
-          variants.push({
-            species: s,
-            size: { height, crownRadius, crownBase, trunkRadius: trunkShare * height },
-            seed: varied ? spreadSeed(base, k, seeds, c, centres.length) : base,
-            trees: 0,
-            standing,
-            stand,
-            ...(pruning ? { pruning } : {}),
-            ...(single ? { singleStem: true } : {}),
-            ...(stemCount !== undefined ? { stemCount } : {}),
-          });
-        }
-        seedsOf.push(seeds);
-      }
-      inClass.forEach((i, j) => {
-        placements[i] = placeTree(packed, i, sp, stOf[j], options, (seed) => {
-          const v = firstOf[of[j]] + Math.floor(hash01(seed, 1) * seedsOf[of[j]]);
-          variants[v].trees++;
-          return [v, sp.architecture === "palm" ? palmFitted(sizes[j], variants[v].size, single, sp, useFootStems) : sizes[j]];
+        made.push({
+          species: s,
+          shape: { kind, size: { height, crownRadius, crownBase, trunkRadius: trunkShare * height }, fit: scaled[c], stand, seeds, alone: sp.architecture === "palm" },
+          standing,
+          seed: (k, seeds) => {
+            const base = (s * 7919 + (c + 16 * which) * 104729 + k * 1299709 + 17 + Math.imul(Math.round(options.seed ?? 0), 0x2545f491)) >>> 0;
+            return varied ? spreadSeed(base, k, seeds, c, centres.length) : base;
+          },
+          rest: { ...(pruning ? { pruning } : {}), ...(single ? { singleStem: true } : {}), ...(stemCount !== undefined ? { stemCount } : {}) },
         });
-      });
+      }
+      inClass.forEach((i, j) => (planned[i] = { shape: first + of[j], size: sizes[j], fit: shapes[j], stand: stOf[j], inside: standing === "interior", x: packed[i * TREE_STRIDE], z: packed[i * TREE_STRIDE + 2], own: hash01(seedIn(packed, i), 1) }));
     });
   }
+  const most = options.mostVariants;
+  const kept = most !== undefined && made.reduce((sum, { shape }) => sum + shape.seeds, 0) > most ? fewerShapes(made.map(({ shape }) => shape), planned, most) : undefined;
+  const variants: Variant[] = [];
+  const seedsOf = kept?.seeds ?? made.map(({ shape }) => shape.seeds);
+  const firstOf = made.map(({ species, shape, standing, seed, rest }, m) => {
+    const first = variants.length;
+    for (let k = 0; k < seedsOf[m]; k++) variants.push({ species, size: { ...shape.size }, seed: seed(k, seedsOf[m]), trees: 0, standing, stand: shape.stand, ...rest });
+    return first;
+  });
+  const placements = planned.map(({ shape: own, size, stand }, i) => {
+    const m = kept ? kept.shape[i] : own, s = speciesOf(i), sp = species[s];
+    const facing = m === own ? stand : facingIn(made[m].standing === "open", slopeOf(made[m].shape.stand) !== undefined, stand);
+    return placeTree(packed, i, sp, stand, options, (seed) => {
+      const v = firstOf[m] + (kept ? kept.seed[i] : Math.floor(hash01(seed, 1) * seedsOf[m]));
+      variants[v].trees++;
+      return [v, sp.architecture === "palm" ? palmFitted(size, variants[v].size, Boolean(singleStems?.[i]), sp, useFootStems) : size];
+    }, facing);
+  });
   return { variants, placements };
 }
 

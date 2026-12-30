@@ -471,6 +471,8 @@ export function instancesSigOf(options: TreesOptions): { sig: string; packed: Fl
   h.optBool(vOpts.mirror);
   h.optBool(vOpts.stands);
   h.optF32(vOpts.seed);
+  // (Only where a host sets it, so that the others' packs are matched as they were.)
+  if (vOpts.mostVariants !== undefined) h.optF32(vOpts.mostVariants);
 
   h.u32(N);
   for (let i = 0; i < N * TREE_STRIDE; i++) h.f32(packed[i]);

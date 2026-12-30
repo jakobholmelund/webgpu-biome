@@ -1586,6 +1586,10 @@ function treesPlan(options: TreesOptions, pack?: CookedTreesPack) {
     stemCounts,
     workedStands ?? undefined,
   );
+  // (A tree that wears a shape grown for another stand than its own is turned as that shape is.)
+  if (varOpts.mostVariants !== undefined) plan.placements.forEach((p, i) => {
+    if (!explicitFootFlag[i]) effectiveFeet[i] = footOfPlaced(species[speciesOfTree(i)], p, packed, i, hasStump[i] ? stumpB[i] : null, varOpts);
+  });
   return { packed, N, stumpB, hasStump, explicitFootFlag, useHostFoot, baseOwnRoots, globalOwnRoots, varOpts, effectiveFeet, plan };
 }
 type TreesPlan = ReturnType<typeof treesPlan>;
