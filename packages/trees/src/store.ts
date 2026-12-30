@@ -5,7 +5,7 @@
 
 /**
  * The version of what this library makes, part of every key: package.json's version at the release that last
- * changed it. The 0.5.8 key includes the Cambium growth of recipe 7.
+ * changed it. How a Cambium tree is grown has a number of its own in the key (`CAMBIUM_GROWTH_RECIPE`, tree.ts).
  * Never newer than package.json's (test/store.test.ts).
  */
 export const TREES_VERSION = "0.5.8";
