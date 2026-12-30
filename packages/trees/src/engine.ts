@@ -67,6 +67,7 @@ import {
   unpackCookedTrees,
   variantShapeKeyOf,
 } from "./cooked.ts";
+import { type ReachPass, type ReachTree, type ShapeDraws, shapeDraws, shapesInReach } from "./inReach.ts";
 import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, LEAN_THIN, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_FAR_SHARE, barkFar, barkFarRow } from "./barkFar.ts";
@@ -3194,11 +3195,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return new THREE.IndirectStorageBufferAttribute(a, 5);
   };
   const dabArgs = makeArgs(dabSets, TIERS + Number(closeFoliage));
-  const closeOffsets: number[] = [];
+  let closeShapes = 0;
   if (closeFoliage) dabSets[0].ranges.forEach((r, v) => {
     if (!r.close) return;
     const { cardIndexCount, radius, minY, maxY } = r.close;
-    closeOffsets.push((TIERS * V + v) * 20);
+    closeShapes++;
     const detail = closeByVariant[v];
     // Resolve small blades only within a few metres. At equal angular size a red
     // oak's 17 cm leaves hold parallax farther away than a live oak's 5 cm leaves.
@@ -3230,13 +3231,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     woodArgs.array.set([r.indexCount, 0, r.firstIndex, r.baseVertex, 0], (FOOT_FAR_LIST * V + v) * 5);
   });
   // (The middle tier's thinnest wood, laid last, is a draw of its own, for the trees on its list.)
-  const thinWood: number[] = [];
+  let thinWood = 0;
   woodSets[1].ranges.forEach((r, v) => {
     const stout = r.bands?.[0]?.indexCount ?? r.indexCount;
     if (!grown[v]?.cambium || stout === r.indexCount) return;
     woodArgs.array[(V + v) * 5] = stout;
     woodArgs.array.set([r.indexCount - stout, 0, r.firstIndex + stout, r.baseVertex, 0], (MID_THIN_LIST * V + v) * 5);
-    thinWood.push((MID_THIN_LIST * V + v) * 5 * 4);
+    thinWood++;
   });
   const strokeArgs = makeArgs(strokeSets);
   // (Matched to the near wood, a trunk's stroke is several, one over the other: `lengthsOfStrokes`.)
@@ -3851,7 +3852,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           });
           If(nearEff.lessThan(1).and(farEff.greaterThan(0)), () => {
             put(1);
-            if (thinWood.length > 0) {
+            if (thinWood > 0) {
               // (Its width where the tree comes nearest the eye, as the near wood's bands go by. In a shadow, whose eye is not this one, all of it.)
               const across = r1.w.div(vrow0.w).mul(2 * LEAN_THIN).mul(max(min(vrow0.x, vrow0.z.mul(3.6)), vrow0.z.mul(2.4))).mul(uPxPerM).div(max(dist.sub(radius), float(0.1)));
               If(uShadowPass.greaterThan(0.5).or(across.greaterThan(float(KEEP_THIN[0]))), () => put(MID_THIN_LIST));
@@ -7052,7 +7053,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     g.boundingBox = source.boundingBox;
     return g;
   };
-  const offsetsFor = (t: number) => Array.from({ length: V }, (_, v) => (t * V + v) * 5 * 4);
+  /** What each mesh asks for in a pass: a draw for each shape that has its part and may have a tree on its list (inReach.ts). */
+  const drawnShapes: ShapeDraws[] = [];
+  /**
+   * The draws of a mesh, one a shape: `record` its row of them in `args`, a shape after a shape; `list` the trees it
+   * draws. A shape without the part (no fronds, no boughs in sheets) has nothing to draw there at any time.
+   */
+  const drawShapes = (g: THREE.BufferGeometry, args: THREE.IndirectStorageBufferAttribute, list: number, record = list) => {
+    const shapes = Array.from({ length: V }, (_, v) => v).filter((v) => args.array[(record * V + v) * 5] > 0);
+    const offsets = shapes.map((v) => (record * V + v) * 5 * 4);
+    g.setIndirect(args, offsets);
+    drawnShapes.push(shapeDraws(g, list, shapes, offsets));
+  };
   /**
    * Each set of pieces' attributes as made for its first mesh: a mesh drawing the same pieces again (the impostors'
    * bake) takes these, so the graphics card holds them once (three.js keeps a buffer for each attribute object).
@@ -7084,12 +7096,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
    * attributes, after the page has let go of its own copy of their numbers.
    */
   const meshed = (set: Pieces) => attributesOf.has(set);
-  const geometryOf = (set: Pieces, args: THREE.IndirectStorageBufferAttribute, t: number) => {
+  const geometryOf = (set: Pieces, args: THREE.IndirectStorageBufferAttribute, t: number, drawn = true) => {
     const g = new THREE.BufferGeometry();
     const { attributes, index } = piecesAttributes(set);
     for (const [name, a] of attributes) g.setAttribute(name, a);
     g.setIndex(index);
-    g.setIndirect(args, offsetsFor(t));
+    if (drawn) drawShapes(g, args, t);
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
     // (Its box given too: its numbers are let go once drawn, and are a variant's, not where its trees stand.)
     g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
@@ -7165,7 +7177,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const g = new THREE.BufferGeometry();
     for (const [name, a] of Object.entries(of.attributes)) g.setAttribute(name, a);
     g.setIndex(of.index);
-    g.setIndirect(woodArgs, thinWood);
+    drawShapes(g, woodArgs, MID_THIN_LIST);
     g.boundingSphere = of.boundingSphere;
     g.boundingBox = of.boundingBox;
     const mesh = freedOnceDrawn(new THREE.Mesh(g, sharedMaterials.get("wood-1")!));
@@ -7193,10 +7205,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       group.add(mesh);
       geometries.push(g);
       meshes.push({ mesh, tier: t, wood: false });
-      if (t === 0 && closeOffsets.length > 0) {
+      if (t === 0 && closeShapes > 0) {
         nearCards = g;
         const closeGeometry = shareBuffers(g);
-        closeGeometry.setIndirect(dabArgs, closeOffsets);
+        drawShapes(closeGeometry, dabArgs, CLOSE_LIST, TIERS);
         closeMesh = freedOnceDrawn(new THREE.Mesh(closeGeometry, m));
         closeMesh.frustumCulled = false;
         closeMesh.name = "trees-foliage-close";
@@ -7256,22 +7268,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       group.add(mesh);
       geometries.push(g);
       meshes.push({ mesh, tier: t, wood: true });
-      if (t === 1 && thinWood.length > 0) addThinWood(g);
+      if (t === 1 && thinWood > 0) addThinWood(g);
       yield;
     } else if (indicesOf(woodSets[t]) > 0) {
       // (Near, one mesh a depth of its bands, each drawing its trees' first bands from the same buffers.)
-      const shared = t === 0 ? geometryOf(woodSets[t], woodArgs, TIERS) : null;
+      const shared = t === 0 ? geometryOf(woodSets[t], woodArgs, TIERS, false) : null;
       for (let d = 0; d < (t === 0 ? WOOD_DEPTHS : 1); d++) {
         const g = shared ? new THREE.BufferGeometry() : geometryOf(woodSets[t], woodArgs, t);
         if (shared) {
           for (const [name, a] of Object.entries(shared.attributes)) g.setAttribute(name, a);
           g.setIndex(shared.index);
-          g.setIndirect(woodArgs, offsetsFor(TIERS + d));
+          drawShapes(g, woodArgs, TIERS + d);
           g.boundingSphere = shared.boundingSphere;
           g.boundingBox = shared.boundingBox;
         }
         // (The near wood's depths one material, each mesh drawing its depth's list.)
-        const thinToo = t === 1 && thinWood.length > 0;
+        const thinToo = t === 1 && thinWood > 0;
         const m = shared ? sharedMaterial("wood-0", () => woodMaterial(t, uList, false)) : thinToo ? sharedMaterial("wood-1", () => woodMaterial(t, uList, false)) : woodMaterial(t, t, false);
         if (!shared && !thinToo) materials.push(m);
         const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
@@ -10777,6 +10789,73 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return clusterWindState;
   };
 
+  // Which shapes a pass may have a tree of, by list, so that no draw is asked for the others (inReach.ts). A tree is read
+  // here as the cull pass reads it, from the rows it reads.
+  const reach = shapesInReach({
+    shapes: V,
+    lists: { near: 0, mid: 1, far: 2, depths: TIERS, footClose: FOOT_CLOSE_LIST, footFar: FOOT_FAR_LIST, midThin: thinWood > 0 ? MID_THIN_LIST : -1, close: closeFoliage ? CLOSE_LIST : -1 },
+    bands: WOOD_BANDS,
+    keepThin: KEEP_THIN[0],
+    keepThinBare: BARE_RIBBON_FADE[0],
+    byDistance: activeCambiumTwigs,
+  });
+  const everyList = new Uint32Array(V).fill(0xffffffff);
+  let reachStale = true;
+  const readForReach = (i: number, into: ReachTree): boolean => {
+    if (!shownData[i]) return false;
+    const r = i * TREE_ROWS * 4, height = treeData[r + 4], crownBase = treeData[r + 5], crownRadius = treeData[r + 6], trunkRadius = treeData[r + 7];
+    const v = treeData[r + 15], own = v * 12, wasTall = variantData[own], wasBase = variantData[own + 1], wasWide = variantData[own + 2];
+    const across = Math.max(Math.min(height, crownRadius * 3.6), crownRadius * 2.4), palm = speciesData[(plan.variants[v].species * SPECIES_ROWS + 7) * 4 + 3] > 0.5;
+    into.shape = v;
+    into.x = treeData[r];
+    into.y = treeData[r + 1] + height * 0.5;
+    into.z = treeData[r + 2];
+    into.radius = Math.max(height * 0.55, crownRadius) + height * 0.06;
+    into.size = palm ? Math.min(height, Math.max(crownRadius * 2, height - crownBase) * 2) : across;
+    into.wood = (trunkRadius / variantData[own + 3]) * 2;
+    into.thin = into.wood * LEAN_THIN * Math.max(Math.min(wasTall, wasWide * 3.6), wasWide * 2.4);
+    into.closeWithin = 0;
+    if (closeFoliage) {
+      const [wide, lowest, highest, within] = variantData.subarray((V1 * 5 + v) * 4, (V1 * 5 + v) * 4 + 4);
+      const trunkUp = crownBase / Math.max(wasBase, 0.01), crownUp = (height - crownBase) / Math.max(wasTall - wasBase, 0.01);
+      const up = (h: number) => (h < 0 ? h * Math.max(trunkUp, 0.75) : h < wasBase ? h * trunkUp : crownBase + (h - wasBase) * crownUp);
+      const low = up(lowest), high = up(highest), out = wide * (crownRadius / wasWide) + Math.hypot(treeData[r + 12], treeData[r + 13]) * Math.max(Math.abs(low), Math.abs(high));
+      if (within > 0) into.closeWithin = within + 0.01 + Math.hypot(out, Math.max(Math.abs(low - height * 0.5), Math.abs(high - height * 0.5)));
+    }
+    return true;
+  };
+  const reachPass: ReachPass = {
+    planes: slotPlaneBuf, camera: uCam.value, pxPerM: 1, nearPx: 1, farPx: 1, band: 0, range: 0, farMode: 0, impostorPx: 1, voxelStart: 0, voxelEnd: 1,
+    shadow: false, shadowImpostors: false, leaves: true, close: true, footDetailDist: 0,
+  };
+  /** Leaves out of each mesh the draws of shapes with no tree on its list in the pass about to be culled: read from that pass's own uniforms. */
+  const keepShapesInReach = () => {
+    if (reachStale) {
+      reach.setTrees(activeN, readForReach);
+      reachStale = false;
+    }
+    const p = reachPass;
+    p.pxPerM = uPxPerM.value;
+    p.nearPx = uDetail.value.x;
+    p.farPx = uDetail.value.y;
+    p.band = uDetail.value.z;
+    p.range = uDetail.value.w;
+    p.farMode = uDetailMode.value.x;
+    p.impostorPx = uDetailMode.value.z;
+    p.voxelStart = uVoxelHandoff.value.x;
+    p.voxelEnd = uVoxelHandoff.value.y;
+    p.shadow = uShadowPass.value > 0.5;
+    p.shadowImpostors = uShadowImpostors.value > 0.5;
+    p.leaves = uDrawLeaves.value > 0.5;
+    p.close = uDrawClose.value > 0;
+    p.footDetailDist = uWindCfg.value.y;
+    // (Draws recorded once and played again, three's render bundles, are to do for every pass: those keep them all.)
+    let bundled = false;
+    for (let at: THREE.Object3D | null = group; at; at = at.parent) if ((at as THREE.Object3D & { isBundleGroup?: boolean }).isBundleGroup) bundled = true;
+    const got = bundled ? everyList : reach.of(p);
+    for (let i = 0; i < drawnShapes.length; i++) drawnShapes[i].keep(got, p.shadow);
+  };
+
   const variantRows = variantsBySpecies(plan.variants);
   const variantStrides = slopeAt + (sloping ? V1 : 0);
   let shapeKeyList: string[] | null = null;
@@ -10892,6 +10971,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       uActiveCount.value = nextN;
       shownData.fill(1, 0, nextN);
       shownData.fill(0, nextN, cap);
+      reachStale = true;
       lastCamX = Number.NaN;
       treeAttr.needsUpdate = true;
 
@@ -11229,6 +11309,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           }
           passCache.set(key, passes);
         }
+        keepShapesInReach();
         renderer.compute(passes);
       }
     },
@@ -11244,6 +11325,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       packSpecies();
       speciesAttr.needsUpdate = true;
       impDirty = true;
+      reachStale = true;
     },
     showTrees(which) {
       if (which === null) shownData.fill(1, 0, activeN);
@@ -11251,6 +11333,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         shownData.fill(0);
         for (const i of which) if (i >= 0 && i < activeN) shownData[Math.floor(i)] = 1;
       }
+      reachStale = true;
       syncTreeRow5Flags();
     },
     setRoots(nextRoots) {

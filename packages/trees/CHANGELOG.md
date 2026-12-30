@@ -25,6 +25,8 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 - Where a wood asks for more twigs of one kind than are drawn at once, the trees in front keep theirs and those far behind give most of what is missing. All were thinned alike, so a birch wood seen from outside showed its wood through few, big leaves.
 - Past the near distance no tuft of leaves stands well off its crown by itself: thin wood that is left out there is drawn where no leaves hide that it is missing (realistic look, `growthModel: "cambium"`). A conifer's stem is drawn right to its top there, so its top shoots no longer float over it.
 - What a wood costs the graphics card, against 0.6.1 (realistic look, `growthModel: "cambium"`). A mixed wood costs 2 to 3 % more on average, and up to 4 % more at low detail. A wood of nothing but conifers, seen from inside, costs about 3 % more at full detail (up to 5 %) and about 9 % more at low detail (8 to 11 %). Seen from outside, it costs about 3 % more at full detail and 2 % less at low detail. A wood of birches costs 3 to 4 % less, and one of young birches 12 to 15 % less.
+- How many shapes a set has no longer decides how many draws a frame asks for. Only shapes that may have a tree in view, at a distance where that part of it is drawn, are asked for, in the shadows' passes too; before, every shape was, in each of its parts, and most had nothing to draw. The picture is the same.
+- Conifers whose boughs are drawn as sheets (the painterly and realistic looks) are put together faster, with the same sheets.
 
 ### Added
 

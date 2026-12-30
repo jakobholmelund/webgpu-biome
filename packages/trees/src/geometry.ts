@@ -2743,17 +2743,24 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
   // (This variant's triangles, as corner positions.)
   const start = b.start;
   const tris: number[] = [];
-  const triBounds: number[] = [];
+  // (And the room each run of `RUN` of them fills, its least and greatest x, y and z: a sheet's lie one after another, so most
+  // runs are nowhere near a given end, and their triangles need not be asked.)
+  const RUN = 12;
+  const runs: number[] = [];
+  // (`pos` is the builder's numbers as they were when this began. Where they outgrow their array meanwhile, the sheets laid
+  // here after that are not in it, and every end from then on is given a sheet. Trees are drawn so, and so it is kept.)
+  let lost = false;
   const pushTri = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number) => {
+    if (!Number.isFinite(x0 + y0 + z0 + x1 + y1 + z1 + x2 + y2 + z2)) lost = true;
+    if (tris.length % (9 * RUN) === 0) runs.push(Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity);
     tris.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
-    triBounds.push(
-      x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2),
-      x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2),
-      y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2),
-      y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2),
-      z0 < z1 ? (z0 < z2 ? z0 : z2) : (z1 < z2 ? z1 : z2),
-      z0 > z1 ? (z0 > z2 ? z0 : z2) : (z1 > z2 ? z1 : z2),
-    );
+    const o = runs.length - 6;
+    runs[o] = Math.min(runs[o], x0, x1, x2);
+    runs[o + 1] = Math.max(runs[o + 1], x0, x1, x2);
+    runs[o + 2] = Math.min(runs[o + 2], y0, y1, y2);
+    runs[o + 3] = Math.max(runs[o + 3], y0, y1, y2);
+    runs[o + 4] = Math.min(runs[o + 4], z0, z1, z2);
+    runs[o + 5] = Math.max(runs[o + 5], z0, z1, z2);
   };
   for (let idx = start.index; idx + 2 < b.index.length; idx += 3) {
     const v0 = (b.index[idx] + start.vertex) * 3;
@@ -2763,26 +2770,27 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
   }
   const has = new Uint8Array(sk.count);
   for (let i = 0; i < sk.count; i++) if (sk.parent[i] >= 0) has[sk.parent[i]] = 1;
-  // (Each end's clump: the nearest whose ball it is in, for the size of what covers it.)
   let rMean = 0;
   for (let c = 0; c < cl.count; c++) rMean += cl.radius[c] / cl.count;
   const reach = hasGrafts && !coarse ? 0.52 : END_UNDER[coarse ? 1 : 0];
-  const off = (p: number[], most: number): number => {
-    const px = p[0], py = p[1], pz = p[2];
-    const triCount = tris.length / 9;
-    let best = most;
-    for (let ti = 0, bo = 0; ti < triCount; ti++, bo += 6) {
-      if (
-        triBounds[bo] - px >= best ||
-        px - triBounds[bo + 1] >= best ||
-        triBounds[bo + 2] - py >= best ||
-        py - triBounds[bo + 3] >= best ||
-        triBounds[bo + 4] - pz >= best ||
-        pz - triBounds[bo + 5] >= best
-      ) continue;
-      best = Math.min(best, triangleDistance(p, tris, ti * 9));
+  /** Whether a sheet lies within so much of a place. */
+  const under = (p: number[], within: number): boolean => {
+    if (lost) return false;
+    // (A hair more than asked for, for the room: its sums are rounded otherwise than the distance's.)
+    const px = p[0], py = p[1], pz = p[2], w = within + 1e-6;
+    for (let o = 0, t = 0; o < runs.length; o += 6, t += 9 * RUN) {
+      if (runs[o] - px > w || px - runs[o + 1] > w || runs[o + 2] - py > w || py - runs[o + 3] > w || runs[o + 4] - pz > w || pz - runs[o + 5] > w) continue;
+      for (let k = t, end = Math.min(t + 9 * RUN, tris.length); k < end; k += 9) {
+        if (tris[k] - px > w && tris[k + 3] - px > w && tris[k + 6] - px > w) continue;
+        if (px - tris[k] > w && px - tris[k + 3] > w && px - tris[k + 6] > w) continue;
+        if (tris[k + 1] - py > w && tris[k + 4] - py > w && tris[k + 7] - py > w) continue;
+        if (py - tris[k + 1] > w && py - tris[k + 4] > w && py - tris[k + 7] > w) continue;
+        if (tris[k + 2] - pz > w && tris[k + 5] - pz > w && tris[k + 8] - pz > w) continue;
+        if (pz - tris[k + 2] > w && pz - tris[k + 5] > w && pz - tris[k + 8] > w) continue;
+        if (triangleDistance(p, tris, k) <= within) return true;
+      }
     }
-    return best;
+    return false;
   };
   for (let i = 0; i < sk.count; i++) {
     if (has[i] || sk.parent[i] < 0 || sk.order[i] === 0 || sk.y[i] < tree.size.crownBase) continue;
@@ -2797,8 +2805,9 @@ function coverEnds(b: Builder, tree: GrownTree, lines: WoodLines, kind: number, 
         r = cl.radius[c];
       }
     }
+    // (Its clump: the nearest, for the size of what covers it.)
     r = Math.min(r, rMean);
-    if (off(tip, reach * r + 1e-6) <= reach * r) continue;
+    if (under(tip, reach * r)) continue;
     const shoot = shootOf(sk, lines, i, r * 1.2);
     const foot = shoot.at(Math.min(shoot.length, r * 0.9)).p;
     const along = norm(sub(tip, foot));
