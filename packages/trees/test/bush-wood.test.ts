@@ -11,7 +11,7 @@ import * as THREE from "three/webgpu";
 import { createTrees } from "../src/engine.ts";
 import { FITTED_SHAPES, LEAN_THIN, type Pieces, SLIM_STEM, SLIM_STRAY, TIER_SHAPES, TWIG, drawnSize, footSides, splitNearWoodPieces, tierShapesOf, woodLines, woodPieces } from "../src/geometry.ts";
 import { scansSigOf } from "../src/cooked.ts";
-import { ALL_SPECIES, growCambiumTree } from "../src/index.ts";
+import { ALL_SPECIES, type TreesOptions, checkCooked, cookTrees, growCambiumTree, packCookedTrees, unpackCookedTrees } from "../src/index.ts";
 import { growTree } from "../src/grow.ts";
 import { type GrownTree } from "../src/tree.ts";
 
@@ -223,4 +223,31 @@ test("a pack that holds meshes of the old kind has them built again, whatever gr
     assert.ok(JSON.parse(scansSigOf({}, "real", model)).wood > 4);
     for (const old of ["real:none", "real:none:twigs-6"]) assert.notEqual(scansSigOf(false, "real", model), old);
   }
+});
+
+test("a set made of such a pack has the new wood on the pack's own trees, and one baked now is drawn as it is", () => {
+  const options = { trees: [{ x: 0, y: 0, z: 0, species: 0, ...sized("Elder", 1.9) }], species: [named("Elder")], look: "painterly", growthModel: "cambium", cambium: { targetWoodNodes: 300 } } as const satisfies TreesOptions;
+  const now = unpackCookedTrees(packCookedTrees(cookTrees(options))), geometry = now.geometry!;
+  // (As one of the wood recipe before this: its feet and its middle wood are here one triangle, to tell them if they are drawn.)
+  const stub = (p: Pieces): Pieces => ({ ...p, ranges: p.ranges.map((r) => ({ ...r, indexCount: 3, bands: undefined })) });
+  const old = { ...now, geometry: { ...geometry, scansSig: "painterly:wood-3", instances: undefined, footClose: stub(geometry.footClose), woodSets: geometry.woodSets.map(stub) } };
+  assert.deepEqual(checkCooked({ ...options, cooked: now }), { use: "meshes", grows: 0, why: [], missing: [] });
+  const told = checkCooked({ ...options, cooked: old });
+  assert.deepEqual([told.use, told.grows], ["shapes", 0]);
+  assert.match(told.why.join(), /wood-3/);
+  /** The triangles each mesh of the wood draws of a tree. */
+  const drawn = (cooked: typeof old | typeof now) => {
+    const set = createTrees({ ...options, cooked }), out: Record<string, number> = {};
+    assert.equal(set.grown[0].skeleton, cooked.variants[0].grown.skeleton, "the pack's tree, not one grown again");
+    set.object.traverse((o) => {
+      if (!/^trees-(wood|foot)/.test(o.name)) return;
+      const { indirect, indirectOffset } = (o as THREE.Mesh).geometry as unknown as { indirect: THREE.BufferAttribute; indirectOffset: number | number[] };
+      for (const at of [indirectOffset].flat()) out[o.name] = (out[o.name] ?? 0) + indirect.array[at / 4] / 3;
+    });
+    set.dispose();
+    return out;
+  };
+  const [fresh, again] = [drawn(now), drawn(old)];
+  assert.ok(fresh["trees-foot-close"] > 100 && fresh["trees-foot-close"] < 6000 && fresh["trees-wood-1"] > 50 && fresh["trees-wood-1-thin"] > 50, JSON.stringify(fresh));
+  assert.deepEqual(again, fresh);
 });
