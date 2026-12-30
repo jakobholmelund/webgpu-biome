@@ -98,7 +98,7 @@ test("cooked prototype banks from before the branching change are stale", () => 
   assert.notEqual(scansSigOf(false,"real","classic","instanced"),"real:none:instanced-2");
   assert.ok(JSON.parse(scansSigOf({},"real","cambium")).twigRecipe >= 5);
   assert.ok(JSON.parse(scansSigOf({},"real","seasonal","instanced")).instanced >= 4);
-  assert.equal(scansSigOf(false,"real","cambium","shared"),"real:none:shared");
+  assert.equal(scansSigOf(false,"real","cambium","shared"),"real:none:shared:wood-5");
 });
 
 test("tuft compositing keeps the anchor and sheet gutters and rotates normal detail", async () => {

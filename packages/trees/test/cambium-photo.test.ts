@@ -45,7 +45,7 @@ test("a cooked custom twig form draws from the same prototype bucket as its grow
   assert.deepEqual([...bank.bucketHasSpecies!], [0, 0, 0, 1]);
   assert.ok(bank.bucketMaxVerts![3].every(n => n > 0));
   assert.notEqual(scansSigOf(false, "real", "cambium"), "real:none");
-  assert.equal(scansSigOf(false, "real", "classic"), "real:none");
+  assert.equal(scansSigOf(false, "real", "classic"), "real:none:wood-5");
 });
 
 test("reduced oak and eucalyptus shoots keep most of the leaf area of detailed shoots", () => {

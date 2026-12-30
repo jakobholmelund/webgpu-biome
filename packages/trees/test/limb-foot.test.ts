@@ -206,8 +206,7 @@ test("the drawn looks keep the collar their bark is painted for, but not where a
   assert.notDeepEqual(wood[0], wood[1]);
   // (A pack's older meshes of such wood are built again, whatever the look.)
   for (const look of ["stylized", "painterly", "sculpted"] as const) {
-    assert.equal(scansSigOf(undefined, look, "cambium"), `${look}:wood-3`);
-    assert.equal(scansSigOf(undefined, look, "classic"), look);
+    for (const model of ["cambium", "seasonal", "classic"] as const) assert.equal(scansSigOf(undefined, look, model), `${look}:wood-4`);
   }
   assert.ok(JSON.parse(scansSigOf({}, "real", "cambium")).wood >= 2);
 });

@@ -20,6 +20,20 @@ export type TreeGrowthModel = (typeof TREE_GROWTH_MODELS)[number];
  */
 export const CAMBIUM_GROWTH_RECIPE = 8;
 
+/**
+ * Raised when the meshes of a tree's wood change, so that a pack with older ones has them built again from its shapes, and a
+ * browser that kept them builds them anew: the drawn looks'.
+ * (2: a limb grows out of the wood it leaves, and the way bark runs over a fork is told in a number its vertices hold.
+ * 3: only a limb half as thick as the wood it leaves is one surface with it, and the trunk keeps its thickness through a fork.
+ * 4: a thin stem's foot has the sides and rings it needs, and a bush's twigs are ribbons at middle distance, its thinnest laid last.)
+ */
+export const WOOD_RECIPE = 4;
+/**
+ * ... in the realistic look. (4: a ribbon of the middle distance built stouter than its wood says how much of it is not its own, and
+ * thin wood is left out there only where leaves hide it. 5: as the drawn looks' 4.)
+ */
+export const REAL_WOOD_RECIPE = 5;
+
 /** How big one tree is (m): what a survey measures of it, and what a ball hitting it meets. */
 export interface TreeSize {
   height: number;

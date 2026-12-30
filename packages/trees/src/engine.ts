@@ -67,7 +67,7 @@ import {
   unpackCookedTrees,
   variantShapeKeyOf,
 } from "./cooked.ts";
-import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
+import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, LEAN_THIN, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
 import { BARK_FAR_SHARE, barkFar, barkFarRow } from "./barkFar.ts";
 import { BARK_SIZE, TWIG_DIM, TWIG_FROM, TWIG_TO, type LeafSet, type NeedleSpray, type ScanLook, type ScanSource, barkSet, bloomShare, clearScanCache, flowerColorCode, leafSet, loadBark, loadLeaves, nearCardHalf, scanLookOf, scanSource, twigOf, upperColorCode } from "./scans.ts";
@@ -157,7 +157,11 @@ const FAR_WOOD = 0.006;
 const LISTS = TIERS + WOOD_DEPTHS;
 const FOOT_CLOSE_LIST = LISTS;
 const FOOT_FAR_LIST = LISTS + 1;
-const CLOSE_LIST = LISTS + 2;
+/** The trees at middle distance near enough for their thinnest wood to show (geometry.ts `LEAN_THIN`): it is drawn from this list, the rest of their wood from the tier's own. */
+const MID_THIN_LIST = LISTS + 2;
+/** How many lists the wood is drawn from. */
+const WOOD_LISTS = LISTS + 3;
+const CLOSE_LIST = WOOD_LISTS;
 const CLOSE_DISTANCE = 15;
 // An individual needle becomes subpixel well before a broad leaf. At this distance
 // the ordinary shoot already carries its silhouette, including during the handover.
@@ -2693,7 +2697,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const closeByVariant = plan.variants.map(v => detailFor(species[v.species], looks[v.species]));
   const closeFoliage = closeByVariant.some(Boolean);
   const cardAnisotropy = closeFoliage || (setup.instanced && activeTwigs) ? 4 : 1;
-  const TOTAL_LISTS = LISTS + 2 + Number(closeFoliage);
+  const TOTAL_LISTS = WOOD_LISTS + Number(closeFoliage);
   const usedSpecies = [...new Set(plan.variants.map((v) => v.species))].sort((a, b) => a - b);
   const leafRowOf = new Map(usedSpecies.map((s, i) => [s, i] as const));
   const barkIds: string[] = [];
@@ -3068,8 +3072,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     );
 
   // The lists: for each variant, a run of places for each tier, as many as it has trees, each depth of the near
-  // tier's wood (`WOOD_DEPTHS`), dense/sparse near trunk feet (`FOOT_CLOSE_LIST`, `FOOT_FAR_LIST`), optional physical
-  // foliage (`CLOSE_LIST`), plus one flat slot `[N * TOTAL_LISTS .. N * (TOTAL_LISTS + 1) - 1]` for distant impostors/splats.
+  // tier's wood (`WOOD_DEPTHS`), dense/sparse near trunk feet (`FOOT_CLOSE_LIST`, `FOOT_FAR_LIST`), the
+  // middle tier's thinnest wood (`MID_THIN_LIST`), optional physical foliage (`CLOSE_LIST`), plus one flat slot `[N * TOTAL_LISTS .. N * (TOTAL_LISTS + 1) - 1]` for distant impostors/splats.
   const visibleAttr = new THREE.StorageBufferAttribute(new Uint32Array(Math.max(1, cap * (TOTAL_LISTS + 1))), 1);
   const visibleW = storage(visibleAttr, "uint", Math.max(1, cap * (TOTAL_LISTS + 1)));
   const visibleR = storage(visibleAttr, "uint", Math.max(1, cap * (TOTAL_LISTS + 1))).toReadOnly();
@@ -3199,7 +3203,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     variantData.set([radius, minY, maxY, range], (V1 * 5 + v) * 4);
     dabArgs.array.set([r.indexCount - cardIndexCount, 0, r.firstIndex + cardIndexCount, r.baseVertex, 0], (TIERS * V + v) * 5);
   });
-  const woodArgs = makeArgs(woodSets, LISTS + 2);
+  const woodArgs = makeArgs(woodSets, WOOD_LISTS);
   // (With the photographs' bark past the near tier, a far tree keeps its trunk and limbs, in place of a stroke.)
   const farWood = options.midBark && setup.useCambiumTwigs && indicesOf(woodSets[1]) > 0
     ? (() => {
@@ -3220,6 +3224,15 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   });
   nearWood.footFar.ranges.forEach((r, v) => {
     woodArgs.array.set([r.indexCount, 0, r.firstIndex, r.baseVertex, 0], (FOOT_FAR_LIST * V + v) * 5);
+  });
+  // (The middle tier's thinnest wood, laid last, is a draw of its own, for the trees on its list.)
+  const thinWood: number[] = [];
+  woodSets[1].ranges.forEach((r, v) => {
+    const stout = r.bands?.[0]?.indexCount ?? r.indexCount;
+    if (!grown[v]?.cambium || stout === r.indexCount) return;
+    woodArgs.array[(V + v) * 5] = stout;
+    woodArgs.array.set([r.indexCount - stout, 0, r.firstIndex + stout, r.baseVertex, 0], (MID_THIN_LIST * V + v) * 5);
+    thinWood.push((MID_THIN_LIST * V + v) * 5 * 4);
   });
   const strokeArgs = makeArgs(strokeSets);
   // (Matched to the near wood, a trunk's stroke is several, one over the other: `lengthsOfStrokes`.)
@@ -3832,7 +3845,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             visibleW.element(base.add(n.mul(uint(TIERS).add(d))).add(slot)).assign(id);
             If(dist.lessThanEqual(uWindCfg.y), () => put(FOOT_CLOSE_LIST)).Else(() => put(FOOT_FAR_LIST));
           });
-          If(nearEff.lessThan(1).and(farEff.greaterThan(0)), () => put(1));
+          If(nearEff.lessThan(1).and(farEff.greaterThan(0)), () => {
+            put(1);
+            if (thinWood.length > 0) {
+              // (Its width where the tree comes nearest the eye, as the near wood's bands go by. In a shadow, whose eye is not this one, all of it.)
+              const across = r1.w.div(vrow0.w).mul(2 * LEAN_THIN).mul(max(min(vrow0.x, vrow0.z.mul(3.6)), vrow0.z.mul(2.4))).mul(uPxPerM).div(max(dist.sub(radius), float(0.1)));
+              If(uShadowPass.greaterThan(0.5).or(across.greaterThan(float(KEEP_THIN[0]))), () => put(MID_THIN_LIST));
+            }
+          });
           If(farEff.lessThan(impEff), () => put(2));
           If(impEff.lessThan(1).and(uDetailMode.x.lessThan(3.5)), () => {
             const slot = atomicAdd(countStore.element(uint(TOTAL_LISTS * V)), uint(1));
@@ -4275,7 +4295,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const k = instanceIndex;
     If(k.lessThan(uint(TOTAL_LISTS * V)), () => {
       const c = atomicLoad(countStore.element(k));
-      If(k.lessThan(uint((LISTS + 2) * V)), () => {
+      If(k.lessThan(uint(WOOD_LISTS * V)), () => {
         woodArgsStore.element(k.mul(5).add(1)).assign(c);
       });
       If(k.lessThan(uint(TIERS * V)), () => {
@@ -6465,7 +6485,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const woodMaterial = (t: number, list: number | UInt = t, withFoot = false) => {
     const ribbons = t === 0 || (t === 1 && midRibbons);
     // (The near wood's lists are its depths, one tier.)
-    const tier = t === 1 && typeof list !== "number" ? list : t;
+    // (Nor is the middle tier's thinnest wood a tier: which it is need be asked only where the far trees keep their wood.)
+    const tier = t === 1 && farWood && typeof list !== "number" ? select(list.equal(uint(MID_THIN_LIST)), uint(1), list) : t;
     const m = new THREE.MeshBasicNodeMaterial({ side: ribbons ? THREE.DoubleSide : THREE.FrontSide, fog: sceneFog });
     const aRadial = attribute<"vec4">("aRadial", "vec4");
     const aLimb = attribute<"vec4">("aLimb", "vec4");
@@ -7135,6 +7156,22 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     }
     return m;
   };
+  /** The middle tier's thinnest wood (`MID_THIN_LIST`): the same corners and the same material as the rest of its wood, `of`. */
+  const addThinWood = (of: THREE.BufferGeometry) => {
+    const g = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(of.attributes)) g.setAttribute(name, a);
+    g.setIndex(of.index);
+    g.setIndirect(woodArgs, thinWood);
+    g.boundingSphere = of.boundingSphere;
+    g.boundingBox = of.boundingBox;
+    const mesh = freedOnceDrawn(new THREE.Mesh(g, sharedMaterials.get("wood-1")!));
+    mesh.userData.treesList = MID_THIN_LIST;
+    mesh.frustumCulled = false;
+    mesh.name = "trees-wood-1-thin";
+    group.add(mesh);
+    geometries.push(g);
+    meshes.push({ mesh, tier: 1, wood: true });
+  };
   for (let t = 0; t < TIERS; t++) {
     if (V === 0) break;
     if (indicesOf(dabSets[t]) > 0) {
@@ -7215,6 +7252,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       group.add(mesh);
       geometries.push(g);
       meshes.push({ mesh, tier: t, wood: true });
+      if (t === 1 && thinWood.length > 0) addThinWood(g);
       yield;
     } else if (indicesOf(woodSets[t]) > 0) {
       // (Near, one mesh a depth of its bands, each drawing its trees' first bands from the same buffers.)
@@ -7229,8 +7267,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           g.boundingBox = shared.boundingBox;
         }
         // (The near wood's depths one material, each mesh drawing its depth's list.)
-        const m = shared ? sharedMaterial("wood-0", () => woodMaterial(t, uList, false)) : woodMaterial(t, t, false);
-        if (!shared) materials.push(m);
+        const thinToo = t === 1 && thinWood.length > 0;
+        const m = shared ? sharedMaterial("wood-0", () => woodMaterial(t, uList, false)) : thinToo ? sharedMaterial("wood-1", () => woodMaterial(t, uList, false)) : woodMaterial(t, t, false);
+        if (!shared && !thinToo) materials.push(m);
         const mesh = freedOnceDrawn(new THREE.Mesh(g, m));
         mesh.userData.treesList = shared ? TIERS + d : t;
         mesh.frustumCulled = false;
@@ -7238,6 +7277,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         group.add(mesh);
         geometries.push(g);
         meshes.push({ mesh, tier: t, wood: true });
+        if (thinToo) addThinWood(g);
         yield;
       }
       if (shared) geometries.push(shared);

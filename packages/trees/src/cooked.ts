@@ -20,7 +20,7 @@ import { type TreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Slope, type Stand, type Standing } from "./stand.ts";
 import { type CrownSize } from "./sizes.ts";
-import { CAMBIUM_GROWTH_RECIPE, type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData, type CambiumScaffoldStats } from "./tree.ts";
+import { CAMBIUM_GROWTH_RECIPE, REAL_WOOD_RECIPE, WOOD_RECIPE, type GrownTree, type Skeleton, type TreeGrafts, type TreeGrowthModel, type TreeSize, type CambiumButtressLobe, type CambiumLightVolumeData, type CambiumNativeTwigData, type CambiumScaffoldStats } from "./tree.ts";
 import { type TwigForm } from "./cambium/dna.ts";
 import { type TreeLook } from "./styles.ts";
 import { DEFAULT_VARIANT_OPTIONS, type Plan, TREE_STRIDE, packTrees } from "./variants.ts";
@@ -302,15 +302,6 @@ export function variantShapeKeyOf(args: GrowArgs, lai: number): string {
   return hashStr64(payload);
 }
 
-/**
- * Raised when the meshes of a Cambium tree's wood change, so that a pack with older ones has them built again from its shapes.
- * (2: a limb grows out of the wood it leaves, and the way bark runs over a fork is told in a number its vertices hold.
- * 3: only a limb half as thick as the wood it leaves is one surface with it, and the trunk keeps its thickness through a fork.)
- */
-const WOOD_RECIPE = 3;
-/** ... in the realistic look. (4: a ribbon of the middle distance built stouter than its wood says how much of it is not its own, and thin wood is left out there only where leaves hide it.) */
-const REAL_WOOD_RECIPE = 4;
-
 /** Canonical signature for scan options that alter geometry/shoots/close organs. */
 export function scansSigOf(
   scans:
@@ -325,7 +316,7 @@ export function scansSigOf(
   model: TreeGrowthModel,
   foliage: "native" | "shared" | "instanced" = "native",
 ): string {
-  if (look !== "real") return model === "cambium" ? `${look}:wood-${WOOD_RECIPE}` : look;
+  if (look !== "real") return `${look}:wood-${WOOD_RECIPE}`;
   const instanced = foliage === "instanced";
   const shared = instanced || foliage === "shared";
   // Both native Cambium and instanced packs contain shoot prototypes: their geometry is built again from older recipes.
@@ -333,7 +324,7 @@ export function scansSigOf(
   // (6 and 5: needled conifers' twigs are clothed all along their wood, by sprays as narrow as their sheets are drawn for, and so is a tree's own thin wood.)
   const twigRecipe = !shared && model === "cambium" ? 6 : undefined;
   const instancedRecipe = 5;
-  if (scans === false) return instanced ? `real:none:instanced-${instancedRecipe}` : shared ? "real:none:shared" : twigRecipe ? `real:none:twigs-${twigRecipe}` : "real:none";
+  if (scans === false) return `real:none${instanced ? `:instanced-${instancedRecipe}` : shared ? ":shared" : twigRecipe ? `:twigs-${twigRecipe}` : ""}:wood-${REAL_WOOD_RECIPE}`;
   const shootFoliage = scans?.shootFoliage ?? (shared || model === "seasonal" || model === "cambium");
   const baked = Boolean(scans?.bakedPineShoots);
   const looks = scans?.looks ? cleanValue(scans.looks) : null;

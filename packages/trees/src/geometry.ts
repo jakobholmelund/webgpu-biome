@@ -91,8 +91,8 @@ export interface Range {
   indexCount: number;
   baseVertex: number;
   /**
-   * Wood's bands (`WOOD_BANDS`), thickest first: for each, the indices and the vertices from the run's first
-   * up to and with that band (the last band's are the run's own).
+   * Wood's bands (`WOOD_BANDS`; a lean tier's, `LEAN_THIN`), thickest first: for each, the indices and the vertices from the
+   * run's first up to and with that band (the last band's are the run's own).
    */
   bands?: { indexCount: number; vertexCount: number }[];
   /** Cards occupy the prefix, physical shoots the suffix. Bounds enclose their attachment points in tree space. */
@@ -525,6 +525,14 @@ export const RIBBON_WIDE = (2 * Math.SQRT2) / Math.PI;
  * stands (engine.ts `WOOD_DEPTHS`); wood thinner than that the shader would shrink to nothing anyway.
  */
 export const WOOD_BANDS: readonly number[] = [0.016, 0.006];
+/**
+ * A lean tier's wood in two: its thin wood, under this share of how large its tree stands in the picture (`drawnSize`), is laid
+ * last (its variant's `bands[0]` ends before it). Where the tree stands under about 70 px tall all of that is thinner than a
+ * quarter of a pixel, which the shader draws at no width at all, so the engine draws it only for the trees nearer than that.
+ */
+export const LEAN_THIN = 0.0018;
+/** How large a tree is for its distance's sake (m): what its projected size is of (engine.ts `tierSize`; a palm has no such wood). */
+export const drawnSize = ({ height, crownRadius }: GrownTree["size"]): number => Math.max(Math.min(height, 3.6 * crownRadius), 2.4 * crownRadius);
 /** How far a limb's tube, where it leaves its parent's, is turned towards the way its parent runs: it leaves in a curve, not at an angle. */
 const LEAVE = 0.35;
 /**
@@ -1389,6 +1397,33 @@ export const FOOT_SPLIT_Y = 2.55;
 export const FOOT_FAR_SIDES = 20;
 export const FOOT_FAR_SHRUB_SIDES = 12;
 
+/**
+ * Where a foot is thinner than this (m, its radius: a bush's stem, a sapling's), a ring of it has as many sides as it is
+ * thick (`footSides`), and only the rings it needs are drawn. Thicker wood keeps the full count: `FOOT_NEAR_SIDES`.
+ */
+export const SLIM_STEM = 0.09;
+/** How far its outline may stray from round for it (m): as far as a trunk half a metre in radius does over its 80 sides, two thirds of a pixel at a metre and a half. */
+export const SLIM_STRAY = 0.0004;
+/** How far its sides may stray for the rings left out (m), and the most between two rings (m). */
+const SLIM_RINGS = 0.001;
+const SLIM_PIECE = 0.28;
+/** The fewest sides it has: under that a tube is seen to be one of flats. */
+const SLIM_LEAST = 6;
+
+/**
+ * The fewest sides to a ring that keep its outline within `stray` of what it stands for, `out(angle)` metres from its
+ * middle: a round one by its radius, one with ridges as a round one that turns as sharply as they do.
+ */
+export function footSides(out: (angle: number) => number, stray = SLIM_STRAY): number {
+  const STEPS = 64, step = (2 * Math.PI) / STEPS, at = Array.from({ length: STEPS }, (_, k) => out(k * step));
+  let bend = 0;
+  for (let k = 0; k < STEPS; k++) {
+    const [a, b, c] = [at[(k + STEPS - 1) % STEPS], at[k], at[(k + 1) % STEPS]], d = (c - a) / (2 * step);
+    bend = Math.max(bend, Math.abs(b + (2 * d * d) / Math.max(b, 1e-6) - (a + c - 2 * b) / (step * step)));
+  }
+  return Math.max(SLIM_LEAST, Math.ceil(Math.PI / Math.acos(Math.max(0, 1 - stray / Math.max(bend, 1e-9))) - 1e-9));
+}
+
 export interface SplitNearWood {
   upper: Pieces;
   footClose: Pieces;
@@ -1397,7 +1432,7 @@ export interface SplitNearWood {
 
 /**
  * Split near-tier wood into `upper` (branches, twigs, proc roots, and stems above `FOOT_SPLIT_Y`),
- * `footClose` (`<= 128`-sided `TreeFoot` stems for close trees), and `footFar` (lean `20`-sided
+ * `footClose` (`<= 128`-sided `TreeFoot` stems for close trees, a thin stem's as its thickness asks: `footSides`), and `footFar` (lean `20`-sided
  * `<= FOOT_SPLIT_Y` foot stems for mid-near trees), meeting vertex-for-vertex at `FOOT_SPLIT_Y`.
  */
 export function splitNearWoodPieces(trees: readonly GrownTree[], shape: TierShape, ownRoots = true): SplitNearWood {
@@ -1525,8 +1560,6 @@ function buildWoodPieces(
   const bFootClose = split ? new Builder(attrLayout) : bUpper;
   const bFootFar = split ? new Builder(attrLayout) : bUpper;
   const [P, RADIAL, NORMAL, LIMB, WOOD, FRAME, AXIS] = ["position", "aRadial", "aNormal", "aLimb", "aWood", "aFrame", "aAxis"].map((k) => bUpper.slot(k));
-  const bandOf = (r: number) => WOOD_BANDS.reduce((k, e) => (r < e ? k + 1 : k), 0);
-
   trees.forEach((tree, v) => {
     bUpper.begin();
     if (split) {
@@ -1554,7 +1587,9 @@ function buildWoodPieces(
     // The extra supporting runs at middle distance only need two
     // vertices per ring. Preserve the existing tubes on thick limbs.
     const lean = tree.cambium ? shape.lean : undefined;
-    const ribbonBelow = shape.twig.sides === 2 ? TWIG : lean ? tree.size.height * lean.ribbon : 0;
+    const thinnest = lean ? LEAN_THIN * drawnSize(tree.size) : 0;
+    // (Never a tube where the near tier has a ribbon: on a bush of a metre and a half the share of its height is under a centimetre.)
+    const ribbonBelow = shape.twig.sides === 2 ? TWIG : lean ? Math.max(TWIG, tree.size.height * lean.ribbon) : 0;
     // A middle ribbon represents the whole fine branch. Keep it about
     // one pixel wide at a projected height of 400 px. Otherwise the
     // subpixel fade removes it while its cluster is still plainly visible.
@@ -1601,6 +1636,8 @@ function buildWoodPieces(
       for (const i of chain) ownOf[i] = own;
       if (p < 0) ownOf[j] = own;
       const foot = p < 0 ? j : -1;
+      // (A lean tier's stems are never its thin wood: a trunk fitted to a surveyed one has another width than its own.)
+      const bandOf = lean ? (r: number) => (r < thinnest && foot < 0 ? WOOD_BANDS.length : 0) : (r: number) => WOOD_BANDS.reduce((k, e) => (r < e ? k + 1 : k), 0);
       const stemOrderAttr = foot >= 0 && footMesh ? -rootStemIdx : 0;
       if (foot >= 0) rootStemIdx++;
       const stemShape = foot >= 0 ? stems.get(foot) : undefined, cambiumCollar = stemShape !== undefined;
@@ -1625,6 +1662,9 @@ function buildWoodPieces(
       const bark = flared || cambiumCollar
         ? flareBark((parts >= 0 ? chain.slice(0, parts + 1) : chain).map((i) => W.line[i]!), sk.y[foot], collarHf + 0.5 * under, lobe ?? cbBarkSwell)
         : null;
+      const slims = foot >= 0 && !tree.singleStem && shape.round;
+      /** How much a slim stem's ridges stand out from it on one side, `h` over its foot (m). */
+      const ridge = (angle: number, h: number, r: number) => (cbSpec ? cbSpec.evalDeltaTheta(angle, h)[0] : lobe ? r * (lobe(angle, h)[0] - 1) : 0);
       const ownAt = (along: number) => {
         const f = Math.min(1, Math.max(0, (along - startAlong) / blend));
         return ownFrom + (own - ownFrom) * f * f * (3 - 2 * f);
@@ -1743,6 +1783,7 @@ function buildWoodPieces(
             } else if (useFootFar) {
               footRingSides = tree.size.trunkRadius < 0.045 ? FOOT_FAR_SHRUB_SIDES : FOOT_FAR_SIDES;
             }
+            if (slims && r < SLIM_STEM && (useFootClose || useFootFar)) footRingSides = Math.min(footRingSides, footSides(swells ? (angle) => Math.max(0.84 * r, r + ridge(angle, h, r)) : () => r));
           }
           const sides =
             idx !== forceSeamIdx && tree.singleStem && shape.round && foot >= 0 && order <= 0 && h <= Math.max(2.5 * hf, 2.2)
@@ -1914,7 +1955,8 @@ function buildWoodPieces(
           const ownV = ownAt(along);
           const woodW = dead ? 4 : 1;
           let k = -1;
-          const wide = lean && r >= TWIG ? LIMB_RIBBON_WIDE : RIBBON_WIDE;
+          // (A stem's lowest wood is round near, however thin: its foot.)
+          const wide = lean && (r >= TWIG || (foot >= 0 && c[1] - sk.y[foot] <= 2.65)) ? LIMB_RIBBON_WIDE : RIBBON_WIDE;
           for (const side of [-wide, wide]) {
             b.putAt(P, c[0], c[1], c[2]);
             b.putAt(RADIAL, side, widened, 0, r);
@@ -2072,7 +2114,19 @@ function buildWoodPieces(
         const footEnd = seamIdx >= 0 ? seamIdx : chainSamples.length - 1;
         const closeBands = [bFootClose.index];
         const farBands = [bFootFar.index];
-        emitChainTo(bFootClose, closeBands, chainSamples, preU, true, false, seamIdx, 0, footEnd, seamIdx < 0);
+        if (slims && chainSamples.slice(0, footEnd + 1).some((smp) => smp.r < SLIM_STEM)) {
+          // (Where it is slim, its rings as few as its shape allows, ridges and all: a bush's stem has a node every few centimetres. All of them down a slope.)
+          const as = chainSamples.slice(0, footEnd + 1).map((smp, at) => {
+            const h = smp.c[1] - footY0;
+            let out = 0;
+            if (h < 2.5 * collarHf) for (let k = 0; k < 32; k++) out = Math.max(out, ridge((k * Math.PI) / 16, h, smp.r));
+            return { c: smp.c, r: smp.r + out, along: smp.along, breakBefore: smp.breakBefore || at < 2 || smp.r >= SLIM_STEM || (under > 0 && h < SWELL_TOP * collarHf + under), dead: smp.dead, at };
+          });
+          const kept = leanRings(as, SLIM_RINGS, SLIM_PIECE).map((k) => k.at);
+          emitChainTo(bFootClose, closeBands, kept.map((k) => chainSamples[k]), kept.map((k) => preU[k]), true, false, seamIdx >= 0 ? kept.length - 1 : -1, 0, kept.length - 1, seamIdx < 0);
+          // (A limb takes its first direction from the ring it leaves at, drawn or not.)
+          for (let k = 0; forkFrames && k <= footEnd; k++) if (kidCount[chainSamples[k].node] > 1) forkFrames.set(chainSamples[k].node, preU[k]);
+        } else emitChainTo(bFootClose, closeBands, chainSamples, preU, true, false, seamIdx, 0, footEnd, seamIdx < 0);
 
         const farSamples: ChainSample[] = [];
         const farPreU: number[][] = [];
