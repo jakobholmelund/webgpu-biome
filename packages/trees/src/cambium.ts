@@ -18,7 +18,7 @@ import { type CambiumDna, clampDna, fullyWeeps, hasBroadShoots, speciesToCambium
 import { clumpsOfSprays, drawnTogether, fromNearest, inItsShade } from "./cambium/clumps.ts";
 import { clumpsOverCrown } from "./cambium/crownClumps.ts";
 import { lobeCount } from "./lobes.ts";
-import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, onlySprays, withoutLoneLimbs, withoutWires } from "./cambium/ideal.ts";
+import { BROAD_ROUNDS, deepCrown, drawIn, idealGenes, idealRecipe, idealizeCrown, onlySprays, withoutLoneLimbs, withoutWires } from "./cambium/ideal.ts";
 import { spraysThatShow } from "./cambium/overlap.ts";
 import { leafyTips } from "./cambium/tip.ts";
 import { withoutLoneTufts } from "./cambium/loneTufts.ts";
@@ -1595,7 +1595,10 @@ export function cambiumTreeAsGrown(
 ): { tree: GrownTree; dna: CambiumDna; drawn: boolean } {
   const k = clamp(options.ideal ?? 0, 0, 1);
   const dna = clampDna({ ...speciesToCambiumDna(species, cambiumSpecimenSize(species, size), levelStand(stand), hasHostFoot(options)), ...options.dna });
-  if (k > 0) return { tree: idealTree(species, size, seed, stand, options, dna, k), dna: { ...dna, ...idealGenes(dna, k) }, drawn: Boolean(idealRecipe(dna)) };
+  if (k > 0) {
+    const deep = deepCrown(dna, size), own = { ...dna, ...deep };
+    return { tree: idealTree(species, size, seed, stand, { ...options, dna: { ...options.dna, ...deep } }, own, k), dna: { ...own, ...idealGenes(own, k) }, drawn: Boolean(idealRecipe(own)) };
+  }
   const tree = matureCambiumTree(species, size, seed, stand, options), even = dna.weeps === undefined ? 0 : YOUNG_EVEN * (1 - Math.min(1, dna.weeps));
   return { tree: even && tree.cambium?.twigs.count ? evenOutline(tree, even) : tree, dna, drawn: false };
 }
