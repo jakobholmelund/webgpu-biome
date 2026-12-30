@@ -35,6 +35,7 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 
 ### Fixed
 
+- Each tree's culling sphere now encloses its actual fitted, leaning, and sloped geometry (including foliage sheets, surface wood, fronds, twigs, and scaled dabs) across `cull`, wind-slot allocation, and `inReach` alike. Tall wide crowns and sloped trees no longer clip corners out of grazing shadows or camera views.
 - Growing a small perfected weeping willow with a low crown on a slope no longer throws.
 - On a slope no spray of a Cambium tree ends in the ground: a bush's lowest ones lie along the hill.
 - A perfected broadleaf of one or two metres keeps to about its height. Wood was grown over its top and under the ground to close windows in its crown.

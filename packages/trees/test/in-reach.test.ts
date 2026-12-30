@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
 import { type Trees, type TreesOptions, createTrees } from "../src/engine.ts";
+import { computeVariantCullBounds, leanBendAt, treeCullSphere } from "../src/cullBounds.ts";
 import { type ReachPass, shapeDraws, shapesInReach } from "../src/inReach.ts";
 import { ALL_SPECIES } from "../src/index.ts";
 
@@ -26,8 +27,9 @@ interface Shape { height: number; crownRadius: number; trunkRadius: number }
 interface Pass { planes: THREE.Plane[]; eye: THREE.Vector3; pxPerM: number; shadow: boolean; nearPx: number; farPx: number; band: number; range: number; mode: string; impostorPx: number; foot: number }
 
 /** The lists the cull pass puts a tree on. (Whether nearer trees hide it is left out: it is then on none.) */
-function listsOf(t: Tree, own: Shape, p: Pass, byDistance = false): number[] {
-  const centre = new THREE.Vector3(t.x, t.y + t.height * 0.5, t.z), radius = Math.max(t.height * 0.55, t.crownRadius) + t.height * 0.06;
+function listsOf(t: Tree, own: Shape, p: Pass, byDistance = false, sphere?: { x: number; y: number; z: number; radius: number }): number[] {
+  const centre = sphere ? new THREE.Vector3(sphere.x, sphere.y, sphere.z) : new THREE.Vector3(t.x, t.y + t.height * 0.5, t.z);
+  const radius = sphere ? sphere.radius : Math.max(t.height * 0.55, t.crownRadius) + t.height * 0.06;
   if (p.planes.some((plane) => plane.distanceToPoint(centre) < -radius)) return [];
   const dist = centre.distanceTo(p.eye);
   if (dist >= p.range) return [];
@@ -117,29 +119,66 @@ const PER_LIST: Record<string, number> = {
   "trees-dabs-0": NEAR, "trees-dabs-1": MID, "trees-dabs-2": FAR, "trees-sheets-0": NEAR, "trees-sheets-1": MID, "trees-sheets-2": FAR, "trees-stroke-1": MID, "trees-stroke-2": FAR,
   "trees-wood-0-depth0": DEPTHS, "trees-wood-0-depth1": DEPTHS + 1, "trees-wood-0-depth2": DEPTHS + 2, "trees-wood-1": MID, "trees-wood-1-thin": MID_THIN, "trees-wood-2": FAR, "trees-foot-close": FOOT_CLOSE, "trees-foot-far": FOOT_FAR,
 };
+/** Write an orthographic box into a perspective camera's projection matrix (leaving fov/near/far/pos/rot intact). */
+function pickByBox(pick: THREE.PerspectiveCamera, map: THREE.OrthographicCamera, room = 2, sunward = 8): void {
+  pick.updateMatrixWorld(true);
+  map.updateMatrixWorld(true);
+  pick.projectionMatrix
+    .makeOrthographic(map.left - room, map.right + room, map.top + room, map.bottom - room, map.near - room - sunward, map.far + room, THREE.WebGPUCoordinateSystem)
+    .multiply(map.matrixWorldInverse)
+    .multiply(pick.matrixWorld);
+  pick.projectionMatrixInverse.copy(pick.projectionMatrix).invert();
+}
 /** What each mesh asks to be drawn, as the shapes whose draws they are, against the shapes the cull pass will put a tree of on its list. */
-function held(trees: Trees, shown: readonly number[], camera: THREE.PerspectiveCamera, light: THREE.OrthographicCamera | null, said: string): { asked: number; needed: number } {
+function held(trees: Trees, shown: readonly number[], camera: THREE.PerspectiveCamera, light: THREE.Camera | null, said: string): { asked: number; needed: number; byMesh: Map<string, Set<number>> } {
   const V = trees.plan.variants.length, by = light ?? camera, d = trees.detail;
   by.updateMatrixWorld(true);
   const planes = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(by.projectionMatrix, by.matrixWorldInverse), THREE.WebGPUCoordinateSystem).planes;
   const pass: Pass = { planes, eye: camera.getWorldPosition(new THREE.Vector3()), pxPerM: 720 / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)), shadow: !!light, nearPx: d.nearPx, farPx: d.farPx, band: d.band, range: d.range, mode: light ? "dabs" : d.farMode, impostorPx: Math.min(d.impostorPx, d.farPx * 0.8), foot: d.footDetailDist };
   const want = Array.from({ length: 9 }, () => new Set<number>());
+  const vBounds = trees.grown.map((g, v) => {
+    const meshes = trees.object.children as THREE.Mesh[];
+    const srcOf = (name: string) => {
+      const m = meshes.find((c) => c.name === name);
+      if (!m?.geometry) return null;
+      const attrs = new Map(Object.entries(m.geometry.attributes));
+      const idx = m.geometry.index?.array;
+      const rng = trees.plan.variants.map(() => ({ firstIndex: 0, indexCount: 0, baseVertex: 0 }));
+      const ind = m.geometry.getIndirect()?.array;
+      const list = PER_LIST[name];
+      if (ind && list !== undefined) {
+        for (let k = 0; k < V; k++) {
+          const o = (list * V + k) * 5;
+          rng[k] = { indexCount: ind[o], firstIndex: ind[o + 2], baseVertex: ind[o + 3] };
+        }
+      }
+      return { pieces: { attributes: {}, index: new Uint32Array(0), ranges: rng }, attributes: attrs, index: idx };
+    };
+    const dabs = ["trees-dabs-0", "trees-dabs-1"].map(srcOf).filter((x): x is NonNullable<typeof x> => !!x);
+    const sheets = ["trees-sheets-0", "trees-sheets-1"].map(srcOf).filter((x): x is NonNullable<typeof x> => !!x);
+    const fronds = ["trees-fronds-0", "trees-fronds-1", "trees-fronds-2"].map(srcOf).filter((x): x is NonNullable<typeof x> => !!x);
+    const wood = ["trees-wood-0-depth0", "trees-wood-1", "trees-foot-close", "trees-foot-far"].map(srcOf).filter((x): x is NonNullable<typeof x> => !!x);
+    return computeVariantCullBounds(g, v, { dabs, sheets, fronds, wood, painterly: trees.style.lobe > 0.5 && trees.style.round < 0.25 });
+  });
   for (const i of shown) {
     const p = trees.plan.placements[i];
-    for (const list of listsOf({ shape: p.variant, x: p.x, y: p.y, z: p.z, ...p.size }, trees.grown[p.variant].size, pass)) want[list].add(p.variant);
+    const sp = treeCullSphere({ x: p.x, y: p.y, z: p.z, yaw: p.yaw, ...p.size, leanX: p.leanX, leanZ: p.leanZ, mirror: p.mirror, isStump: false }, trees.grown[p.variant].size, vBounds[p.variant], trees.style.dabScale);
+    for (const list of listsOf({ shape: p.variant, x: p.x, y: p.y, z: p.z, ...p.size }, trees.grown[p.variant].size, pass, false, sp)) want[list].add(p.variant);
   }
   let asked = 0, needed = 0;
+  const byMesh = new Map<string, Set<number>>();
   for (const mesh of trees.object.children as THREE.Mesh[]) {
     const list = PER_LIST[mesh.name], indirect = mesh.geometry?.getIndirect();
     if (list === undefined || !indirect) continue;
     const drawn = new Set(([mesh.geometry.indirectOffset].flat() as number[]).map((at) => (at / 20) % V));
+    byMesh.set(mesh.name, drawn);
     // (A shape that has the mesh's part: its record in the buffer counts some corners.)
     const has = [...want[list]].filter((v) => indirect.array[(list * V + v) * 5] > 0);
     for (const v of has) assert.ok(drawn.has(v), `${said}: ${mesh.name} leaves out shape ${v}, which has a tree there`);
     asked += drawn.size;
     needed += has.length;
   }
-  return { asked, needed };
+  return { asked, needed, byMesh };
 }
 const NAMES = ["Oak", "Spruce", "Silver birch", "Shrub"].map((n) => ALL_SPECIES.find((s) => s.name === n)!);
 /** A wood of many shapes along a line 1.5 km long, its trees far apart. */
@@ -221,5 +260,239 @@ test("trees kept in one of three's render bundles, recorded once, keep every dra
   bundle.add(trees.object);
   trees.update(renderer, camera, 0.2);
   assert.equal(count(), every);
+  trees.dispose();
+});
+
+test("a perspective camera whose projectionMatrix was overwritten by an orthographic shadow box picks by that box without touching projectionMatrix", () => {
+  const sp = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  // Two trees: one inside the ortho shadow box (left/right ±30 m) but outside a narrow 20-deg perspective frustum;
+  // one directly in front of the pick camera along the sun ray far behind/outside the ortho box (x=0, z=0 vs box shifted).
+  const inBoxOnly = { x: 25, y: 0, z: 0, species: 0, height: 10, crownRadius: 3.5, crownBase: 3, trunkRadius: 0.2 };
+  const inPerspOnly = { x: 0, y: 0, z: -260, species: 0, height: 10, crownRadius: 3.5, crownBase: 3, trunkRadius: 0.2 };
+  const trees = createTrees({ species: [sp], trees: [inBoxOnly, inPerspOnly], look: "painterly", variants: { perSpecies: 1, buckets: 1 } });
+  const renderer = stub();
+  let now = 0;
+
+  for (const elevDeg of [8, 30]) {
+    const elev = THREE.MathUtils.degToRad(elevDeg);
+    const sunDir = new THREE.Vector3(Math.cos(elev), Math.sin(elev), 0.15).normalize();
+    const map = new THREE.OrthographicCamera(-20, 20, 20, -20, 1, 140);
+    map.position.set(25, 0, 0).addScaledVector(sunDir, 70);
+    map.lookAt(25, 0, 0);
+    map.updateMatrixWorld(true);
+
+    // Narrow perspective camera aimed at inPerspOnly (0, 0, -260) from far away along sunDir.
+    const pick = new THREE.PerspectiveCamera(12, 1, 0.5, 900);
+    pick.position.set(0, 0, -260).addScaledVector(sunDir, 220);
+    pick.lookAt(0, 0, -260);
+    pick.updateProjectionMatrix();
+    pick.updateMatrixWorld(true);
+    pickByBox(pick, map, 2, 8);
+    const projBefore = pick.projectionMatrix.elements.slice();
+
+    // First verify inBoxOnly alone is included, and inPerspOnly alone is excluded.
+    trees.showTrees([0]);
+    trees.setShadowPass(true, pick.position);
+    trees.update(renderer, pick, (now += 0.016), true);
+    assert.deepEqual(pick.projectionMatrix.elements, projBefore, `sun ${elevDeg}°: projectionMatrix must not be overwritten`);
+    const gotBox = held(trees, [0], pick, pick, `sun ${elevDeg}°, in box only`);
+    assert.ok((gotBox.byMesh.get("trees-dabs-1")?.size ?? 0) + (gotBox.byMesh.get("trees-dabs-0")?.size ?? 0) > 0, `sun ${elevDeg}°: tree inside ortho box must be drawn`);
+
+    trees.showTrees([1]);
+    trees.setShadowPass(true, pick.position);
+    trees.update(renderer, pick, (now += 0.016), true);
+    assert.deepEqual(pick.projectionMatrix.elements, projBefore, `sun ${elevDeg}°: projectionMatrix must not be overwritten`);
+    const gotPersp = held(trees, [1], pick, pick, `sun ${elevDeg}°, in perspective only`);
+    const perspDraws = [...gotPersp.byMesh.values()].reduce((s, set) => s + set.size, 0);
+    assert.equal(perspDraws, 0, `sun ${elevDeg}°: tree outside ortho box must be excluded`);
+    trees.setShadowPass(false);
+  }
+  trees.dispose();
+});
+
+test("near, middle, far shadow maps and main view in one frame each keep their own indirect offsets, and no two meshes share a BufferGeometry", () => {
+  const trees = make(), renderer = stub();
+  const everyone = Array.from({ length: trees.count }, (_, i) => i);
+  const now = 1.25;
+  const geoms = new Set<THREE.BufferGeometry>();
+  for (const m of trees.object.children as THREE.Mesh[]) {
+    if (!(m.name in PER_LIST)) continue;
+    assert.ok(!geoms.has(m.geometry), `${m.name} shares a BufferGeometry with another mesh`);
+    geoms.add(m.geometry);
+  }
+  const sun = new THREE.Vector3(0.75, 0.35, 0.55).normalize();
+  const mainCam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 2000);
+  mainCam.position.set(-400, 3, 60);
+  mainCam.lookAt(-380, 4, 0);
+  const snapshot = () => new Map((trees.object.children as THREE.Mesh[]).filter((m) => m.name in PER_LIST).map((m) => [m.name, (m.geometry.indirectOffset as number[]).slice()]));
+
+  const savedNear = trees.show.near, savedFar = trees.show.far;
+  const seenOffsets: Map<string, number[]>[] = [];
+  for (const [label, half, focusX] of [["near", 35, -400], ["mid", 120, -100], ["far", 450, 350]] as const) {
+    const map = new THREE.OrthographicCamera(-half, half, half, -half, 1, 900);
+    map.position.set(focusX, 0, 0).addScaledVector(sun, 300);
+    map.lookAt(focusX, 0, 0);
+    const pick = new THREE.PerspectiveCamera(40, 1, 0.5, 1000);
+    pick.position.copy(map.position);
+    pick.lookAt(focusX, 0, 0);
+    pickByBox(pick, map);
+    trees.show.near = trees.show.far = false;
+    trees.setShadowPass(true, pick.position);
+    trees.update(renderer, pick, now, true);
+    seenOffsets.push(snapshot());
+    held(trees, everyone, pick, pick, `shadow ${label}`);
+    trees.show.near = savedNear;
+    trees.show.far = savedFar;
+    trees.setShadowPass(false);
+  }
+  trees.update(renderer, mainCam, now, false);
+  seenOffsets.push(snapshot());
+  held(trees, everyone, mainCam, null, "main view after 3 shadows");
+
+  // Confirm the three disjoint shadow boxes produced distinct mid-tier offset lists (none reused stale data).
+  const midOffsets = seenOffsets.map((m) => (m.get("trees-dabs-1") ?? []).join(","));
+  assert.notEqual(midOffsets[0], midOffsets[2], "near and far shadow boxes should pick different shapes");
+  assert.notEqual(midOffsets[2], midOffsets[3], "main view should not inherit far shadow offsets");
+  trees.dispose();
+});
+
+test("two views in one frame with showTrees changed before the second immediately reflect the new list", () => {
+  const trees = make(), renderer = stub();
+  const everyone = Array.from({ length: trees.count }, (_, i) => i);
+  const groupA = everyone.slice(0, 60), groupB = everyone.slice(180, 240);
+  const cam1 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 2000);
+  cam1.position.set(-600, 3, 80);
+  cam1.lookAt(-600, 4, 0);
+  const cam2 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 2000);
+  cam2.position.set(600, 3, 80);
+  cam2.lookAt(600, 4, 0);
+  const now = 2.5;
+
+  trees.showTrees(groupA);
+  trees.update(renderer, cam1, now);
+  held(trees, groupA, cam1, null, "first view groupA");
+  const drawnA = (trees.object.children as THREE.Mesh[]).filter((m) => m.name in PER_LIST).flatMap((m) => m.geometry.indirectOffset as number[]);
+  assert.ok(drawnA.length > 0);
+
+  // Switch showTrees immediately before the second view at the exact same timestamp.
+  trees.showTrees(groupB);
+  trees.update(renderer, cam2, now);
+  held(trees, groupB, cam2, null, "second view groupB");
+
+  // And switch back to groupA on the same camera cam2 -> nothing should be drawn since groupA is far away.
+  trees.showTrees(groupA);
+  trees.update(renderer, cam2, now);
+  const drawnEmpty = (trees.object.children as THREE.Mesh[]).filter((m) => m.name in PER_LIST).flatMap((m) => m.geometry.indirectOffset as number[]);
+  assert.equal(drawnEmpty.length, 0, "groupA is out of view of cam2 so zero draws should be requested");
+  trees.dispose();
+});
+
+test("real-extent culling ball encloses fitted, leaning, sloped, conifer-sheet, tall-wide, and high-dabScale shapes", () => {
+  const spList = ["Oak", "Douglas fir", "Silver birch"].map((n) => ALL_SPECIES.find((s) => s.name === n)!);
+  const input = [
+    // Tall wide crown corner case: h=20, cr=9 -> old ball 12.2 m misses corner at ~13.45 m.
+    { x: 0, y: 0, z: 0, species: 0, height: 20, crownRadius: 9, crownBase: 3, trunkRadius: 0.45 },
+    // Strongly stretched fitted tree with steep slope.
+    { x: 40, y: 0, z: 0, species: 0, height: 14, crownRadius: 6.5, crownBase: 5.5, trunkRadius: 0.3, stand: { slopeX: -0.65, slopeZ: 0 } },
+    // Conifer with bough sheets on a slope.
+    { x: 80, y: 0, z: 0, species: 1, height: 22, crownRadius: 4.5, crownBase: 2.5, trunkRadius: 0.35, stand: { slopeX: -0.55, slopeZ: 0.1 } },
+    // Slender sloped birch.
+    { x: 120, y: 0, z: 0, species: 2, height: 16, crownRadius: 4.8, crownBase: 4.0, trunkRadius: 0.2, stand: { slopeX: -0.6, slopeZ: 0 } },
+  ];
+  const trees = createTrees({ species: spList, trees: input, look: "painterly", variants: { perSpecies: 1, buckets: 1, lean: 20 } });
+  const V = trees.plan.variants.length;
+  const meshes = trees.object.children as THREE.Mesh[];
+  const srcOf = (name: string) => {
+    const m = meshes.find((c) => c.name === name);
+    if (!m?.geometry) return null;
+    const attrs = new Map(Object.entries(m.geometry.attributes));
+    const idx = m.geometry.index?.array;
+    const rng = Array.from({ length: V }, () => ({ firstIndex: 0, indexCount: 0, baseVertex: 0 }));
+    const ind = m.geometry.getIndirect()?.array;
+    const list = PER_LIST[name];
+    if (ind && list !== undefined) {
+      for (let k = 0; k < V; k++) {
+        const o = (list * V + k) * 5;
+        rng[k] = { indexCount: ind[o], firstIndex: ind[o + 2], baseVertex: ind[o + 3] };
+      }
+    }
+    return { pieces: { attributes: {}, index: new Uint32Array(0), ranges: rng }, attributes: attrs, index: idx };
+  };
+  const dabs = ["trees-dabs-0", "trees-dabs-1"].map(srcOf).filter((x): x is NonNullable<typeof x> => !!x);
+  const sheets = ["trees-sheets-0", "trees-sheets-1"].map(srcOf).filter((x): x is NonNullable<typeof x> => !!x);
+  const wood = ["trees-wood-0-depth0", "trees-wood-1", "trees-foot-close", "trees-foot-far"].map(srcOf).filter((x): x is NonNullable<typeof x> => !!x);
+  const vBounds = trees.grown.map((g, v) => computeVariantCullBounds(g, v, { dabs, sheets, wood, painterly: true }));
+
+  for (const dabScale of [1.0, 1.4, 2.0]) {
+    for (let i = 0; i < trees.plan.placements.length; i++) {
+      const p = trees.plan.placements[i], g = trees.grown[p.variant].size, b = vBounds[p.variant];
+      const sp = treeCullSphere({ x: p.x, y: p.y, z: p.z, yaw: p.yaw, ...p.size, leanX: p.leanX, leanZ: p.leanZ, mirror: p.mirror, isStump: false }, g, b, dabScale);
+      const across = p.size.crownRadius / Math.max(g.crownRadius, 1e-4);
+      const trunkUp = p.size.crownBase / Math.max(g.crownBase, 0.01);
+      const crownUp = (p.size.height - p.size.crownBase) / Math.max(g.height - g.crownBase, 0.01);
+      const fitSize = 0.5 * (across + crownUp);
+      const yawC = Math.cos(p.yaw), yawS = Math.sin(p.yaw);
+      const toWorld = (px: number, py: number, pz: number): [number, number, number] => {
+        const y = py < 0 ? py * Math.max(trunkUp, 0.75) : py < g.crownBase ? py * trunkUp : p.size.crownBase + (py - g.crownBase) * crownUp;
+        const ly = leanBendAt(y, p.size.crownBase, p.size.height, false);
+        const lx = px * p.mirror * across + p.leanX * ly;
+        const lz = pz * across + p.leanZ * ly;
+        return [p.x + lx * yawC + lz * yawS, p.y + y, p.z + lz * yawC - lx * yawS];
+      };
+      // Check every vertex across near/mid dabs, sheets, and wood.
+      for (const name of ["trees-dabs-0", "trees-dabs-1", "trees-sheets-0", "trees-sheets-1", "trees-wood-0-depth0", "trees-wood-1"]) {
+        const m = meshes.find((c) => c.name === name);
+        const pos = m?.geometry?.getAttribute("position");
+        const limb = m?.geometry?.getAttribute("aLimb");
+        const dab = m?.geometry?.getAttribute("aDab");
+        const rad = m?.geometry?.getAttribute("aRadial");
+        if (!pos || !limb) continue;
+        const isDab = name.includes("dab");
+        const isWood = name.includes("wood");
+        for (let k = 0; k < pos.count; k++) {
+          if (Math.round(limb.getW(k)) !== p.variant) continue;
+          let px = pos.getX(k), py = pos.getY(k), pz = pos.getZ(k);
+          if (isWood && rad) {
+            const r = rad.getW(k);
+            px += rad.getX(k) * r;
+            py += rad.getY(k) * r;
+            pz += rad.getZ(k) * r;
+          }
+          const [wx, wy, wz] = toWorld(px, py, pz);
+          const pad = isDab && dab ? dab.getZ(k) * dabScale * fitSize * 1.13 : 0;
+          const dist = Math.hypot(wx - sp.x, wy - sp.y, wz - sp.z) + pad;
+          assert.ok(dist <= sp.radius + 1e-3, `dabScale=${dabScale} tree=${i} (${spList[trees.plan.variants[p.variant].species].name}) ${name}: vertex at ${dist.toFixed(3)} m exceeds sphere ${sp.radius.toFixed(3)} m`);
+        }
+      }
+    }
+  }
+
+  // Grazing shadow test on the tall wide oak (h=20, cr=9, old ball 12.2 m): place a plane just outside the old ball
+  // while still catching the crown's upper corner (~13.45 m from (0, 10, 0)).
+  trees.showTrees([0]);
+  trees.style.dabScale = 1.0;
+  const renderer = stub();
+  const p0 = trees.plan.placements[0];
+  const oldR = Math.max(p0.size.height * 0.55, p0.size.crownRadius) + p0.size.height * 0.06;
+  const newSp = treeCullSphere({ x: p0.x, y: p0.y, z: p0.z, yaw: p0.yaw, ...p0.size, leanX: p0.leanX, leanZ: p0.leanZ, mirror: p0.mirror, isStump: false }, trees.grown[p0.variant].size, vBounds[p0.variant], 1.0);
+  assert.ok(newSp.radius > oldR, `new radius ${newSp.radius.toFixed(2)} m should cover beyond old ${oldR.toFixed(2)} m`);
+  for (const elevDeg of [8, 22]) {
+    const sunDir = new THREE.Vector3(Math.cos(THREE.MathUtils.degToRad(elevDeg)), Math.sin(THREE.MathUtils.degToRad(elevDeg)), 0).normalize();
+    // Side-shifted orthographic box whose left edge lies between oldR and newSp.radius from the tree centre.
+    const gap = Math.min(oldR + 0.5, 0.5 * (oldR + newSp.radius));
+    const half = 40;
+    const map = new THREE.OrthographicCamera(-half, half, half, -half, 1, 200);
+    map.position.set(p0.x, p0.y + p0.size.height * 0.5, p0.z + half + gap).addScaledVector(sunDir, 80);
+    map.lookAt(p0.x, p0.y + p0.size.height * 0.5, p0.z + half + gap);
+    const pick = new THREE.PerspectiveCamera(45, 1, 0.5, 400);
+    pick.position.copy(map.position);
+    pick.lookAt(p0.x, p0.y + p0.size.height * 0.5, p0.z + half + gap);
+    pickByBox(pick, map, 0, 0);
+    trees.setShadowPass(true, pick.position);
+    trees.update(renderer, pick, 0.5 + elevDeg * 0.01, true);
+    const got = held(trees, [0], pick, pick, `grazing sun ${elevDeg}°`);
+    assert.ok((got.byMesh.get("trees-dabs-1")?.size ?? 0) > 0, `grazing sun ${elevDeg}°: tall wide crown corner must remain included`);
+    trees.setShadowPass(false);
+  }
   trees.dispose();
 });

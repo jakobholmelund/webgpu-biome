@@ -67,6 +67,7 @@ import {
   unpackCookedTrees,
   variantShapeKeyOf,
 } from "./cooked.ts";
+import { type VariantCullBounds, computeVariantCullBounds, treeCullSphere } from "./cullBounds.ts";
 import { type ReachPass, type ReachTree, type ShapeDraws, shapeDraws, shapesInReach } from "./inReach.ts";
 import { BOUGH_HANDOFF, INSTANCED_HANDOFF, INSTANCED_NEIGHBOUR, type FixedCards, LEAN_THIN, type Pieces, SPRAY_FOOT, TIER_SHAPES, type TierShape, WOOD_BANDS, aloneAt, cardPieces, dabPieces, joinPieces, sheetPieces, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { PAINTED_LEAF_SHARE, clearPaintedMarksCache, loadPaintedMarks } from "./paintedMarks.ts";
@@ -2786,10 +2787,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const packedRigs = cookedGeom?.packedRigs ?? boneRigs.map((rig, i) => packVariantBoneRig(rig, grown[i], isPalm[i], species[plan.variants[i].species].architecture));
   if (!cookedGeom) yield;
   const totalRigVec4s = packedRigs.reduce((acc, p) => acc + p.length / 4, 0);
-  // Extra directory row (V1 * 5) only for scenes with physical foliage. Rigs follow the directory.
+  // Extra directory row (V1 * 5) only for scenes with physical foliage.
   // Then one of the slope each variant is grown for, where any is (`slopeOf`: its ground's rise along its x and z).
+  // Then two rows of variant-space culling bounds (`cullBounds.ts`), followed by the bone rigs.
   const slopeAt = V1 * (closeFoliage ? 6 : 5), sloping = grown.some((g) => g.cambium?.slope);
-  let rigVec4Cursor = slopeAt + (sloping ? V1 : 0);
+  const boundsAt = slopeAt + (sloping ? V1 : 0);
+  let rigVec4Cursor = boundsAt + V1 * 2;
   const variantData = new Float32Array((rigVec4Cursor + totalRigVec4s) * 4);
   plan.variants.forEach((v, i) => {
     const g = grown[i].size;
@@ -3110,6 +3113,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const uBonesAt = uniform(TREE_BONE_OFFSET, "uint");
   const uFarAt = uniform(cap * TOTAL_LISTS, "uint");
   const uCloseAt = uniform(V1 * 5, "uint");
+  const uBoundsAt = uniform(boundsAt, "uint");
+  const uBoundsAt2 = uniform(boundsAt + V1, "uint");
   const treeFrameAttr = new THREE.StorageBufferAttribute(new Float32Array(TREE_FRAME_TOTAL * 4), 4);
   const treeFrameW = storage(treeFrameAttr, "vec4", TREE_FRAME_TOTAL);
   const treeFrameR = storage(treeFrameAttr, "vec4", TREE_FRAME_TOTAL).toReadOnly();
@@ -3208,6 +3213,23 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     variantData.set([radius, minY, maxY, range], (V1 * 5 + v) * 4);
     dabArgs.array.set([r.indexCount - cardIndexCount, 0, r.firstIndex + cardIndexCount, r.baseVertex, 0], (TIERS * V + v) * 5);
   });
+  const variantCullBounds: VariantCullBounds[] = (() => {
+    const srcOf = (set: Pieces) => {
+      const drawn = joinedDrawn.get(set);
+      return drawn ? { pieces: set, attributes: new Map(drawn.attributes), index: drawn.index.array } : { pieces: set };
+    };
+    const dabs = [dabSets[0], dabSets[1]].filter(Boolean).map(srcOf);
+    const sheets = [sheetSets[0], sheetSets[1]].filter(Boolean).map(srcOf);
+    const fronds = frondSets.map(srcOf);
+    const wood = [woodSets[0], woodSets[1], nearWood.footClose, nearWood.footFar].filter(Boolean).map(srcOf);
+    const painterly = look === "painterly";
+    return Array.from({ length: V }, (_, v) => {
+      const b = computeVariantCullBounds(grown[v], v, { dabs, sheets, fronds, wood, painterly });
+      variantData.set([b.cx, b.cz, b.rXZ, b.dabPad], (boundsAt + v) * 4);
+      variantData.set([b.minY, b.maxY, b.rSph, 0], (boundsAt + V1 + v) * 4);
+      return b;
+    });
+  })();
   const woodArgs = makeArgs(woodSets, WOOD_LISTS);
   // (With the photographs' bark past the near tier, a far tree keeps its trunk and limbs, in place of a stroke.)
   const farWood = options.midBark && setup.useCambiumTwigs && indicesOf(woodSets[1]) > 0
@@ -3388,13 +3410,38 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     for (let i = 0; i < N; i++) {
       const tb = i * TREE_ROWS * 4;
       const h = treeData[tb + 4];
-      const cr = treeData[tb + 6];
       const v = Math.round(treeData[tb + 15]);
-      cx[i] = treeData[tb];
-      cy[i] = treeData[tb + 1] + h * 0.5;
-      cz[i] = treeData[tb + 2];
-      radius[i] = Math.max(h * 0.55, cr) + h * 0.06;
-      const gH = grown[v]?.size.height ?? h;
+      const g = grown[v];
+      if (g) {
+        const s = treeCullSphere(
+          {
+            x: treeData[tb],
+            y: treeData[tb + 1],
+            z: treeData[tb + 2],
+            yaw: treeData[tb + 3],
+            height: h,
+            crownBase: treeData[tb + 5],
+            crownRadius: treeData[tb + 6],
+            leanX: treeData[tb + 12],
+            leanZ: treeData[tb + 13],
+            mirror: treeData[tb + 14],
+            isStump: treeData[tb + 22] > 0.5 && treeData[tb + 22] < 1.5,
+          },
+          g.size,
+          variantCullBounds[v],
+          style.dabScale,
+        );
+        cx[i] = s.x;
+        cy[i] = s.y;
+        cz[i] = s.z;
+        radius[i] = s.radius;
+      } else {
+        cx[i] = treeData[tb];
+        cy[i] = treeData[tb + 1] + h * 0.5;
+        cz[i] = treeData[tb + 2];
+        radius[i] = Math.max(h * 0.55, treeData[tb + 6]) + h * 0.06;
+      }
+      const gH = g?.size.height ?? h;
       heightScale[i] = h / Math.max(gH, 0.5);
     }
     return { cx, cy, cz, radius, heightScale, shown: shownData };
@@ -3679,6 +3726,21 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return { trunkUp, crownUp, y };
   };
 
+  /** C1 gravitropic J-curve vertical weighting (regular & stump modes), shared by `cull` and `leanBendNode`. */
+  const leanBendOf = (y: Float, crownBase: Float, height: Float, stumpMode: Float): Float => {
+    const b = max(crownBase, float(0.05));
+    const quad = select(y.lessThanEqual(0), y, y.sub(y.mul(y).mul((1 - LEAN_CROWN_SLOPE) * 0.5).div(b)));
+    const lin = b.mul((1 - LEAN_CROWN_SLOPE) * 0.5).add(y.mul(LEAN_CROWN_SLOPE));
+    const regular = select(y.lessThan(b), quad, lin);
+    const yHold = max(float(RAILE_BH), crownBase);
+    const ySub = max(y.sub(yHold), float(0));
+    const bSub = max(height.sub(yHold).mul(0.5), float(0.25));
+    const stumpQuad = ySub.mul(ySub).mul(LEAN_CROWN_SLOPE * 0.5).div(bSub);
+    const stumpLin = ySub.sub(bSub.mul(0.5)).mul(LEAN_CROWN_SLOPE);
+    const stumpBend = select(y.lessThanEqual(yHold), float(0), select(ySub.lessThan(bSub), stumpQuad, stumpLin));
+    return select(stumpMode.greaterThan(0.5).and(stumpMode.lessThan(1.5)), stumpBend, regular);
+  };
+
   const cull = Fn(() => {
     const id = instanceIndex;
     If(id.lessThan(uActiveCount), () => {
@@ -3691,12 +3753,39 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const r0 = treesR.element(id.mul(TREE_ROWS));
       const r1 = treesR.element(id.mul(TREE_ROWS).add(1));
       const r3 = treesR.element(id.mul(TREE_ROWS).add(3));
-      const v = uint(r3.w);
-      // (A sphere round the whole tree, foot to top and crown wide, leant as far as it may.)
-      const centre = vec3(r0.x, r0.y.add(r1.x.mul(0.5)), r0.z);
-      const radius = max(r1.x.mul(0.55), r1.z).add(r1.x.mul(0.06));
-      // (A tree `showTrees` leaves out is on no list, as one out of view.)
       const r5 = treesR.element(id.mul(TREE_ROWS).add(5));
+      const v = uint(r3.w);
+      const vrow0 = variantsR.element(v.mul(3)).toConst();
+      // (Real-extent sphere matching `cullBounds.ts`: piecewise height fit, J-curve lean, yaw, dab scale, and wind margin.)
+      const cbA = variantsR.element(uBoundsAt.add(v)).toConst();
+      const cbB = variantsR.element(uBoundsAt2.add(v)).toConst();
+      const acrossFit = r1.z.div(max(vrow0.z, float(1e-4)));
+      const fitC = heightFit(r1, vrow0);
+      const yLo = fitC.y(cbB.x).toConst();
+      const yHi = fitC.y(cbB.y).toConst();
+      const cyF = yLo.add(yHi).mul(0.5).toConst();
+      const halfY = yHi.sub(yLo).mul(0.5).toConst();
+      const lyMid = leanBendOf(cyF, r1.y, r1.x, r5.z).toConst();
+      const lyLo = leanBendOf(yLo, r1.y, r1.x, r5.z);
+      const lyHi = leanBendOf(yHi, r1.y, r1.x, r5.z);
+      const qx = cbA.x.mul(r3.z).mul(acrossFit).add(r3.x.mul(lyMid));
+      const qz = cbA.y.mul(acrossFit).add(r3.y.mul(lyMid));
+      const yc = cos(r0.w);
+      const ys = sin(r0.w);
+      const centre = vec3(r0.x.add(qx.mul(yc).add(qz.mul(ys))), r0.y.add(cyF), r0.z.add(qz.mul(yc).sub(qx.mul(ys))));
+      const leanSpread = length(r3.xy).mul(max(abs(lyHi.sub(lyMid)), abs(lyLo.sub(lyMid))));
+      const fitSize = acrossFit.add(fitC.crownUp).mul(0.5);
+      const ds = max(uStyle2.x, float(1));
+      const dabExtraXZ = max(float(0), ds.mul(fitSize).sub(acrossFit)).mul(cbA.w);
+      const dabExtraY = max(float(0), ds.mul(fitSize).sub(fitC.crownUp)).mul(cbA.w);
+      const rXZ = cbA.z.mul(acrossFit).add(dabExtraXZ).add(leanSpread);
+      const rY = halfY.add(dabExtraY);
+      const cylR = sqrt(rXZ.mul(rXZ).add(rY.mul(rY)));
+      const maxScale = max(max(acrossFit, fitC.crownUp), max(fitC.trunkUp, float(0.75)));
+      const cyErr = abs(fitC.y(cbB.x.add(cbB.y).mul(0.5)).sub(cyF));
+      const sphR = cbB.z.mul(maxScale).add(max(float(0), ds.mul(fitSize).sub(maxScale)).mul(cbA.w)).add(cyErr).add(leanSpread);
+      const radius = min(cylR, sphR).add(r1.x.mul(0.06));
+      // (A tree `showTrees` leaves out is on no list, as one out of view.)
       const seen = select(r5.y.lessThan(1.5), float(0), float(1)).toVar();
       for (let p = 0; p < 6; p++) {
         const plane = uPlanes.element(p) as unknown as Vec4;
@@ -3795,7 +3884,6 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
           // Hoist per-tree wind gust, height-profile shelter, and ambient phase bin.
           const h = r1.x;
-          const vrow0 = variantsR.element(v.mul(3));
           const stiff = speciesR.element(sp.mul(SPECIES_ROWS).add(2)).w;
           const palm = min(speciesR.element(sp.mul(SPECIES_ROWS).add(7)).w, float(1));
           const speed = max(uWind.z, float(0));
@@ -4419,19 +4507,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const barkTone = (T: TreeRows): Float => float(0.9).add(T.r2.w.mul(0.2));
 
   /** C1 gravitropic J-curve vertical weighting using only `T.r1.y` (`crownBase`) and `T.r3.xy` (zero extra buffer bindings). */
-  const leanBendNode = (T: TreeRows, y: Float): Float => {
-    const b = max(T.r1.y, float(0.05));
-    const quad = select(y.lessThanEqual(0), y, y.sub(y.mul(y).mul((1 - LEAN_CROWN_SLOPE) * 0.5).div(b)));
-    const lin = b.mul((1 - LEAN_CROWN_SLOPE) * 0.5).add(y.mul(LEAN_CROWN_SLOPE));
-    const regular = select(y.lessThan(b), quad, lin);
-    const yHold = max(float(RAILE_BH), T.r1.y);
-    const ySub = max(y.sub(yHold), float(0));
-    const bSub = max(T.r1.x.sub(yHold).mul(0.5), float(0.25));
-    const stumpQuad = ySub.mul(ySub).mul(LEAN_CROWN_SLOPE * 0.5).div(bSub);
-    const stumpLin = ySub.sub(bSub.mul(0.5)).mul(LEAN_CROWN_SLOPE);
-    const stumpBend = select(y.lessThanEqual(yHold), float(0), select(ySub.lessThan(bSub), stumpQuad, stumpLin));
-    return select(T.r5.z.greaterThan(0.5).and(T.r5.z.lessThan(1.5)), stumpBend, regular);
-  };
+  const leanBendNode = (T: TreeRows, y: Float): Float => leanBendOf(y, T.r1.y, T.r1.x, T.r5.z);
   const leanCrownNode = (T: TreeRows, y: Float): Float => {
     const b = max(T.r1.y, float(0.05));
     const reg = b.mul((1 - LEAN_CROWN_SLOPE) * 0.5).add(y.mul(LEAN_CROWN_SLOPE));
@@ -10801,16 +10877,35 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   });
   const everyList = new Uint32Array(V).fill(0xffffffff);
   let reachStale = true;
+  let lastDabScale = style.dabScale;
   const readForReach = (i: number, into: ReachTree): boolean => {
     if (!shownData[i]) return false;
     const r = i * TREE_ROWS * 4, height = treeData[r + 4], crownBase = treeData[r + 5], crownRadius = treeData[r + 6], trunkRadius = treeData[r + 7];
     const v = treeData[r + 15], own = v * 12, wasTall = variantData[own], wasBase = variantData[own + 1], wasWide = variantData[own + 2];
     const across = Math.max(Math.min(height, crownRadius * 3.6), crownRadius * 2.4), palm = speciesData[(plan.variants[v].species * SPECIES_ROWS + 7) * 4 + 3] > 0.5;
+    const s = treeCullSphere(
+      {
+        x: treeData[r],
+        y: treeData[r + 1],
+        z: treeData[r + 2],
+        yaw: treeData[r + 3],
+        height,
+        crownBase,
+        crownRadius,
+        leanX: treeData[r + 12],
+        leanZ: treeData[r + 13],
+        mirror: treeData[r + 14],
+        isStump: treeData[r + 22] > 0.5 && treeData[r + 22] < 1.5,
+      },
+      { height: wasTall, crownBase: wasBase, crownRadius: wasWide },
+      variantCullBounds[v],
+      style.dabScale,
+    );
     into.shape = v;
-    into.x = treeData[r];
-    into.y = treeData[r + 1] + height * 0.5;
-    into.z = treeData[r + 2];
-    into.radius = Math.max(height * 0.55, crownRadius) + height * 0.06;
+    into.x = s.x;
+    into.y = s.y;
+    into.z = s.z;
+    into.radius = s.radius;
     into.size = palm ? Math.min(height, Math.max(crownRadius * 2, height - crownBase) * 2) : across;
     into.wood = (trunkRadius / variantData[own + 3]) * 2;
     into.thin = into.wood * LEAN_THIN * Math.max(Math.min(wasTall, wasWide * 3.6), wasWide * 2.4);
@@ -10820,7 +10915,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const trunkUp = crownBase / Math.max(wasBase, 0.01), crownUp = (height - crownBase) / Math.max(wasTall - wasBase, 0.01);
       const up = (h: number) => (h < 0 ? h * Math.max(trunkUp, 0.75) : h < wasBase ? h * trunkUp : crownBase + (h - wasBase) * crownUp);
       const low = up(lowest), high = up(highest), out = wide * (crownRadius / wasWide) + Math.hypot(treeData[r + 12], treeData[r + 13]) * Math.max(Math.abs(low), Math.abs(high));
-      if (within > 0) into.closeWithin = within + 0.01 + Math.hypot(out, Math.max(Math.abs(low - height * 0.5), Math.abs(high - height * 0.5)));
+      if (within > 0) into.closeWithin = within + 0.01 + Math.hypot(out + Math.hypot(s.qx, s.qz), Math.max(Math.abs(low - s.cyF), Math.abs(high - s.cyF)));
     }
     return true;
   };
@@ -10830,6 +10925,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   };
   /** Leaves out of each mesh the draws of shapes with no tree on its list in the pass about to be culled: read from that pass's own uniforms. */
   const keepShapesInReach = () => {
+    if (style.dabScale !== lastDabScale) {
+      lastDabScale = style.dabScale;
+      reachStale = true;
+    }
     if (reachStale) {
       reach.setTrees(activeN, readForReach);
       reachStale = false;
@@ -10857,7 +10956,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   };
 
   const variantRows = variantsBySpecies(plan.variants);
-  const variantStrides = slopeAt + (sloping ? V1 : 0);
+  const variantStrides = boundsAt + V1 * 2;
   let shapeKeyList: string[] | null = null;
   const shapeKeys = () => (shapeKeyList ??= plan.variants.map((v) => shapeKeyOf(options, v)));
   let shapeByKey: Map<string, number> | null = null;
@@ -10933,10 +11032,28 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const flags = (movedOwnRoots[i] && !unpackedRoots.treesWithRoots.has(i) ? 1 : 0) + 2;
         writeTreeRows(treeData, i, p, flags, raile !== null ? 1 : at > 0 ? 2 : 0, raile ?? 0, at);
 
-        slotBounds.cx[i] = p.x;
-        slotBounds.cy[i] = p.y + p.size.height * 0.5;
-        slotBounds.cz[i] = p.z;
-        slotBounds.radius[i] = Math.max(p.size.height * 0.55, p.size.crownRadius) + p.size.height * 0.06;
+        const sb = treeCullSphere(
+          {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            yaw: p.yaw,
+            height: p.size.height,
+            crownBase: p.size.crownBase,
+            crownRadius: p.size.crownRadius,
+            leanX: p.leanX,
+            leanZ: p.leanZ,
+            mirror: p.mirror,
+            isStump: raile !== null,
+          },
+          grown[p.variant].size,
+          variantCullBounds[p.variant],
+          style.dabScale,
+        );
+        slotBounds.cx[i] = sb.x;
+        slotBounds.cy[i] = sb.y;
+        slotBounds.cz[i] = sb.z;
+        slotBounds.radius[i] = sb.radius;
         const gH = grown[p.variant]?.size.height ?? p.size.height;
         slotBounds.heightScale[i] = p.size.height / Math.max(gH, 0.5);
       }
