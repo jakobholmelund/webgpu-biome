@@ -3,6 +3,7 @@
 import { TILE } from "./hidden.ts";
 import { DOMES_FORM } from "../forms/domes.ts";
 import { CLOUD_LIGHT_WGSL, type CloudForm } from "../forms/form.ts";
+import { EXTRA_LONG } from "../forms/kind.ts";
 import { TOWERS_FORM } from "../forms/towers.ts";
 import { clamp01, clampRange } from "../num.ts";
 
@@ -43,10 +44,14 @@ fn sunFace(rd: vec3<f32>, dotWide: f32) -> vec3<f32> {
 fn sunGlow(rd: vec3<f32>) -> vec3<f32> { return sunGlare(rd, 0.0, pow(clamp(dot(rd, uni.u[7].xyz), 1e-4, 1.0), 480.0) * 0.18); }
 `;
 
+/** What of the sun's face is seen through so much open sky: droplets spread it long before they hold its light back. extra.e[9].y: 1 where sheets of them lie before it, 0 on a fair day. */
+export const SUN_THROUGH_WGSL = /* wgsl */ `fn sunThrough(open: f32) -> f32 { return open * mix(1.0, smoothstep(0.12, 0.7, open), extra.e[9].y); }
+`;
+
 /** What everything that sends a ray through the clouds stands on: the sky's numbers and maps, the droplets, and the cloud itself. */
 export const rayHeadWgsl = (form: CloudForm) => /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
-struct ExtraUniforms { e: array<vec4<f32>, 20>, };
+struct ExtraUniforms { e: array<vec4<f32>, ${form.base ? EXTRA_LONG : 20}>, };
 
 @group(0) @binding(0) var<uniform> uni: Uniforms;
 @group(0) @binding(1) var<uniform> extra: ExtraUniforms;
@@ -59,7 +64,10 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(8) var beerShadowTex: texture_2d<f32>;
 @group(0) @binding(9) var linWrapSampler: sampler;
 @group(0) @binding(10) var linClampSampler: sampler;
-@group(0) @binding(11) var skyViewSampler: sampler;
+@group(0) @binding(11) var skyViewSampler: sampler;${form.spans ? `
+@group(0) @binding(15) var heapTex: texture_3d<f32>;
+@group(0) @binding(16) var anvilTex: texture_2d<f32>;
+@group(0) @binding(17) var stormWayTex: texture_3d<f32>;` : ""}
 
 const PI: f32 = 3.14159265359;
 const R_EARTH: f32 = 6371000.0;
@@ -165,8 +173,11 @@ fn fsMain(in: VSOut) -> Found {
   let skyCol = max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(skyRd), 0.0).rgb, vec3<f32>(0.0));
   let sunDisc = sunGlow(rd);
 
-  if (rd.y <= 0.012) {
-    return Found(vec4<f32>(skyCol + sunDisc, 1.0), vec2<f32>(60.0, 0.0));
+${form.grey ? `  let shadedAir = airUnder(skyCol, textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(vec3<f32>(0.0, 1.0, 0.0)), 0.0).rgb,
+    solarSpectrum * sunIllum * textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + 0.05, max(sunDir.y, 0.01)), 0.0).rgb, 0.0, rd);
+  let shutOff = ${form.grey};
+` : ""}  if (rd.y <= ${form.fades?.[0] ?? "0.012"}) {
+    return Found(${form.grey ? "vec4<f32>(mix(skyCol + sunDisc, shadedAir, shutOff), 1.0 - shutOff)" : "vec4<f32>(skyCol + sunDisc, 1.0)"}, vec2<f32>(60.0, 0.0));
   }
 
 ${hides ? `  if (extra.e[16].w > 0.5 && textureLoad(hiddenTex, vec2<i32>(fullPix) / ${TILE}, 0).r > 0.5) {
@@ -178,10 +189,10 @@ ${hides ? `  if (extra.e[16].w > 0.5 && textureLoad(hiddenTex, vec2<i32>(fullPix
   }
 ` : ""}  let obsAltM = extra.e[13].w;
   let ro = vec3<f32>(0.0, R_EARTH + obsAltM, 0.0);
-  let hitBot = intersectShell(ro, rd, R_EARTH + CLOUD_BOT);
+  let hitBot = intersectShell(ro, rd, R_EARTH + ${form.base ?? "CLOUD_BOT"});
   let hitTop = intersectShell(ro, rd, R_EARTH + ${form.top});
   let tStart = max(0.0, hitBot.y);
-  let tEnd = min(68000.0, max(tStart + 1.0, hitTop.y));
+${form.spans ? "  let storms = stormSpan(obsAltM, rd);\n  let tEnd = min(68000.0, max(tStart + 1.0, max(hitTop.y, storms.y)));" : "  let tEnd = min(68000.0, max(tStart + 1.0, hitTop.y));"}
 
   let maxSteps = clamp(i32(uni.u[14].w), 28, 128);
   let zenithFine = mix(38.0, 22.0, smoothstep(0.30, 0.80, abs(rd.y)));
@@ -207,17 +218,22 @@ ${hides ? `  if (extra.e[16].w > 0.5 && textureLoad(hiddenTex, vec2<i32>(fullPix
 ${form.walk}
   }
 
-  let avgDist = select(tStart, weightedDist / max(weightSum, 1e-4), weightSum > 1e-4);
-  let horizVis = smoothstep(0.012, 0.068, rd.y);
-  let effTrans = mix(1.0, transmittance, horizVis);
-  let aerialTrans = exp(-avgDist * ${form.haze});
-  let cloudLit = mix(skyCol * (1.0 - effTrans), accumLight * horizVis, aerialTrans);
+${form.grey ? "  accumLight = slate(accumLight, shutOff, sunDir.y);\n" : ""}  let avgDist = select(tStart, weightedDist / max(weightSum, 1e-4), weightSum > 1e-4);
+  let horizVis = smoothstep(${form.fades?.join(", ") ?? "0.012, 0.068"}, rd.y)${form.grey ? ` * mix(1.0, smoothstep(46000.0, 24000.0, tStart), ${form.grey})` : ""};
+${form.grey ? `  // (Nor does one see through it far off: what the walk has left open there is the same air.)
+  let leaks = transmittance * shutOff * smoothstep(6000.0, 18000.0, tStart);
+` : ""}  ${form.rains ? "var" : "let"} effTrans = mix(${form.grey ? "1.0 - shutOff" : "1.0"}, transmittance${form.grey ? " - leaks" : ""}, horizVis);
+  let aerialTrans = exp(-avgDist * ${form.haze}${form.grey ? ` * (1.0 + 1.5 * ${form.grey})` : ""});
+  ${form.rains ? "var" : "let"} cloudLit = mix(${form.grey ? "shadedAir" : "skyCol"} * (1.0 - effTrans), accumLight * horizVis${form.grey ? " + shadedAir * (shutOff * (1.0 - horizVis) + leaks * horizVis)" : ""}, aerialTrans);
 
-${form.veil}
+${form.rains ? `  let wet = rainOf(rd, obsAltM, tStart, jitter);
+  cloudLit = mix(cloudLit, shadedAir * 0.95, wet);
+  effTrans *= 1.0 - wet;
+` : ""}${form.veil}
 
   let finalHdr = (skyCol * effTrans + sunDisc * effTrans + cloudLit) * cirrusTrans + cirrusHdr;
   let solid = weightSum > 0.03;
-  return Found(vec4<f32>(max(finalHdr, vec3<f32>(0.0)), effTrans * cirrusTrans), vec2<f32>(select(9.2 / max(rd.y, 0.03), avgDist * 0.001, solid), select(0.0, 1.0, solid)));
+  return Found(vec4<f32>(max(finalHdr, vec3<f32>(0.0)), effTrans * cirrusTrans), ${form.sheets ? "select(vec2<f32>(select(9.2 / max(rd.y, 0.03), avgDist * 0.001, solid), select(0.0, 1.0, solid)), vec2<f32>(midFar * 0.001, 1.0), !solid && midSeen > 0.12)" : "vec2<f32>(select(9.2 / max(rd.y, 0.03), avgDist * 0.001, solid), select(0.0, 1.0, solid))"});
 }
 `;
 
@@ -259,7 +275,7 @@ fn ycocgToRgb(yc: vec3<f32>) -> vec3<f32> {
   return max(vec3<f32>(tmp + yc.y, yc.x + yc.z, tmp - yc.y), vec3<f32>(0.0));
 }
 
-/** history: what the next frame builds on, and age: of how many rays of its own a dot is made. picture: what is seen, with the sun's face put in where the clouds leave it. */
+${hides ? "// (A ray ends where 0.025 of what is behind still comes through: that is as good as nothing, but not of the sun's face.)\n" : ""}${hides ? SUN_THROUGH_WGSL : ""}/** history: what the next frame builds on, and age: of how many rays of its own a dot is made. picture: what is seen, with the sun's face put in where the clouds leave it. */
 struct Out { @location(0) history: vec4<f32>, @location(1) picture: vec4<f32>, @location(2) age: f32, };
 struct Gathered { sky: vec4<f32>, age: f32 };
 
@@ -271,7 +287,7 @@ fn fsMain(in: VSOut) -> Out {
   let got = gathered(vec2<i32>(floor(in.pos.xy)), rd);
   let grain = fract(52.9829189 * fract(dot(uv + 5.588238 * f32(u32(extra.e[1].z) % 64u), vec2<f32>(0.06711056, 0.00583715))));
   let held = vec4<f32>(half(got.sky.r, grain), half(got.sky.g, grain), half(got.sky.b, grain), half(got.sky.a, grain));
-  return Out(held, vec4<f32>(got.sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * got.sky.a, got.sky.a), got.age);
+  return Out(held, vec4<f32>(got.sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * ${hides ? "sunThrough(max(got.sky.a - 0.025, 0.0) / 0.975)" : "got.sky.a"}, got.sky.a), got.age);
 }
 
 /**
@@ -355,7 +371,7 @@ ${hides ? `  let begun = Gathered(start(px, tile, most, turn, own), select(0.25,
   let begun = Gathered(fresh, select(0.25, 1.0, own));
 `}  if (uni.u[3].w > 0.5) { return begun; }${hides ? `
   // Well under the horizon there is only air, which has no grain.
-  if (rd.y < 0.012 - 12.0 * uni.u[1].w / size.y) { return begun; }` : ""}
+  if (rd.y < 0.002 - 12.0 * uni.u[1].w / size.y) { return begun; }` : ""}
 
   var m1 = vec3<f32>(0.0);
   var m2 = vec3<f32>(0.0);

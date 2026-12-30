@@ -7,8 +7,7 @@ import {
 import type { SkyAir } from "../air/air.ts";
 import { ATMOS_CONSTANTS } from "../air/constants.ts";
 import { transmittanceLutUv } from "../air/luts.ts";
-import { LAND_BACK } from "../forms/domes.ts";
-import { LEAST_BLUE, SKY_HDR_GAIN } from "./measure.ts";
+import { SKY_HDR_GAIN } from "./measure.ts";
 
 type Vec3 = THREE.Node<"vec3">;
 type Num = THREE.Node<"float">;
@@ -24,13 +23,17 @@ export interface BackgroundNeeds {
   /** The sun that comes through the clouds, as the map has it; and how far beyond the map's edge a place is, 0 to 1. */
   shade(place: Vec3): Num;
   beyond(place: Vec3): Num;
+  /** What the finished sky has everywhere (LEAST_BLUE). */
+  least: Vec3;
+  /** What the storms leave of the sun there. */
+  storms(xz: THREE.Node<"vec2">): Num;
 }
 
 export function createBackground(needs: BackgroundNeeds) {
   const shift = uniform(new THREE.Vector3()), sun = uniform(new THREE.Vector3(0, 1, 0)), glare = uniform(new THREE.Vector3()), sunAt = uniform(new THREE.Vector2()), softness = uniform(0.0005);
-  const land = uniform(new THREE.Vector3()), lit = uniform(new THREE.Vector3()), landAt = uniform(new THREE.Vector2()), lift = uniform(1), onMap = uniform(new THREE.Vector2()), boil = uniform(0), level = uniform(0.6), toCloud = uniform(new THREE.Vector2()), row = uniform(53), lid = uniform(0);
+  const land = uniform(new THREE.Vector3()), lit = uniform(new THREE.Vector3()), landAt = uniform(new THREE.Vector2()), lift = uniform(1), onMap = uniform(new THREE.Vector2()), boil = uniform(0), level = uniform(0.6), toCloud = uniform(new THREE.Vector2()), row = uniform(53), lid = uniform(0), shut = uniform(0.46), lower = uniform(1);
   const gate = (a: number, b: number, v: Num) => smoothstep(float(a), float(b), v) as unknown as Num;
-  const eye = cameraPosition.add(shift), high = max(eye.y, 0) as unknown as Num, aloft = gate(300, 1500, high);
+  const eye = cameraPosition.add(shift), high = max(eye.y, 0) as unknown as Num, aloft = gate(300, 1500, high.mul(lower) as unknown as Num);
 
   /** The sun's face, and the glow close round it. */
   const sunLight = (d: Vec3): Vec3 => {
@@ -57,10 +60,10 @@ export function createBackground(needs: BackgroundNeeds) {
     const y = d.y.negate(), disc = max(y.mul(y).sub(float(1).sub(y.mul(y)).mul(high).mul(2 / R)), 0), far = high.mul(2).div(max(y.add(sqrt(disc)), 1e-5)) as unknown as Num;
     const place = vec3(eye.x.add(d.x.mul(far)), 0, eye.z.add(d.z.mul(far))) as unknown as Vec3;
     // (The clouds themselves end there too.)
-    const out = mix(farShade(place.xz), float(1), smoothstep(60000, 120000, far)), shade = mix(needs.shade(place), out, needs.beyond(place));
+    const out = mix(farShade(place.xz).mul(needs.storms(place.xz as unknown as THREE.Node<"vec2">)), float(1), smoothstep(60000, 120000, far)), shade = mix(needs.shade(place), out, needs.beyond(place));
     const direct = lit.mul(needs.transmittance.sample(landAt).level(float(0)).rgb).mul(SKY_HDR_GAIN), open = sky.mul(lift);
     // (Under a closed sky the light comes through the clouds, grey and from everywhere: what their undersides are lit with, in domes.ts.)
-    const closed = direct.add(open).mul(1 - LAND_BACK).div(vec3(1).sub(land.mul(LAND_BACK)));
+    const closed = direct.add(open).mul(float(1).sub(shut)).div(vec3(1).sub(land.mul(shut)));
     return land.mul(mix(direct.mul(shade).add(open), closed, lid)).mul(clear(far)).add(needs.air(d, [float(0), row])) as unknown as Vec3;
   };
 
@@ -70,7 +73,7 @@ export function createBackground(needs: BackgroundNeeds) {
   const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, fog: false });
   material.vertexNode = vec4(positionLocal.xy, 0, 1);
   const below = d.y.lessThan(dip.negate()), up = mix(flat, needs.air(d, [row.add(1), float(107)]), aloft);
-  material.colorNode = select(below, mix(flat, landLight(d), aloft), up).add(select(below, vec3(0), sunLight(d))).add(vec3(...LEAST_BLUE));
+  material.colorNode = select(below, mix(flat, landLight(d), aloft), up).add(select(below, vec3(0), sunLight(d))).add(needs.least);
   const mesh = new THREE.Mesh(needs.geometry, material);
   mesh.name = "volumetric-sky";
   mesh.frustumCulled = false;
@@ -79,7 +82,7 @@ export function createBackground(needs: BackgroundNeeds) {
   return {
     mesh, sunLight,
     /** Once a frame. `eyeHigh`: metres over the sea. `dot`: how wide one is, as an angle. */
-    update(o: { shift: readonly number[]; eyeHigh: number; dot: number; sun: readonly number[]; air: SkyAir; land: readonly number[]; sunLeft: number; faceLeft: number; cover: number; boil: number; onMap: readonly [number, number] }) {
+    update(o: { shift: readonly number[]; eyeHigh: number; dot: number; sun: readonly number[]; air: SkyAir; land: readonly number[]; sunLeft: number; faceLeft: number; level: number; lid: number; shut: number; base: number; boil: number; onMap: readonly [number, number] }) {
       const { air } = o, step = (a: number, b: number, v: number) => THREE.MathUtils.smoothstep(v, a, b), y = o.sun[1];
       // (sunSpectrum in march.ts.)
       const warm = THREE.MathUtils.clamp((air.horizonTint[0] - air.horizonTint[2]) * 0.65, 0, 1), low = air.isNight ? 0 : (1 - step(0.16, 0.46, y)) * warm, mean = Math.max(0.35, (air.sunColor[0] + air.sunColor[1] + air.sunColor[2]) / 3);
@@ -92,10 +95,10 @@ export function createBackground(needs: BackgroundNeeds) {
       lit.value.fromArray(hue([0.68, 0.82, 1])).multiplyScalar((air.sunIlluminance * o.sunLeft * (air.isNight ? 0.18 : 0.54) * Math.max(y, 0)) / Math.PI);
       landAt.value.set(...transmittanceLutUv(ATMOS_CONSTANTS.R_EARTH_KM + 0.05, Math.max(y, 0.01)));
       lift.value = air.ambientLift / 1.16;
-      lid.value = step(0.64, 0.86, o.cover);
+      lid.value = o.lid; shut.value = o.shut; lower.value = 1800 / o.base;
       // (The horizon lies between two rows of the air's table, and the light leaps there: neither side takes any of the other's.)
       row.value = Math.floor(107 * (0.5 - 0.5 * Math.sqrt(Math.sqrt((2 * o.eyeHigh) / R) / (Math.PI / 2))));
-      onMap.value.set(...o.onMap); boil.value = o.boil; level.value = 0.79 - 0.41 * o.cover - 0.2 * step(0.64, 0.86, o.cover);
+      onMap.value.set(...o.onMap); boil.value = o.boil; level.value = o.level;
       toCloud.value.set(o.sun[0], o.sun[2]).multiplyScalar(2400 / Math.max(y, 0.115));
     },
     dispose() { material.dispose(); },

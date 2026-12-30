@@ -3,6 +3,7 @@ import test from "node:test";
 import { DirectionalLight, PerspectiveCamera, type Texture, Vector4 } from "three/webgpu";
 import { positionWorld } from "three/tsl";
 import { createVolumetricSky } from "../src/index.ts";
+import { EXTRA_LONG } from "../src/forms/kind.ts";
 import { FRAMES, hiddenWgsl } from "../src/sky/hidden.ts";
 import { sunWayFor, sunWayMiddle } from "../src/sky/sunway.ts";
 import { card } from "./card.ts";
@@ -24,7 +25,8 @@ const same = (a: number[], b: number[], what: string) => a.forEach((v, i) => { c
 
 test("the shadow's map goes with the clouds: neither wind, nor sun, nor an eye that goes by moves its dots on them", () => {
   const { sky, frame, at, told } = shaded(), sun = unit(1, 1, 0), noon = unit(0, 1, 0);
-  assert.equal(told.length, 3);
+  // (Three of the map, then the four places of storms, for beyond it.)
+  assert.equal(told.length, 3 + 4);
   frame(0, [0, 2, 0], sun);
   const first = at(300, 0, 40), high = at(300 + 500, 500, 40);
   same(high, first, "what stands in the same ray has the same shadow");
@@ -75,7 +77,7 @@ test("one call puts the shadow on a light, in a way that reaches what never move
 
 test("what hides the sky is looked at only where a depth is given, and hides nothing until it has been seen for a while", () => {
   const { sky, camera, renderer, frames, passes, resources } = shaded(), depth = { isDepthTexture: true } as unknown as Texture;
-  const flags = (n: number, more: object) => Array.from({ length: n }, () => { frames.length = passes.length = 0; sky.update(renderer as never, camera, { time: 0, ...more }); return frames.filter((f) => f.length === 80).at(-1)![67]; });
+  const flags = (n: number, more: object) => Array.from({ length: n }, () => { frames.length = passes.length = 0; sky.update(renderer as never, camera, { time: 0, ...more }); return frames.filter((f) => f.length === EXTRA_LONG * 4).at(-1)![67]; });
   assert.ok(flags(40, {}).every((v) => v === 0));
   assert.ok(!passes.includes("look"));
   assert.ok(flags(3, { depth }).every((v) => v === 0), "it has not been drawn yet");

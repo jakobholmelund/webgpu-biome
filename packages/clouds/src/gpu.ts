@@ -1,6 +1,7 @@
 /** WebGPU's flags by name, for hosts that have none of them as globals. */
 
 export const GPU_BUF = {
+  COPY_SRC: 0x0004,
   COPY_DST: 0x0008,
   UNIFORM: 0x0040,
   STORAGE: 0x0080,

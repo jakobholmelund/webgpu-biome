@@ -9,6 +9,7 @@
 // One liberty: throw by throw a droplet's narrow forward peak is drawn out, from some 3 degrees to some 9 at the fourth, when the sun is asked
 // for, or single paths would be white dots. That spreads the glow of thin cloud close round the sun a little; everywhere else it is the same.
 
+import { BASE, DEEP } from "../src/forms/kind.ts";
 import { DOMES_ANYWHERE, DOMES_FORM } from "../src/forms/domes.ts";
 import { TOWERS_FORM } from "../src/forms/towers.ts";
 import { HAZE_WGSL } from "../src/sky/anywhere.ts";
@@ -29,7 +30,7 @@ type Kind = "domes" | "towers" | "anywhere";
 const ANYWHERE_WGSL = /* wgsl */ `
 @group(0) @binding(17) var groundViewTex: texture_2d<f32>;
 ${HAZE_WGSL.replace("HAZE", DOMES_ANYWHERE.haze)}
-fn rise() { aloft = smoothstep(300.0, 1500.0, extra.e[13].w); }
+fn rise() { aloft = smoothstep(300.0, 1500.0, extra.e[13].w * 1800.0 / ${BASE}); }
 fn openAir(w: vec3f) -> vec3f { return max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(normalize(vec3f(w.x, mix(max(w.y, 0.004), w.y, aloft), w.z))), 0.0).rgb, vec3f(0.0)); }
 /** Of all the air's light that way, what comes from before a place. */
 fn airBefore(w: vec3f, seen: vec3f, ground: f32) -> vec3f {
@@ -55,7 +56,6 @@ struct Ask { size: vec2u, row: u32, rows: u32, seed: u32, turn: u32, most: u32, 
 const GRID: i32 = ${GRID};
 const CELL: f32 = ${CELL}.0;
 const EDGE: f32 = ${(GRID / 2 - 2) * CELL}.0;
-const DEEP: f32 = ${form(kind).top} - CLOUD_BOT;
 const NONE: f32 = 1.0e9;
 const SLAB: f32 = 300.0;
 
@@ -67,10 +67,10 @@ fn roll() -> f32 {
 }
 
 /** Height over the clouds' base of a place given from the eye's foot: x, metres over the sea, z. */
-${kind === "anywhere" ? ANYWHERE_WGSL : "fn over(l: vec3f) -> f32 { return l.y + dot(l.xz, l.xz) / (2.0 * R_EARTH) - CLOUD_BOT; }\nfn rise() {}"}
+${kind === "anywhere" ? ANYWHERE_WGSL : `fn over(l: vec3f) -> f32 { return l.y + dot(l.xz, l.xz) / (2.0 * R_EARTH) - ${BASE}; }\nfn rise() {}`}
 fn solid(l: vec3f, high: f32) -> f32 {
   if (ask.trial == 3u) { return select(0.0, 1.0, high > 0.0 && high < SLAB); }
-  if (high <= 0.0 || high >= DEEP) { return 0.0; }
+  if (high <= 0.0 || high >= ${DEEP}) { return 0.0; }
   return cloudExact(l${kind === "anywhere" ? "" : " + vec3f(0.0, R_EARTH, 0.0)"}, high);
 }
 
@@ -81,9 +81,9 @@ fn gridFill(@builtin(global_invocation_id) id: vec3u) {
   var top = -1.0;
   for (var i = 0; i < 9; i++) {
     let at = (vec2f(id.xy) - f32(GRID / 2) + (vec2f(f32(i % 3), f32(i / 3)) + 0.5) / 3.0) * CELL;
-    for (var h = DEEP; h > top; h -= 75.0) {
+    for (var h = ${DEEP}; h > top; h -= 75.0) {
       let high = max(h, 5.0);
-      let y = high + CLOUD_BOT - dot(at, at) / (2.0 * R_EARTH);
+      let y = high + ${BASE} - dot(at, at) / (2.0 * R_EARTH);
       if (cloudMaybe(vec3f(at.x, y${kind === "anywhere" ? "" : " + R_EARTH"}, at.y), high)) { top = high; break; }
     }
   }
@@ -122,10 +122,10 @@ fn fly(o: vec3f, w: vec3f, far: f32) -> f32 {
       t += max(2.0 * -high / max(slope + root, 1.0e-6), 0.5);
       continue;
     }
-    if (high > DEEP) {
-      let disc = slope * slope - 4.0 * bend * (high - DEEP);
+    if (high > ${DEEP}) {
+      let disc = slope * slope - 4.0 * bend * (high - ${DEEP});
       if (slope >= 0.0 || disc < 0.0) { return NONE; }
-      t += max(2.0 * (high - DEEP) / (-slope + sqrt(disc)), 0.5);
+      t += max(2.0 * (high - ${DEEP}) / (-slope + sqrt(disc)), 0.5);
       continue;
     }
     let cell = vec2i(floor(l.xz / CELL)) + GRID / 2;
@@ -228,7 +228,7 @@ ${kind === "anywhere" ? "    if (i == 0u && ask.trial == 0u) { return vec4f(behi
   if (first < 0.0) { return vec4f(light, 1.0); }
   if (ask.trial != 0u) { return vec4f(light, 0.0); }
 ${kind === "anywhere" ? `  let there = o0 + w0 * first;
-  let seen = clear(o0.y, first, over(there) + CLOUD_BOT);
+  let seen = clear(o0.y, first, over(there) + ${BASE});
   return vec4f(light * seen + airBefore(w0, seen, toGround(o0, w0)), 0.0);` : `  return vec4f(mix(skyAt(w0), light, exp(-first * ${form(kind).haze})), 0.0);`}
 }
 
@@ -275,12 +275,12 @@ fn straight(@builtin(global_invocation_id) id: vec3u) {
   let w = wayOf((vec2f(px) + 0.5) / vec2f(ask.size));
   let o = vec3f(0.0, extra.e[13].w, 0.0);
   var tau = 0.0;
-  if (w.y > 0.02 || (o.y > CLOUD_BOT + DEEP && w.y < -0.1)) {
-    var t = select(max(CLOUD_BOT - o.y, 0.0) / (w.y + 0.02), (CLOUD_BOT + DEEP - o.y) / w.y, w.y < 0.0);
+  if (w.y > 0.02 || (o.y > ${BASE} + ${DEEP} && w.y < -0.1)) {
+    var t = select(max(${BASE} - o.y, 0.0) / (w.y + 0.02), (${BASE} + ${DEEP} - o.y) / w.y, w.y < 0.0);
     for (var i = 0; i < 40000; i++) {
       let l = o + w * t;
       let high = over(l);
-      if ((high > DEEP && w.y > 0.0) || (high < 0.0 && w.y < 0.0) || max(abs(l.x), abs(l.z)) > EDGE || tau > 12.0) { break; }
+      if ((high > ${DEEP} && w.y > 0.0) || (high < 0.0 && w.y < 0.0) || max(abs(l.x), abs(l.z)) > EDGE || tau > 12.0) { break; }
       tau += solid(l, high) * ${"SIGMA"} * 4.0;
       t += 4.0;
     }

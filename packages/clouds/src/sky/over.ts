@@ -1,14 +1,16 @@
 // One eye's clouds round one eye's scene (`anywhere: true`): its textures, its two passes, and the node that puts them over what was drawn.
 
 import * as THREE from "three/webgpu";
-import { float, max, texture, uv, vec3, vec4 } from "three/tsl";
+import { float, max, texture, uv, vec4 } from "three/tsl";
+import { EXTRA_LONG, KIND_AT } from "../forms/kind.ts";
 import { GPU_BUF, GPU_STAGE, GPU_TEX } from "../gpu.ts";
 import { DOMES_ANYWHERE_WGSL, DOMES_GATHER_WGSL } from "./anywhere.ts";
+import { type SkyText, Variants } from "./variants.ts";
 import { getBayerOffset2x2 } from "./march.ts";
-import { LEAST_BLUE, SKY_HDR_GAIN } from "./measure.ts";
+import { SKY_HDR_GAIN } from "./measure.ts";
 
 /** What of the sky its last frame was drawn with: to know what has gone on since. */
-export interface SkyMoment { eye: number[]; blown: number[]; seed: number; clouds: number[]; light: number[]; key: string }
+export interface SkyMoment { eye: number[]; blown: number[]; seed: number; clouds: number[]; light: number[]; key: string; /** A change of weather is under way, so slow that eight frames of the past are as good as three. */ calm?: boolean }
 
 /** Farther than this from one frame to the next is a leap, metres. */
 const MOST_GONE_M = 400;
@@ -18,7 +20,7 @@ export function since(then: SkyMoment | null, now: SkyMoment) {
   const gone = now.eye.map((v, i) => v - then.eye[i]), wind = now.blown.map((v, i) => v - then.blown[i]);
   const most = (a: number[], b: number[]) => a.reduce((much, v, i) => Math.max(much, Math.abs(v - b[i])), 0);
   const leapt = now.seed !== then.seed || Math.hypot(...gone) > MOST_GONE_M || Math.hypot(...wind) > MOST_GONE_M || most(now.clouds, then.clouds) > 0.05;
-  return { gone, wind, leapt, changes: !leapt && (now.key !== then.key || most(now.clouds, then.clouds) > 0.0005 || most(now.light, then.light) > 0.0015) };
+  return { gone, wind, leapt, changes: !leapt && (now.key !== then.key || most(now.clouds, then.clouds) > (now.calm ? 0.006 : 0.0005) || most(now.light, then.light) > 0.0015) };
 }
 
 /** What all views of a sky share. */
@@ -31,7 +33,9 @@ export interface SkyShared {
   /** By the march's binding numbers. */
   maps: Record<number, GPUBindingResource>;
   /** Pipelines, by the samples of the scene's depth. */
-  pipes: Map<number, { march: GPURenderPipeline; gather: GPURenderPipeline }>;
+  pipes: Map<number, { march: Variants; marchLayout: GPUBindGroupLayout; gather: GPURenderPipeline }>;
+  /** Which text the frame's rays need, and which a change of weather will need. */
+  text: SkyText; coming: readonly SkyText[];
   timed(pass: string): { timestampWrites: GPURenderPassTimestampWrites } | undefined;
   /** Accounts, so that the sky can say what it holds and give all of it back. */
   textures: GPUTexture[]; buffers: GPUBuffer[];
@@ -46,16 +50,16 @@ function pipesFor(shared: SkyShared, samples: 1 | 4) {
   const buffer = (binding: number) => ({ binding, visibility: F, buffer: { type: "uniform" as const } }), sampler = (binding: number) => ({ binding, visibility: F, sampler: { type: "filtering" as const } });
   const map = (binding: number, viewDimension: "2d" | "3d" = "2d") => ({ binding, visibility: F, texture: { sampleType: "float" as const, viewDimension } });
   const depth = (binding: number) => ({ binding, visibility: F, texture: { sampleType: "depth" as const, multisampled: samples > 1 } });
-  const pipe = (label: string, code: string, entries: GPUBindGroupLayoutEntry[], formats: GPUTextureFormat[]) => {
-    const module = device.createShaderModule({ label, code });
-    return device.createRenderPipeline({
-      label, layout: device.createPipelineLayout({ bindGroupLayouts: [device.createBindGroupLayout({ entries })] }),
-      vertex: { module, entryPoint: "vsMain" }, fragment: { module, entryPoint: "fsMain", targets: formats.map((format) => ({ format })) }, primitive: { topology: "triangle-list" },
-    });
+  const pipe = (label: string, bound: GPUBindGroupLayout, formats: GPUTextureFormat[]) => {
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [bound] });
+    return (module: GPUShaderModule): GPURenderPipelineDescriptor => ({ label, layout, vertex: { module, entryPoint: "vsMain" }, fragment: { module, entryPoint: "fsMain", targets: formats.map((format) => ({ format })) }, primitive: { topology: "triangle-list" } });
   };
+  const marchLayout = device.createBindGroupLayout({ entries: [buffer(0), buffer(1), map(2, "3d"), map(3, "3d"), map(4, "3d"), map(5), map(6), map(7), sampler(9), sampler(10), sampler(11), buffer(12), map(13), depth(14), map(15, "3d"), map(16), map(17, "3d")] });
+  const gatherLayout = device.createBindGroupLayout({ entries: [buffer(0), buffer(1), map(2), map(3), sampler(4), map(5), map(6), map(7), depth(8), sampler(9), buffer(12)] });
+  const gather = pipe("clouds anywhere, gathered", gatherLayout, ["rgba16float", "rgba16float", "rg16float"]);
   const made = {
-    march: pipe("clouds anywhere, rays", DOMES_ANYWHERE_WGSL(samples), [buffer(0), buffer(1), map(2, "3d"), map(3, "3d"), map(4, "3d"), map(5), map(6), map(7), sampler(9), sampler(10), sampler(11), buffer(12), map(13), depth(14)], ["rgba16float", "rgba16float"]),
-    gather: pipe("clouds anywhere, gathered", DOMES_GATHER_WGSL(samples), [buffer(0), buffer(1), map(2), map(3), sampler(4), map(5), map(6), map(7), depth(8), sampler(9), buffer(10)].map((e) => (e.binding === 10 ? { ...e, binding: 12 } : e)), ["rgba16float", "rgba16float", "rg16float"]),
+    march: new Variants(device, DOMES_ANYWHERE_WGSL(samples), pipe("clouds anywhere, rays", marchLayout, ["rgba16float", "rgba16float"])), marchLayout,
+    gather: device.createRenderPipeline(gather(device.createShaderModule({ label: "clouds anywhere, gathered", code: DOMES_GATHER_WGSL(samples) }))),
   };
   shared.pipes.set(samples, made);
   return made;
@@ -100,7 +104,7 @@ export class SkyView {
   lens: Lens = [1, 1, 0, 0];
   /** For whoever only looks on (the package's tools). */
   uni = new Float32Array(64);
-  extra = new Float32Array(80);
+  extra = new Float32Array(EXTRA_LONG * 4);
   readonly buffers: GPUBuffer[] = [];
   private readonly own = new Float32Array(16);
   private textures: GPUTexture[] = [];
@@ -108,6 +112,7 @@ export class SkyView {
   private kept: { history: GPUTextureView; age: GPUTextureView }[] = [];
   private groups: { march: GPUBindGroup; gather: GPUBindGroup[] } | null = null;
   private depth: GPUTexture | null = null;
+  private maps: SkyShared["maps"] | null = null;
   private frames = 0;
   private then: SkyMoment | null = null;
   private was = { ahead: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], lens: [1, 1, 0, 0] as Lens };
@@ -116,7 +121,7 @@ export class SkyView {
 
   constructor(shared: SkyShared) {
     this.shared = shared;
-    for (const [label, size] of [["clouds, frame", 256], ["clouds, more", 320], ["clouds, eye", 64]] as const) this.buffers.push(shared.device.createBuffer({ label, size, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST }));
+    for (const [label, size] of [["clouds, frame", 256], ["clouds, more", EXTRA_LONG * 16], ["clouds, eye", 64]] as const) this.buffers.push(shared.device.createBuffer({ label, size, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST }));
     shared.buffers.push(...this.buffers);
   }
 
@@ -136,14 +141,15 @@ export class SkyView {
       this.frames = 0;
       this.then = null;
     }
-    if (anew || depth !== this.depth) {
+    if (anew || depth !== this.depth || maps !== this.maps) {
       this.depth = depth;
+      this.maps = maps;
       const deep = depth.createView({ aspect: "depth-only" }), [uni, extra, eye] = this.buffers.map((b) => ({ buffer: b })), views = this.views!;
-      const group = (pipe: GPURenderPipeline, all: Record<number, GPUBindingResource>) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: Object.entries(all).map(([binding, resource]) => ({ binding: Number(binding), resource })) });
+      const group = (layout: GPUBindGroupLayout, all: Record<number, GPUBindingResource>) => device.createBindGroup({ layout, entries: Object.entries(all).map(([binding, resource]) => ({ binding: Number(binding), resource })) });
       this.groups = {
-        march: group(pipes.march, { 0: uni, 1: extra, 2: maps[2], 3: maps[3], 4: maps[4], 5: maps[5], 6: maps[6], 7: maps[7], 9: maps[9], 10: maps[10], 11: maps[11], 12: eye, 13: maps[13], 14: deep }),
+        march: group(pipes.marchLayout, { 0: uni, 1: extra, 2: maps[2], 3: maps[3], 4: maps[4], 5: maps[5], 6: maps[6], 7: maps[7], 9: maps[9], 10: maps[10], 11: maps[11], 12: eye, 13: maps[13], 14: deep, 15: maps[15], 16: maps[16], 17: maps[17] }),
         // (By the picture it reads.)
-        gather: this.kept.map((from) => group(pipes.gather, { 0: uni, 1: extra, 2: views.fresh, 3: from.history, 4: maps[10], 5: maps[7], 6: views.far, 7: from.age, 8: deep, 9: maps[11], 12: eye })),
+        gather: this.kept.map((from) => group(pipes.gather.getBindGroupLayout(0), { 0: uni, 1: extra, 2: views.fresh, 3: from.history, 4: maps[10], 5: maps[7], 6: views.far, 7: from.age, 8: deep, 9: maps[11], 12: eye })),
       };
     }
     return anew;
@@ -159,9 +165,10 @@ export class SkyView {
     const eye = [m[12] + shared.shift[0], Math.max(0, m[13] + shared.shift[1]), m[14] + shared.shift[2]], now = { ...shared.moment, eye }, { gone, wind, leapt, changes } = since(this.then, now);
     this.then = now;
 
+    const march = pipes.march.pick(shared.text, shared.coming, leapt, now.calm !== undefined);
     uni.set(shared.uni); extra.set(shared.extra);
     uni.set([width, height], 0); uni[3] = this.frames;
-    uni.set([ahead.x, ahead.y, ahead.z, 1 / this.lens[1], right.x, right.y, right.z, this.lens[1] / this.lens[0], up.x, up.y, up.z, leapt ? 1 : 0, ...was.ahead, 0, ...was.right, 0, ...was.up, 3], 4);
+    uni.set([ahead.x, ahead.y, ahead.z, 1 / this.lens[1], right.x, right.y, right.z, this.lens[1] / this.lens[0], up.x, up.y, up.z, leapt ? 1 : 0, ...was.ahead, 0, ...was.right, 0, ...was.up, pipes.march.room], 4);
     extra.set([width, height, Math.ceil(width / 2), Math.ceil(height / 2), ...getBayerOffset2x2(this.frames), this.frames], 0);
     // (The way to a low sun is kept from where the sky's own eye was.)
     extra[74] += eye[0] - extra[58]; extra[75] += eye[2] - extra[59];
@@ -170,7 +177,7 @@ export class SkyView {
     const { near = 0.1, far = 2000 } = camera, lens = this.lens;
     own.set([1 / lens[0], 1 / lens[1], lens[2], lens[3], ...was.lens]);
     own.set(depth.kind === "logarithmic" ? [near, Math.log2(far / near), 2, 0] : [p[10], p[14], depth.kind === "reversed" ? 1 : 0, 0], 8);
-    own.set([...gone, smooth(300, 1500, eye[1])], 12);
+    own.set([...gone, smooth(300, 1500, (eye[1] * 1800) / shared.extra[KIND_AT])], 12);
     [uni, extra, own].forEach((data, i) => device.queue.writeBuffer(this.buffers[i], 0, data.buffer as ArrayBuffer));
 
     const enc = device.createCommandEncoder({ label: "clouds anywhere" }), from = this.frames % 2, to = this.kept[1 - from], views = this.views!;
@@ -178,7 +185,7 @@ export class SkyView {
       const draws = enc.beginRenderPass({ ...shared.timed(name), colorAttachments: targets.map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } })) });
       draws.setPipeline(pipe); draws.setBindGroup(0, group); draws.draw(3); draws.end();
     };
-    pass("clouds", pipes.march, this.groups!.march, [views.fresh, views.far]);
+    pass("clouds", march, this.groups!.march, [views.fresh, views.far]);
     pass("gathering", pipes.gather, this.groups!.gather[from], [to.history, views.picture, to.age]);
     device.queue.submit([enc.finish()]);
     this.was = { ahead: ahead.toArray(), right: right.toArray(), up: up.toArray(), lens };
@@ -199,6 +206,8 @@ export interface SkyForNodes {
   /** The node has drawn: the first of them lends its picture to `color()` and `picture()`. */
   drawn(node: SkyOver): void;
   ended(node: SkyOver): void;
+  /** What the finished sky has everywhere (LEAST_BLUE). */
+  least: THREE.Node<"vec3">;
 }
 
 type FromPass = { passNode?: { camera?: THREE.Camera; renderTarget?: THREE.RenderTarget } };
@@ -238,7 +247,7 @@ export class SkyOver extends THREE.Node<"vec4"> {
     (this.depthNode as unknown as { build(b: THREE.NodeBuilder): void }).build(builder);
     (this.colorNode as unknown as { build(b: THREE.NodeBuilder): void }).build(builder);
     const cloud = this._shown.sample(uv()).level(float(0)), scene = this.colorNode as unknown as THREE.Node<"vec4">, comes = cloud.a;
-    return vec4(scene.rgb.mul(comes).add(cloud.rgb.mul(SKY_HDR_GAIN)).add(vec3(...LEAST_BLUE).mul(float(1).sub(comes))), max(scene.a, float(1).sub(comes))) as unknown as THREE.Node;
+    return vec4(scene.rgb.mul(comes).add(cloud.rgb.mul(SKY_HDR_GAIN)).add(this._sky.least.mul(float(1).sub(comes))), max(scene.a, float(1).sub(comes))) as unknown as THREE.Node;
   }
 
   override updateBefore(frame: THREE.NodeFrame): boolean | undefined {

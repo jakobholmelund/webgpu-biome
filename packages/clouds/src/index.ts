@@ -1,5 +1,10 @@
 export { CLEAR_DAY, type SkyAir, mixSkyAir } from "./air/air.ts";
 export { computeSunDirection } from "./air/sun.ts";
+export { CLOUDS, type CloudKind, type IceSheet, type MiddleSheet } from "./forms/kind.ts";
+export type { StormPlace } from "./forms/solids.ts";
+export { type AirChange, type CloudWeather, type NextWeather, type Weather, type WeatherChange, type WeatherNow, createWeather } from "./weather/weather.ts";
+export { WEATHERS, type WeatherName } from "./weather/named.ts";
+export { SKIES, type NamedSky, type SkyName } from "./weather/skies.ts";
 export type { CloudBillow } from "./layer/banks.ts";
 export { type CloudLayer, type CloudLayerOptions, createCloudLayer } from "./layer/layer.ts";
 export { type BeerShadowBasis, computeBeerShadowBasis } from "./sky/shadow.ts";

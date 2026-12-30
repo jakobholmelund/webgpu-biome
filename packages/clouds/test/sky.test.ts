@@ -4,7 +4,9 @@ import test from "node:test";
 import { LinearFilter, PerspectiveCamera, Vector3 } from "three/webgpu";
 import { positionWorld } from "three/tsl";
 import { CLEAR_DAY, computeBeerShadowBasis, computeSunDirection, createVolumetricSky, mixSkyAir } from "../src/index.ts";
+import { EXTRA_LONG } from "../src/forms/kind.ts";
 import { card } from "./card.ts";
+
 
 test("the sun stands where it is said to: up, and round from the south over the east", () => {
   const near = (a: readonly number[], b: readonly number[]) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${a} is not ${b}`));
@@ -63,7 +65,7 @@ test("shadows of the towers lie where their map was made, and a jump makes a new
 test("the domes are told the land's colour and how bright to be, and are lit as they are where nothing is said", () => {
   const { frames, renderer: known } = card(), renderer = { ...known, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
   const sky = createVolumetricSky({ form: "domes" }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000);
-  const told = (more: object) => { frames.length = 0; sky.update(renderer as never, camera, { time: 0, ...more }); return frames.filter((f) => f.length === 80).at(-1)!.slice(40, 44).map((v) => +v.toFixed(3)); };
+  const told = (more: object) => { frames.length = 0; sky.update(renderer as never, camera, { time: 0, ...more }); return frames.filter((f) => f.length === EXTRA_LONG * 4).at(-1)!.slice(40, 44).map((v) => +v.toFixed(3)); };
   assert.deepEqual(told({}), [...CLEAR_DAY.groundAlbedo, 1]);
   assert.deepEqual(told({ land: [0.8, 0.82, 0.86], cloudLight: 0.54 }), [0.8, 0.82, 0.86, 0.54]);
   assert.deepEqual(told({ air: { ...CLEAR_DAY, groundAlbedo: [0.5, 0.3, 0.16] } }), [0.5, 0.3, 0.16, 1]);
@@ -78,7 +80,7 @@ test("the gathered picture goes with the eye and the wind, and is dropped after 
   const next = (more: object) => {
     frames.length = 0;
     sky.update(renderer as never, camera, { time: 0, windAngleDeg: 0, eye: [0, 10, 0], sun, ...more });
-    const own = frames.filter((f) => f.length === 64).at(-1)!, extra = frames.filter((f) => f.length === 80).at(-1)!;
+    const own = frames.filter((f) => f.length === 64).at(-1)!, extra = frames.filter((f) => f.length === EXTRA_LONG * 4).at(-1)!;
     return { dropped: own[15] === 1, cloud: extra.slice(60, 63).map((v) => +v.toFixed(2)), ice: extra.slice(64, 67).map((v) => +v.toFixed(2)), most: extra[63] };
   };
   assert.equal(next({}).dropped, true, "there is nothing before the first frame");

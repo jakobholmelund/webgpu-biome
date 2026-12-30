@@ -6,7 +6,8 @@
 
 import * as THREE from "three/webgpu";
 import { abs, float, max, mix, renderGroup, smoothstep, texture, uniform } from "three/tsl";
-import { DOMES_DEEP_M, DOMES_FINE_WGSL } from "../forms/domes.ts";
+import { DOMES_FINE_WGSL } from "../forms/domes.ts";
+import { BASE, DEEP, EXTRA_LONG, ICE } from "../forms/kind.ts";
 import { CLOUD_LIGHT_WGSL } from "../forms/form.ts";
 import { GPU_BUF, GPU_TEX } from "../gpu.ts";
 import { clampRange } from "../num.ts";
@@ -34,7 +35,7 @@ fn fromMiddle(id: vec2<i32>, cell: vec2<i32>) -> vec2<f32> { return vec2<f32>((i
 
 export const LAND_SHADE_WGSL = /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
-struct ExtraUniforms { e: array<vec4<f32>, 20>, };
+struct ExtraUniforms { e: array<vec4<f32>, ${EXTRA_LONG}>, };
 @group(0) @binding(0) var<uniform> uni: Uniforms;
 @group(0) @binding(1) var<uniform> extra: ExtraUniforms;
 @group(0) @binding(2) var shapeTex: texture_3d<f32>;
@@ -43,10 +44,11 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(5) var linWrapSampler: sampler;
 @group(0) @binding(6) var<uniform> ask: Ask;
 @group(0) @binding(7) var made: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(8) var heapTex: texture_3d<f32>;
+@group(0) @binding(9) var stormWayTex: texture_3d<f32>;
+@group(0) @binding(10) var anvilTex: texture_2d<f32>;
 ${ASK_WGSL}
 const R_EARTH: f32 = 6371000.0;
-const CLOUD_BOT: f32 = 1800.0;
-const DEEP: f32 = ${DOMES_DEEP_M}.0;
 ${CLOUD_LIGHT_WGSL}
 ${DOMES_FINE_WGSL}
 
@@ -54,28 +56,31 @@ ${DOMES_FINE_WGSL}
 fn throughTo(at: vec2<f32>, wide: f32, dice: f32) -> f32 {
   let near = wide < 50.0;
   // (Under a low sun a step up is a long one to the side.)
-  let slice = min(DEEP / select(24.0, 36.0, near), max(ask.up * 190.0, 30.0));
+  let slice = min(${DEEP} / select(24.0, 36.0, near), max(ask.up * 190.0, 30.0));
   let rim = max(SOFT_RIM * select(1.0, 0.4, near), wide * 1.5);
   var way = 0.0;
   // From the base up: it is the thickest and the flattest, and what it stops need not be followed farther.
   var high = slice * dice;
   for (var i = 0; i < 90; i++) {
-    if (high >= DEEP || way > 300.0) { break; }
+    if (high >= ${DEEP} || way > 300.0) { break; }
     let bend = dot(at, at) / (2.0 * R_EARTH);
-    let xz = at + ask.slope * (high + CLOUD_BOT - bend - ${PLANE_M}.0);
-    let air = airAt(xz);
-    let depth = domeDepth(high, air);
-    let open = -depth - 0.68 * domeLumps(air);
+    let xz = at + ask.slope * (high + ${BASE} - bend - ${PLANE_M}.0);
+    let body = lowOf(airAt(xz), xz, high);
+    let air = body.air;
+    let depth = body.depth;
+    let open = -depth - 0.68 * domeLumps(air) - 0.8 * domeBulges(air);
     if (open > 0.0) { high += max(slice, open * ask.up * 0.8); continue; }
-    let place = noisePlace(vec3<f32>(xz.x, high + CLOUD_BOT + R_EARTH, xz.y), high);
+    let place = noisePlace(vec3<f32>(xz.x, high + ${BASE} + R_EARTH, xz.y), high);
     var c = domeAt(place, high, air, depth);
     if (near) { c = domeFine(c, place, high, air, depth, 15000.0); }
     c.skin += max(rim - SOFT_RIM, 0.0) * 0.5;
-    way += domeMuch(c, high, air, depth, rim) * uni.u[11].z * slice / ask.up;
+    way += domeMuch(c, high, air, depth, rim) * body.much * uni.u[11].z * slice / ask.up;
     high += slice;
   }
   // (Droplets throw most of what they take on nearly the same way, and it is sun as before: only the rest of it is lost to the land.)
-  return exp(-way * SIGMA * SHADE * 0.6);
+  let foot = at + ask.slope * (${BASE} - ${PLANE_M}.0);
+  way += stormWay(foot, -800.0, normalize(vec3<f32>(ask.slope.x, 1.0, ask.slope.y))).y * uni.u[11].z;
+  return exp(-way * SIGMA * SHADE * 0.6) * ${ICE}.w;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -127,7 +132,7 @@ fn show(@builtin(global_invocation_id) id: vec3<u32>) {
 `;
 
 /** What it needs of the sky it belongs to. */
-interface Clouds { device: GPUDevice; shape: GPUTextureView; detail: GPUTextureView; weather: GPUTextureView; sampler: GPUSampler; textures: GPUTexture[]; buffers: GPUBuffer[]; timed(pass: string): object | undefined }
+interface Clouds { device: GPUDevice; heap: GPUTextureView; stormWay: GPUTextureView; shape: GPUTextureView; detail: GPUTextureView; weather: GPUTextureView; sampler: GPUSampler; textures: GPUTexture[]; buffers: GPUBuffer[]; timed(pass: string): object | undefined }
 /** The clouds and the sun of a frame. sky: the numbers the shaders have. blown: how far the wind has carried them. */
 interface Now { uni: Float32Array; extra: Float32Array; sun: readonly [number, number, number]; eye: readonly [number, number, number]; blown: readonly [number, number]; seed: number; cover: number }
 
@@ -143,6 +148,7 @@ export function createLandShade() {
   // (All of it is the same for whatever is drawn in a frame. Only so does it reach a material that knows of no nodes, on a thing that never moves.)
   const map = texture(shown), shared = () => uniform(new THREE.Vector4()).setGroup(renderGroup);
   const uSlide = shared(), uPhase = shared(), uHow = shared();
+  let remake: ((heap: GPUTextureView, stormWay: GPUTextureView) => GPUBindGroup) | null = null;
   let made: { make: GPUComputePipeline; show: GPUComputePipeline; groups: { make: GPUBindGroup; show: GPUBindGroup[] }; buffers: GPUBuffer[] } | null = null;
   let turn = 0, since = 0, flip = 0, last: [number, number] | null = null;
   let held: { ask: ArrayBuffer; middle: [number, number]; slope: [number, number]; seed: number } | null = null, on: [number, number] = [0, 0], cover = NaN;
@@ -166,17 +172,20 @@ export function createLandShade() {
       const own = (renderer.backend as unknown as { get(t: THREE.Texture): { texture: GPUTexture } }).get(shown).texture.createView();
       const image = (label: string) => { const t = device.createTexture({ label, size: [DOTS, DOTS], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING }); clouds.textures.push(t); return t.createView(); };
       const raw = image("clouds, shadow raw"), kept = [image("clouds, shadow 0"), image("clouds, shadow 1")];
-      const buffers = [["sky", 256], ["more", 320], ["ask", 64]].map(([label, size]) => device.createBuffer({ label: `clouds, shadow ${label}`, size: size as number, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST }));
+      const buffers = [["sky", 256], ["more", EXTRA_LONG * 16], ["ask", 64]].map(([label, size]) => device.createBuffer({ label: `clouds, shadow ${label}`, size: size as number, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST }));
       clouds.buffers.push(...buffers);
       const pipe = (label: string, code: string, entryPoint: string) => device.createComputePipeline({ label, layout: "auto", compute: { module: device.createShaderModule({ label, code }), entryPoint } });
       const make = pipe("clouds, shadow", LAND_SHADE_WGSL, "make"), show = pipe("clouds, shadow shown", LAND_SHADE_SHOW_WGSL, "show");
       const group = (p: GPUComputePipeline, all: GPUBindingResource[]) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: all.map((resource, binding) => ({ binding, resource })) });
       const [uni, extra, ask] = buffers.map((buffer) => ({ buffer }));
+      remake = (heap, stormWay) => group(make, [uni, extra, clouds.shape, clouds.detail, clouds.weather, clouds.sampler, ask, raw, heap, stormWay]);
       made = { make, show, buffers, groups: {
-        make: group(make, [uni, extra, clouds.shape, clouds.detail, clouds.weather, clouds.sampler, ask, raw]),
+        make: remake(clouds.heap, clouds.stormWay),
         show: [0, 1].map((i) => group(show, [ask, raw, kept[i], kept[1 - i], own, clouds.sampler])),
       } };
     },
+    /** The shapes of the towers and storms have come (heaps.ts): from now on it reads those, and begins anew. */
+    heaps(heap: GPUTextureView, stormWay: GPUTextureView) { if (made && remake) made.groups.make = remake(heap, stormWay); held = null; },
     /** This frame's sixteenth, and where the map is read from now on. */
     update(device: GPUDevice, enc: GPUCommandEncoder, timed: Clouds["timed"], now: Now) {
       if (!made) return;

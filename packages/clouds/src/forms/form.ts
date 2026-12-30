@@ -2,7 +2,19 @@
 export interface CloudForm {
   /** Has also `cloudExact(pos, high)`, the cloud at its finest however far off, and `cloudMaybe(pos, high)`, false where there is surely none. */
   body: string;
+  /** Whether the veil has a sheet of cloud halfway up: then `midSeen` is how much of it is seen, and `midFar` how far off. */
+  sheets?: boolean;
   top: string; haze: string; walk: string; veil: string;
+  /** The height of their base, where it is a number of the frame: else CLOUD_BOT. */
+  base?: string;
+  /** From where to where, as a ray's rise, they fade over the horizon: 0.012 to 0.068. */
+  fades?: readonly [string, string];
+  /** Whether storms can stand over the others: then `stormSpan` says where on a ray. */
+  spans?: boolean;
+  /** For a kind that shuts the light out: how far the air under it lies in its shade, 0 to 1. Then `airUnder` says what that looks like. */
+  grey?: string;
+  /** Whether rain can fall from it: then `rainOf` says what of a ray's way is behind it. */
+  rains?: boolean;
   /** What stands at binding 4, a volume: the towers' plumes if it is not said. */
   volume?: string;
 }

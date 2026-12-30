@@ -4,9 +4,11 @@
 // at the end. Where something in the scene stands before the first cloud a ray could meet, the ray goes on as if it were not there: so what
 // moves before the sky (leaves, a wing) does not spoil what has been gathered of the sky.
 
-import { DOMES_ANYWHERE, ICE_M } from "../forms/domes.ts";
+import { DOMES_ANYWHERE } from "../forms/domes.ts";
+import { STORM_SPAN_WGSL } from "../forms/solids.ts";
 import type { CloudForm } from "../forms/form.ts";
-import { rayHeadWgsl } from "./march.ts";
+import { EXTRA_LONG, ICE, KIND_WGSL, MIDDLE } from "../forms/kind.ts";
+import { SUN_THROUGH_WGSL, rayHeadWgsl } from "./march.ts";
 
 const VIEW_WGSL = /* wgsl */ `
 /**
@@ -39,31 +41,38 @@ fn through(h: f32, rd: vec3<f32>, H: f32) -> vec2<f32> {
 /** What of a ray lies in the clouds' layer. rise: where it comes up through the base again after it has gone out below. ground: where it ends on the land, or FAR. */
 struct Cut { start: f32, end: f32, rise: f32, ground: f32 };
 fn cutOf(h: f32, rd: vec3<f32>) -> Cut {
-  let bot = through(h, rd, 1800.0);
+  let bot = through(h, rd, CLOUDS_BASE);
   let top = through(h, rd, CLOUDS_TOP);
   let land = through(h, rd, 0.0);
   var ground = FAR;
   if (rd.y < 0.0 && land.x < FAR) { ground = max(land.x, 0.0); }
   var cut = Cut(0.0, 0.0, 0.0, ground);
-  if (h < 1800.0) { cut.start = bot.y; cut.end = top.y; }
+  if (h < CLOUDS_BASE) { cut.start = bot.y; cut.end = top.y; }
   else {
     if (h > CLOUDS_TOP) {
-      if (top.x >= FAR || top.x < 0.0) { return cut; }
-      cut.start = top.x;
+      if (top.x < FAR && top.x >= 0.0) { cut.start = top.x; }
     }
-    cut.end = top.y;
+    if (h <= CLOUDS_TOP || cut.start > 0.0) { cut.end = top.y; }
     if (bot.x < FAR && bot.x > 0.0) {
       if (ground < FAR) { cut.end = bot.x; } else { cut.rise = bot.y; }
     }
   }
+  // (A storm stands far out over the other clouds.)
+  let storms = stormSpan(h, rd);
+  if (storms.y > storms.x) { cut.start = select(min(cut.start, storms.x), storms.x, cut.end <= cut.start); cut.end = max(cut.end, storms.y); }
   cut.end = min(cut.end, ground);
   return cut;
 }
 
-/** Where on a ray the first cloud can be, for what stands in the scene: over the ice it is the ice. */
+/** Where on a ray the first cloud can be, for what stands in the scene: over the ice it is the ice, over the middle sheet that. */
 fn entryOf(h: f32, rd: vec3<f32>, start: f32) -> f32 {
-  if (h > ICE && rd.y < -0.03) { return min(start, (ICE - h) / rd.y); }
-  return start;
+  var entry = start;
+  if (h > ICE && rd.y < -0.03) { entry = min(entry, (ICE - h) / rd.y); }
+  if (MIDDLE.x > 0.0 && h > MIDDLE.w && rd.y < 0.0) {
+    let sheet = through(h, rd, MIDDLE.w);
+    if (sheet.x < FAR) { entry = min(entry, sheet.x); }
+  }
+  return entry;
 }
 
 /** How far along a ray what the depth says stands, metres; FAR where nothing was drawn. */
@@ -109,7 +118,7 @@ fn vsMain(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
 const depthWgsl = (binding: number, samples: number) => `@group(0) @binding(${binding}) var depthTex: ${samples > 1 ? "texture_depth_multisampled_2d" : "texture_depth_2d"};
 const SAMPLES: i32 = ${samples};`;
 /** (A single picture has levels where a multiple one has samples: only its first is asked for.) */
-const viewWgsl = (form: CloudForm) => VIEW_WGSL.replaceAll("ICE", `${ICE_M}.0`).replaceAll("CLOUDS_TOP", form.top.replace("CLOUD_BOT", "1800.0").replace(/^(.*)$/, "($1)"));
+const viewWgsl = (form: CloudForm) => VIEW_WGSL.replaceAll("ICE", `${ICE}.x`).replaceAll("MIDDLE", MIDDLE).replaceAll("CLOUDS_TOP", `(${form.top})`).replaceAll("CLOUDS_BASE", form.base!);
 
 /** The air between the eye and what is seen, for the clouds and the land alike. Needs `aloft`. */
 export const HAZE_WGSL = /* wgsl */ `
@@ -172,33 +181,51 @@ fn fsMain(@builtin(position) pos: vec4<f32>) -> Found {
   let zenithSkyCol = textureSampleLevel(groundViewTex, skyViewSampler, skyViewUV(vec3<f32>(0.0, 1.0, 0.0)), 0.0).rgb;
   let horizSkyCol = textureSampleLevel(groundViewTex, skyViewSampler, skyViewUV(normalize(vec3<f32>(sunDir.x * 0.35, 0.055, sunDir.z * 0.35))), 0.0).rgb;
 
+  let shadedAir = airUnder(skyCol, zenithSkyCol, solarSpectrum * sunIllum * tSunGround, eyeHigh, rd);
+
   var weightedDist = 0.0;
   var weightSum = 0.0;
   var front = FAR;
   // (From the ground the clouds go out just over the horizon, as they always did.)
-  let horizVis = mix(smoothstep(0.012, 0.068, rd.y), 1.0, aloft);
+  let horizVis = mix(smoothstep(${KIND_WGSL.fadeLow}, ${KIND_WGSL.fadeHigh}, rd.y) * mix(1.0, smoothstep(46000.0, 24000.0, tStart), ${form.grey}), 1.0, aloft);
 
   if (tEnd > tStart && horizVis > 0.0 && tStart <= mix(66000.0, 120000.0, aloft)) {
 ${form.walk}
   }
 
+  accumLight = slate(accumLight, ${form.grey} * sunk(eyeHigh), sunDir.y);
   let avgDist = select(tStart, weightedDist / max(weightSum, 1e-4), weightSum > 1e-4);
-  let effTrans = mix(1.0, transmittance, horizVis);
-  let aerial = clear(eyeHigh, avgDist, eyeHigh + rd.y * avgDist + (1.0 - rd.y * rd.y) * avgDist * avgDist / (2.0 * R_EARTH));
+  // (A grey sky does not end over the horizon in open air: what is seen there is the air in its shade.)
+  let shutOff = select(0.0, ${form.grey} * (1.0 - horizVis), cut.ground >= FAR);
+  if (${form.grey} > 0.0 && shutOff > 0.01) { front = min(front, cut.start); }
+  // (Nor does a level way through the layer itself, long as it is, come out in the open.)
+  let leaks = transmittance * horizVis * ${form.grey} * smoothstep(6000.0, 18000.0, tStart) * (1.0 - aloft)
+    + transmittance * horizVis * min(1.6 * ${form.grey}, 1.0) * smoothstep(0.2, 0.14, ${KIND_WGSL.level}) * sunk(eyeHigh) * aloft * select(0.0, 1.0, cut.ground >= FAR);
+  if (${form.grey} > 0.0 && leaks > 0.01) { front = min(front, cut.start); }
+  var effTrans = mix(1.0, transmittance, horizVis) - shutOff - leaks;
+  let aerial = clear(eyeHigh, avgDist, eyeHigh + rd.y * avgDist + (1.0 - rd.y * rd.y) * avgDist * avgDist / (2.0 * R_EARTH)) * exp(-avgDist * 0.00003 * ${form.grey} * (1.0 - aloft));
   // The air's light before the cloud: of all there is that way, up to the open sky or to the land, the share that has come so far.
   var share = vec3<f32>(1.0) - aerial;
   if (cut.ground < FAR && aloft > 0.0) { share = mix(share, min(vec3<f32>(1.0), share / max(vec3<f32>(1.0) - clear(eyeHigh, cut.ground, 0.0), vec3<f32>(1e-4))), aloft); }
-  let cloudLit = accumLight * horizVis * aerial + skyCol * share * (1.0 - effTrans);
+  var cloudLit = (accumLight * horizVis + shadedAir * (shutOff + leaks)) * aerial + shadedAir * share * (1.0 - effTrans);
 
-${form.veil}
+${form.rains ? `  // (Seen from under them.)
+  if (aloft < 1.0 && lim >= FAR && cut.ground >= FAR) {
+    let wet = rainOf(rd, eyeHigh, cut.start, 0.5) * (1.0 - aloft);
+    cloudLit = mix(cloudLit, shadedAir * 0.95, wet);
+    effTrans *= 1.0 - wet;
+  }
+` : ""}${form.veil}
 
   let solid = weightSum > 0.03;
   var far = vec2<f32>(min(200.0, 9.2 / max(abs(rd.y), 0.03)), 0.0);
   if (iceFar > 0.0) { far.x = iceFar * 0.001; }
-  if (cut.ground < FAR && eyeHigh < ${ICE_M}.0) { far = vec2<f32>(cut.ground * 0.001, -1.0); }
+  if (cut.ground < FAR && eyeHigh < ${ICE}.x) { far = vec2<f32>(cut.ground * 0.001, -1.0); }
   if (lim < FAR) { far = vec2<f32>(lim * 0.001, -1.0); }
+  if (midSeen > 0.12) { far = vec2<f32>(midFar * 0.001, 1.0); }
   if (solid) { far = vec2<f32>(avgDist * 0.001, 1.0); }
-  if (cirrusTrans < 0.999) { front = min(front, iceFar); }
+  if (cirrusTrans < 0.999) { front = min(front, select(FAR, iceFar, iceFar > 0.0)); }
+  if (midSeen > 0.001) { front = min(front, midFar); }
   front = min(front, lim);
   return Found(vec4<f32>(max(cloudLit * cirrusTrans + cirrusHdr, vec3<f32>(0.0)), effTrans * cirrusTrans), vec4<f32>(far, min(front * 0.001, 1000.0), 1.0));
 }
@@ -210,7 +237,7 @@ ${form.veil}
  */
 const gatherWgsl = (form: CloudForm, samples: number) => /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
-struct ExtraUniforms { e: array<vec4<f32>, 20>, };
+struct ExtraUniforms { e: array<vec4<f32>, ${EXTRA_LONG}>, };
 @group(0) @binding(0) var<uniform> uni: Uniforms;
 @group(0) @binding(1) var<uniform> extra: ExtraUniforms;
 @group(0) @binding(2) var currTex: texture_2d<f32>;
@@ -221,7 +248,7 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(7) var ageTex: texture_2d<f32>;
 ${depthWgsl(8, samples)}
 @group(0) @binding(9) var skyViewSampler: sampler;
-${SKY_UV_WGSL}${viewWgsl(form)}${TRIANGLE_WGSL}
+${SKY_UV_WGSL}${STORM_SPAN_WGSL}${viewWgsl(form)}${TRIANGLE_WGSL}
 fn rgbToYcocg(c: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
 }
@@ -253,10 +280,12 @@ fn fsMain(@builtin(position) pos: vec4<f32>) -> Out {
   }
   let grain = fract(52.9829189 * fract(dot(pos.xy + 5.588238 * f32(u32(extra.e[1].z) % 64u), vec2<f32>(0.06711056, 0.00583715))));
   let held = vec4<f32>(half(got.sky.r, grain), half(got.sky.g, grain), half(got.sky.b, grain), half(got.sky.a, grain));
+  // (A ray ends where 0.025 of what is behind still comes through: that is as good as nothing, but not of the sun's face.)
+  if (length(rd - uni.u[7].xyz) < 0.0065) { seen.a = sunThrough(max(seen.a / f32(SAMPLES) - 0.025, 0.0) / 0.975) * f32(SAMPLES); }
   return Out(held, seen / f32(SAMPLES), vec2<f32>(got.age, min(lim * 0.001, 1000.0)));
 }
 
-/** (march.ts says why.) */
+${SUN_THROUGH_WGSL}/** (march.ts says why.) */
 fn half(v: f32, grain: f32) -> f32 {
   if (v < 1e-4) { return max(v, 0.0); }
   let step = bitcast<f32>((bitcast<u32>(v) & 0x7f800000u) - (10u << 23u));

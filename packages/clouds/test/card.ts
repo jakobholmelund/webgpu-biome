@@ -24,7 +24,7 @@ export function card() {
       beginComputePass:()=>({
         setPipeline:(p:{entryPoint:string})=>passes.push(p.entryPoint),
         setBindGroup(){},dispatchWorkgroups(){},end(){},
-      }),copyTextureToTexture(){},clearBuffer(){},finish(){},
+      }),copyTextureToTexture(){},copyBufferToTexture(){},clearBuffer(){},finish(){},
     }),
     queue:{ submit(){}, writeTexture(){}, writeBuffer(b:{label:string},_offset:number,data:Float32Array) {
       if (b.label==="cloud receivers") ground.receivers=data;
