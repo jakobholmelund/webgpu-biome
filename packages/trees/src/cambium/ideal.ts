@@ -990,7 +990,7 @@ function branchOut(sk: Skeleton, t: TwigInstances, stay: readonly number[], poin
 }
 
 /** The nodes with a spray on them or farther out, from the nodes the sprays stand on. */
-function leafy(sk: Skeleton, nodes: Iterable<number>): Uint8Array {
+export function leafy(sk: Skeleton, nodes: Iterable<number>): Uint8Array {
   const is = new Uint8Array(sk.count);
   for (const j of nodes) is[j] = 1;
   for (let i = sk.count - 1; i > 0; i--) if (is[i] && sk.parent[i] >= 0) is[sk.parent[i]] = 1;

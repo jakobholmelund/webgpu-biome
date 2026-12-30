@@ -766,8 +766,9 @@ function linesOf(tree: GrownTree, shape: TierShape): WoodLines {
       support[p] = Math.max(support[p], support[i]);
     }
   }
+  // (The stem right to its top, thin as it is there: without its last metre a conifer's top shoots stood in the air over it.)
   const kept = (i: number) => i >= 0 && sk.parent[i] >= 0 &&
-    (R[i] >= thinnest || (support !== undefined && support[i] >= reach));
+    (R[i] >= thinnest || (support !== undefined && (support[i] >= reach || (fitted && sk.order[i] === 0 && tree.nodeState?.[i] !== 2))));
   // (By the sprays themselves in the look that draws them: they have their full size there, and are all its leaves.)
   const leaves = fitted && tree.cambium?.twigs?.count ? tree.cambium.twigs : tree.grafts;
   const on = support && leaves?.count ? outToLeaves(tree, leaves, support, kept, fitted ? 0.6 * reach : Infinity) : undefined;

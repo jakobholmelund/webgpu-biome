@@ -21,6 +21,7 @@ import { lobeCount } from "./lobes.ts";
 import { BROAD_ROUNDS, drawIn, idealGenes, idealRecipe, idealizeCrown, onlySprays, withoutLoneLimbs, withoutWires } from "./cambium/ideal.ts";
 import { spraysThatShow } from "./cambium/overlap.ts";
 import { leafyTips } from "./cambium/tip.ts";
+import { withoutLoneTufts } from "./cambium/loneTufts.ts";
 import { RIM_HANG_LEAST, RIM_HANG_MOST } from "./cambium/scaffold.ts";
 import { type EnvironmentObstacle } from "./cambium/sky.ts";
 import { buildTwigPrototypes } from "./cambium/twigs.ts";
@@ -1611,7 +1612,7 @@ export function finishCambiumTree({ tree, dna, drawn }: ReturnType<typeof cambiu
   // (A natural tree of a species that has an ideal keeps the limbs that arch over as it grew them.)
   const lay = (t: GrownTree): GrownTree => ramify(t, dna, seed, drawn || !idealRecipe(dna)), first = lay(tree);
   const laid = first.cambium && dna.weeps !== undefined ? withoutLoneLimbs(tree, first, lay, Boolean(dna.wideCrown) && !fullyWeeps(dna)) : first;
-  const whole = overHill(drawn ? laid : fullSprays(laid, dna));
+  const full = drawn ? laid : fullSprays(laid, dna), whole = overHill(dna.weeps !== undefined && full.cambium ? withoutLoneTufts(full) : full);
   const tapered = taperStem(whole, dna);
   return dna.weeps !== undefined && tapered.cambium ? onItsSprays(tapered, dna.weeps) : tapered;
 }

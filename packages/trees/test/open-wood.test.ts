@@ -42,3 +42,17 @@ test("in the middle distance no wood is left out where one would see that it is 
   }
   assert.ok(open > 100, `${open} pieces stand in the open`);
 });
+
+test("in the middle distance a tree's stem is drawn to its top, and no shoots stand in the air over it", () => {
+  for (const [name, height, crownRadius, crownBase, trunkRadius, seed] of [
+    ["European larch", 19, 3.9, 2.8, 0.25, 325], ["Spruce", 16, 3.1, 1.2, 0.21, 98614], ["Silver birch", 8.7, 3.2, 1.7, 0.12, 45],
+  ] as [string, number, number, number, number, number][]) {
+    const tree = growCambiumTree(ALL_SPECIES.find((s) => s.name === name)!, { height, crownRadius, crownBase, trunkRadius }, seed, undefined, { ideal: 1 }), s = tree.skeleton;
+    let top = 0;
+    for (let i = 1; i < s.count; i++) if (s.order[i] === 0 && s.y[i] > s.y[top] && tree.nodeState?.[i] !== 2) top = i;
+    const { attributes: { position: { array: p } } } = woodPieces([tree], FITTED_SHAPES[1]);
+    let short = Infinity;
+    for (let k = 0; k < p.length; k += 3) short = Math.min(short, Math.hypot(p[k] - s.x[top], p[k + 1] - s.y[top], p[k + 2] - s.z[top]));
+    assert.ok(short < 0.05, `${name}, ${height} m: its stem ends ${short.toFixed(2)} m short of its top`);
+  }
+});
