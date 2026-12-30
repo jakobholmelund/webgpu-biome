@@ -27,6 +27,7 @@ Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5
 
 ### Added
 
+- `variants: { mostVariants }` holds a set to a number of grown trees, all its species together. The shapes that are missed least are given up, and trees near each other take different ones where they can. It is meant for trees on slopes, which ask for up to three times as many shapes. Without it a set is planned as before.
 - Genes `limbScatter`, `leaderNod`, `limbFan`, `lowFork`, `stemTaper`, `limbsBetween`, `leaderLimbs`, `bushShoots`, `weepHeight`, `limbWood` and `leaderLoss`. All are 0 where a code does not have them, and an older code reads as it did.
 
 ### Fixed
