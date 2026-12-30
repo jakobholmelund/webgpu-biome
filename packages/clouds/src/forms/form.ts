@@ -3,6 +3,8 @@ export interface CloudForm {
   /** Has also `cloudExact(pos, high)`, the cloud at its finest however far off, and `cloudMaybe(pos, high)`, false where there is surely none. */
   body: string;
   top: string; haze: string; walk: string; veil: string;
+  /** What stands at binding 4, a volume: the towers' plumes if it is not said. */
+  volume?: string;
 }
 
 /**

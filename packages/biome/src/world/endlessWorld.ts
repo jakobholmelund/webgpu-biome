@@ -1148,10 +1148,8 @@ export function createEndlessWorld(options: EndlessWorldOptions = {}): EndlessWo
       hemiLight.intensity = smoothHemiIntensity;
 
       const bsmBasis = sky.getBeerShadowBasis(activeSkyPreset);
-      if (sky.beerShadowTex instanceof THREE.ExternalTexture) {
-        clipmap.setBeerShadowTexture(sky.beerShadowTex);
-        distantForest.setBeerShadowTexture(sky.beerShadowTex);
-      }
+      clipmap.setBeerShadowTexture(sky.beerShadowTex);
+      distantForest.setBeerShadowTexture(sky.beerShadowTex);
       if (sky.skyViewTex instanceof THREE.ExternalTexture) {
         clipmap.setSkyViewTexture(sky.skyViewTex);
         distantForest.setSkyViewTexture(sky.skyViewTex);

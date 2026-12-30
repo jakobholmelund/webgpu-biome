@@ -44,10 +44,13 @@ export const MORE: View[] = [
   { name: "closedsnow", says: "a closed sky over snow", sun: 45, side: 60, pitch: 35, cover: 0.85, land: [0.8, 0.82, 0.86] },
   { name: "thick", says: "very thick clouds under a high sun", sun: 75, side: 120, pitch: 25, cover: 0.55, density: 3 },
   { name: "far", says: "another place in the same sky", sun: 50, side: 110, pitch: 24, cover: 0.55, time: 4000 },
+  { name: "lastlight", says: "many clouds, the sun almost down", sun: 5, side: 90, pitch: 12, cover: 0.62 },
 ];
 /** For the sky for an eye anywhere alone (`--high`): from over the clouds and from inside them. None of these has been fitted to. */
 export const HIGH: View[] = [
   { name: "lowabove", says: "their tops under a low sun", sun: 9, side: 80, pitch: -20, cover: 0.55, eye: 6000 },
+  { name: "rows", says: "over rows of them, the sun almost down", sun: 5, side: 75, pitch: -14, cover: 0.62, eye: 5500 },
+  { name: "lane", says: "between them under a low sun", sun: 8, side: 100, pitch: 2, cover: 0.6, eye: 2600 },
   { name: "flying", says: "from 11 km, as from an airliner", sun: 50, side: 120, pitch: -28, cover: 0.6, eye: 11000 },
   { name: "facing", says: "over them, towards the sun", sun: 25, side: 15, pitch: -22, cover: 0.6, eye: 5600 },
   { name: "down", says: "straight down on them", sun: 45, side: 60, pitch: -80, cover: 0.6, eye: 7000 },

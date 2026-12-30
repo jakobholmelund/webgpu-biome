@@ -54,7 +54,7 @@ function pipesFor(shared: SkyShared, samples: 1 | 4) {
     });
   };
   const made = {
-    march: pipe("clouds anywhere, rays", DOMES_ANYWHERE_WGSL(samples), [buffer(0), buffer(1), map(2, "3d"), map(3, "3d"), map(5), map(6), map(7), sampler(9), sampler(10), sampler(11), buffer(12), map(13), depth(14)], ["rgba16float", "rgba16float"]),
+    march: pipe("clouds anywhere, rays", DOMES_ANYWHERE_WGSL(samples), [buffer(0), buffer(1), map(2, "3d"), map(3, "3d"), map(4, "3d"), map(5), map(6), map(7), sampler(9), sampler(10), sampler(11), buffer(12), map(13), depth(14)], ["rgba16float", "rgba16float"]),
     gather: pipe("clouds anywhere, gathered", DOMES_GATHER_WGSL(samples), [buffer(0), buffer(1), map(2), map(3), sampler(4), map(5), map(6), map(7), depth(8), sampler(9), buffer(10)].map((e) => (e.binding === 10 ? { ...e, binding: 12 } : e)), ["rgba16float", "rgba16float", "rg16float"]),
   };
   shared.pipes.set(samples, made);
@@ -141,7 +141,7 @@ export class SkyView {
       const deep = depth.createView({ aspect: "depth-only" }), [uni, extra, eye] = this.buffers.map((b) => ({ buffer: b })), views = this.views!;
       const group = (pipe: GPURenderPipeline, all: Record<number, GPUBindingResource>) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: Object.entries(all).map(([binding, resource]) => ({ binding: Number(binding), resource })) });
       this.groups = {
-        march: group(pipes.march, { 0: uni, 1: extra, 2: maps[2], 3: maps[3], 5: maps[5], 6: maps[6], 7: maps[7], 9: maps[9], 10: maps[10], 11: maps[11], 12: eye, 13: maps[13], 14: deep }),
+        march: group(pipes.march, { 0: uni, 1: extra, 2: maps[2], 3: maps[3], 4: maps[4], 5: maps[5], 6: maps[6], 7: maps[7], 9: maps[9], 10: maps[10], 11: maps[11], 12: eye, 13: maps[13], 14: deep }),
         // (By the picture it reads.)
         gather: this.kept.map((from) => group(pipes.gather, { 0: uni, 1: extra, 2: views.fresh, 3: from.history, 4: maps[10], 5: maps[7], 6: views.far, 7: from.age, 8: deep, 9: maps[11], 12: eye })),
       };
@@ -163,6 +163,8 @@ export class SkyView {
     uni.set([width, height], 0); uni[3] = this.frames;
     uni.set([ahead.x, ahead.y, ahead.z, 1 / this.lens[1], right.x, right.y, right.z, this.lens[1] / this.lens[0], up.x, up.y, up.z, leapt ? 1 : 0, ...was.ahead, 0, ...was.right, 0, ...was.up, 3], 4);
     extra.set([width, height, Math.ceil(width / 2), Math.ceil(height / 2), ...getBayerOffset2x2(this.frames), this.frames], 0);
+    // (The way to a low sun is kept from where the sky's own eye was.)
+    extra[74] += eye[0] - extra[58]; extra[75] += eye[2] - extra[59];
     extra[55] = eye[1]; extra[58] = eye[0]; extra[59] = eye[2];
     extra.set([gone[0] + wind[0], gone[1], gone[2] + wind[1], changes ? 3 : 8, gone[0] + wind[0] * 1.8, gone[1], gone[2] + wind[1] * 1.8, 0], 60);
     const { near = 0.1, far = 2000 } = camera, lens = this.lens;

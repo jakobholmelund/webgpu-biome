@@ -10,8 +10,8 @@ const WIDE = 640, HIGH = 360;
 
 /** A sky, a scene's depth and a renderer that only counts. */
 function stage(cards = card()) {
-  const { device } = cards, depth = new DepthTexture(WIDE, HIGH), all = { width: WIDE, height: HIGH, sampleCount: 1, createView: () => ({}) };
-  const renderer = { backend: { device, get: (t: unknown) => (t === depth ? { texture: all } : {}) }, xr: { isPresenting: false }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(WIDE, HIGH) } as Record<string, unknown>;
+  const depth = new DepthTexture(WIDE, HIGH), all = { width: WIDE, height: HIGH, sampleCount: 1, createView: () => ({}) };
+  const renderer = { initTexture: cards.renderer.initTexture, backend: { ...cards.renderer.backend, get: (t: object) => (t === depth ? { texture: all } : cards.renderer.backend.get(t)) }, xr: { isPresenting: false }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(WIDE, HIGH) } as Record<string, unknown>;
   const sky = createVolumetricSky({ anywhere: true }), camera = new PerspectiveCamera(60, WIDE / HIGH, 0.5, 40000);
   const over = (c = camera) => sky.over(vec4(0, 0, 0, 1) as never, texture(depth) as unknown as TextureNode, { camera: c });
   const sun = [0, 0.8, 0.6] as const;

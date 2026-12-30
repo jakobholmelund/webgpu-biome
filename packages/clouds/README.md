@@ -45,7 +45,6 @@ A whole page's script:
 
 ```js
 import * as THREE from "three/webgpu";
-import { color, normalWorld, positionWorld, uniform } from "three/tsl";
 import { computeSunDirection, createVolumetricSky } from "webgpu-clouds";
 
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -63,11 +62,13 @@ camera.lookAt(0, 26, -60);
 const sky = createVolumetricSky();
 scene.add(sky.mesh);
 
-// Land that the clouds' shadows pass over.
+// The sun, which comes through the clouds: their shadows pass over all that it lights.
 const sun = computeSunDirection(35, 140); // degrees up, then round from +z towards +x
-const land = new THREE.MeshBasicNodeMaterial();
-const direct = sky.transmission(positionWorld).mul(normalWorld.dot(uniform(new THREE.Vector3(...sun))).max(0));
-land.colorNode = color("#4c5f2a").mul(direct.mul(2.4).add(0.5));
+const light = sky.shade(new THREE.DirectionalLight("white", 3));
+light.position.set(...sun);
+scene.add(light, new THREE.HemisphereLight("#bcd3ea", "#4c5f2a", 0.7));
+
+const land = new THREE.MeshStandardMaterial({ color: "#7f9a55", roughness: 1 });
 scene.add(new THREE.Mesh(new THREE.CircleGeometry(20000, 64).rotateX(-Math.PI / 2), land));
 
 renderer.setAnimationLoop((ms) => {
@@ -78,8 +79,10 @@ renderer.setAnimationLoop((ms) => {
 
 - **The picture.** `sky.mesh` fills the screen behind everything else, in linear light, for a scene with a sun of strength 3 or so and tone mapping of its own.
 - **Each frame**: `update(renderer, camera, frame)`, before you draw. Only `time` is required. `coverage` is how cloudy it is, `density` how thick the clouds are, and `air` what the air is like: start from `CLEAR_DAY`, and go from one air to another with `mixSkyAir(a, b, t)`.
-- **On your things**: `sky.transmission(position)` is how much sun comes through the clouds to a place, up to 22 km from the camera. `sky.color(direction)` is the sky's colour that way, for water and fog. It knows the clouds only where the eye sees them just now, and gives open sky elsewhere.
+- **Their shadow.** `sky.shade(light)` once, before the first frame, and that `DirectionalLight` comes through the clouds to everything it lights, whatever its material; it keeps the shadows of its own. A sky made anew needs a new light. For a shader of yours `sky.transmission(position)` is the same as a number: how much of the sun comes to a place, 0 to 1. The shadow lies on the land as the clouds go, finer near the eye (dots of 16 m), and ends softly some 20 km off.
+- **For water and fog**: `sky.color(direction)` is the sky's colour that way. It knows the clouds only where the eye sees them just now, and gives open sky elsewhere.
 - **The domes' light.** With `form: "domes"` sun, sky and land each light the clouds. `land` is the colour of the ground round about: give it snow or red sand and it shows on their undersides. `cloudLight` is how much of the sun they get: 1 is the share the blue behind them is drawn with, less of it gives them more form, more makes them glare.
+- **Behind hills and woods.** Give `depth` in `frame`, what your scene's `pass()` keeps (`scenePass.getTexture("depth")`), and clouds that nobody can see are drawn only now and then. That spares a third of their work in a thin wood and two thirds in a thick one, less while the camera turns between thin trees. What one sees the sky through, a window say, must leave no depth (`depthWrite: false`). With `anywhere` it does nothing.
 - **Speed.** `steps` (28 to 128, default 64, with `anywhere` 96) is how finely a ray is followed. `pictureHeight` in `frame` draws the sky with fewer dots than the canvas: clouds are soft, and few will see it. (With `anywhere` the clouds are as large as the pass they are put over: make that smaller with its `setResolutionScale()`.)
 - **For a moving camera.** A quarter of the picture is drawn anew each frame, and what is gathered goes with the clouds as the camera turns and travels and the wind blows. When the camera leaps more than 400 m or the clouds become others (`seed`, a jump in `coverage` or `density`), the old picture is dropped at once. The new one looks settled after about five frames and has all its detail after some thirty.
 - **From where.** As it is here it draws clouds over the horizon only: seen from among the clouds or from above them there are none. For that see below.
@@ -132,9 +135,9 @@ renderer.setAnimationLoop((ms) => {
 - **Heights** are metres over the sea: the clouds' bases lie at 1800 m, their highest tops at 4500 m and the thin ice at 9200 m. `eye` in `frame` moves the whole sky under your scene, if its ground lies elsewhere. Clouds are drawn up to 120 km from the eye, thinning out from 60 km, so the highest one should look from is some 12 km.
 - **Under the horizon** `sky.mesh` has a plain at sea level in the colour `land`, with the clouds' shadow on it. It comes in between 300 and 1500 m of height: nearer the ground, draw land of your own.
 - **`over(color, depth, { camera })`** goes first in your chain of effects, before bloom and tone mapping. It finds the camera of a `pass()` by itself; it has to be a perspective one. Depth may be the usual, reversed or logarithmic, with one or four samples a dot. What glass or water you have drawn without depth, the clouds behind it are drawn over.
-- **Several cameras**, as for a split screen: call `over` once for each. Each gathers a picture of its own and costs as much as the first. `dispose()` of one that you no longer show. `update` is still called once a frame, with the main camera: the air's colour is made for its height and the clouds' shadow for 22 km round it, so the others should be near it, above all in height. In a headset the scene stays as it is, without clouds.
+- **Several cameras**, as for a split screen: call `over` once for each. Each gathers a picture of its own and costs as much as the first. `dispose()` of one that you no longer show. `update` is still called once a frame, with the main camera: the air's colour is made for its height and the clouds' shadow for some 20 km round it, so the others should be near it, above all in height. In a headset the scene stays as it is, without clouds.
 - **Far things** need a haze of their own, or they look nearer than the clouds beside them. `sky.air(direction)` is its colour: `mix(lit, sky.air(direction), float(1).sub(distance.mul(-0.00002).exp()))`. (`sky.color(direction)` has the clouds in it, for what mirrors them.)
-- **Cost.** 1.4 to 3.2 ms of the graphics card a frame for each camera, at 1920 × 1080 on an Apple M3 Max: most inside a cloud or right under one. Just at the base of a closed deck, in a band some 60 m high, it goes up to 7 ms. From the ground that is a quarter to a third more than the usual sky.
+- **Cost.** 1.4 to 3.2 ms of the graphics card a frame for each camera, at 1920 × 1080 on an Apple M3 Max: most inside a cloud or right under one. Just at the base of a closed deck, in a band some 60 m high, it goes up to 5 ms. From the ground that is a quarter to a third more than the usual sky.
 
 `pnpm lab:clouds` has a range of mountains to fly through at <http://localhost:5179/lab/flight.html>.
 

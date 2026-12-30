@@ -1,5 +1,6 @@
 // Each ray's way through the clouds: half as wide and high as the picture, another quarter of its dots every frame. From Tripmosphere, an earlier project by the same author.
 
+import { TILE } from "./hidden.ts";
 import { DOMES_FORM } from "../forms/domes.ts";
 import { CLOUD_LIGHT_WGSL, type CloudForm } from "../forms/form.ts";
 import { TOWERS_FORM } from "../forms/towers.ts";
@@ -51,7 +52,7 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(1) var<uniform> extra: ExtraUniforms;
 @group(0) @binding(2) var shapeTex: texture_3d<f32>;
 @group(0) @binding(3) var detailTex: texture_3d<f32>;
-@group(0) @binding(4) var fluidTex: texture_3d<f32>;
+@group(0) @binding(4) var ${form.volume ?? "fluidTex"}: texture_3d<f32>;
 @group(0) @binding(5) var weatherTex: texture_2d<f32>;
 @group(0) @binding(6) var transLutTex: texture_2d<f32>;
 @group(0) @binding(7) var skyViewLutTex: texture_2d<f32>;
@@ -118,7 +119,11 @@ ${form.body}
 
 ${SUN_WGSL}`;
 
-const cloudRaymarchWgsl = (form: CloudForm) => /* wgsl */ `${rayHeadWgsl(form)}
+/** What is not looked at anew, for something stands before it: `far` says so (hidden.ts). */
+const LEFT = "-3.0";
+
+const cloudRaymarchWgsl = (form: CloudForm, hides = false) => /* wgsl */ `${rayHeadWgsl(form)}${hides ? `
+@group(0) @binding(12) var hiddenTex: texture_2d<f32>;` : ""}
 struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
 
 @vertex
@@ -164,7 +169,14 @@ fn fsMain(in: VSOut) -> Found {
     return Found(vec4<f32>(skyCol + sunDisc, 1.0), vec2<f32>(60.0, 0.0));
   }
 
-  let obsAltM = extra.e[13].w;
+${hides ? `  if (extra.e[16].w > 0.5 && textureLoad(hiddenTex, vec2<i32>(fullPix) / ${TILE}, 0).r > 0.5) {
+    // (Not where it comes in at the picture's edge: there is no light of before to keep.)
+    let w = rd * 6000.0 + extra.e[15].xyz;
+    let a = dot(w, uni.u[4].xyz);
+    let n = vec2<f32>(dot(w, uni.u[5].xyz) / (uni.u[5].w * uni.u[4].w), dot(w, uni.u[6].xyz) / uni.u[4].w);
+    if (a > 0.0 && max(abs(n.x), abs(n.y)) < a * 0.99) { return Found(vec4<f32>(0.0), vec2<f32>(${LEFT}, 0.0)); }
+  }
+` : ""}  let obsAltM = extra.e[13].w;
   let ro = vec3<f32>(0.0, R_EARTH + obsAltM, 0.0);
   let hitBot = intersectShell(ro, rd, R_EARTH + CLOUD_BOT);
   let hitTop = intersectShell(ro, rd, R_EARTH + ${form.top});
@@ -211,9 +223,9 @@ ${form.veil}
 
 export const CLOUD_RAYMARCH_WGSL = cloudRaymarchWgsl(TOWERS_FORM);
 /** The same for `clouds: "domes"`. */
-export const DOMES_RAYMARCH_WGSL = cloudRaymarchWgsl(DOMES_FORM);
+export const DOMES_RAYMARCH_WGSL = cloudRaymarchWgsl(DOMES_FORM, true);
 
-export const TEMPORAL_RESOLVE_WGSL = /* wgsl */ `
+const resolveWgsl = (hides: boolean) => /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
 struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 
@@ -294,7 +306,38 @@ fn before(at: vec2<f32>) -> vec4<f32> {
   return sum / (w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y));
 }
 
-/**
+${hides ? `/** What stands behind something keeps its light, moved to where it is now; new rays soon take its place when it comes out. */
+fn kept(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
+  let size = extra.e[0].xy;
+  let was = rd * 6000.0 + extra.e[15].xyz;
+  let ahead = max(dot(was, uni.u[4].xyz), 1e-3);
+  let ndc = vec2<f32>(dot(was, uni.u[5].xyz) / (ahead * uni.u[5].w * uni.u[4].w), dot(was, uni.u[6].xyz) / (ahead * uni.u[4].w));
+  let at = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let age = textureLoad(ageTex, clamp(vec2<i32>(at * size), vec2<i32>(0, 0), vec2<i32>(size) - 1), 0).r;
+  return Gathered(textureSampleLevel(historyTex, linClampSampler, at, 0.0), min(age, 2.0));
+}
+
+/** What a dot begins with: its own ray, or of those round about it what was looked at (one that was left out is black). */
+fn start(px: vec2<i32>, tile: vec2<i32>, most: vec2<i32>, turn: vec2<i32>, own: bool) -> vec4<f32> {
+  if (own || extra.e[16].w < 0.5) {
+    return textureSampleLevel(currTex, linClampSampler, clamp((vec2<f32>(px - turn) * 0.5 + 0.5) / extra.e[0].zw, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+  }
+  let at = vec2<f32>(px - turn) * 0.5;
+  let low = vec2<i32>(floor(at));
+  var sum = vec4<f32>(0.0);
+  var many = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let one = low + vec2<i32>(i & 1, i >> 1);
+    let q = clamp(one, vec2<i32>(0, 0), most);
+    let w = (1.0 - abs(at.x - f32(one.x))) * (1.0 - abs(at.y - f32(one.y))) * step(-2.0, textureLoad(farTex, q, 0).x);
+    sum += textureLoad(currTex, q, 0) * w;
+    many += w;
+  }
+  if (many <= 0.0) { return textureLoad(currTex, tile, 0); }
+  return sum / many;
+}
+
+` : ""}/**
  * Of each four dots one has had a ray this frame. Only that one takes anything new; the others keep what they had, moved to where it is now:
  * so a dot is made of rays of its own and nothing is ever smoothed over its neighbours, but where there is no past yet.
  */
@@ -304,12 +347,15 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
   let turn = vec2<i32>(extra.e[1].xy);
   let own = all((px & vec2<i32>(1, 1)) == turn);
   let tile = clamp(px / 2, vec2<i32>(0, 0), most);
-  var fresh = textureLoad(currTex, tile, 0);
+${hides ? `  let begun = Gathered(start(px, tile, most, turn, own), select(0.25, 1.0, own));
+` : `  var fresh = textureLoad(currTex, tile, 0);
   if (!own) {
     fresh = textureSampleLevel(currTex, linClampSampler, clamp((vec2<f32>(px - turn) * 0.5 + 0.5) / extra.e[0].zw, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
   }
   let begun = Gathered(fresh, select(0.25, 1.0, own));
-  if (uni.u[3].w > 0.5) { return begun; }
+`}  if (uni.u[3].w > 0.5) { return begun; }${hides ? `
+  // Well under the horizon there is only air, which has no grain.
+  if (rd.y < 0.012 - 12.0 * uni.u[1].w / size.y) { return begun; }` : ""}
 
   var m1 = vec3<f32>(0.0);
   var m2 = vec3<f32>(0.0);
@@ -317,17 +363,27 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
   var greatest = vec4<f32>(-1e9);
   // (Round about, the nearest cloud: a rim goes with the cloud and not with the sky behind it.)
   var far = textureLoad(farTex, tile, 0).xy;
-  for (var oy = -1; oy <= 1; oy++) {
+${hides ? `  if (far.x < -2.0) { return kept(px, rd); }
+  var many = 0.0;
+` : ""}  for (var oy = -1; oy <= 1; oy++) {
     for (var ox = -1; ox <= 1; ox++) {
       let at = clamp(tile + vec2<i32>(ox, oy), vec2<i32>(0, 0), most);
       let s = textureLoad(currTex, at, 0);
       let y = vec4<f32>(rgbToYcocg(s.rgb), s.a);
-      m1 += y.xyz;
+${hides ? `      // (What was not looked at counts for nothing.)
+      let d = textureLoad(farTex, at, 0).xy;
+      let is = step(-2.0, d.x);
+      many += is;
+      m1 += y.xyz * is;
+      m2 += y.xyz * y.xyz * is;
+      least = min(least, y + (1.0 - is) * 1e9);
+      greatest = max(greatest, y - (1.0 - is) * 1e9);
+      if (is > 0.0 && (d.y > far.y || (d.y == far.y && d.x < far.x))) { far = d; }` : `      m1 += y.xyz;
       m2 += y.xyz * y.xyz;
       least = min(least, y);
       greatest = max(greatest, y);
       let d = textureLoad(farTex, at, 0).xy;
-      if (d.y > far.y || (d.y == far.y && d.x < far.x)) { far = d; }
+      if (d.y > far.y || (d.y == far.y && d.x < far.x)) { far = d; }`}
     }
   }
 
@@ -342,8 +398,8 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
   // (What moves is worn by it: the faster, the sooner new rays have to take its place.)
   var age = min(textureLoad(ageTex, clamp(vec2<i32>(at), vec2<i32>(0, 0), vec2<i32>(size) - 1), 0).r, min(extra.e[15].w, mix(8.0, 4.0, smoothstep(0.1, 1.0, moved))));
 
-  let mean = m1 / 9.0;
-  let spread = sqrt(max(vec3<f32>(0.0), m2 / 9.0 - mean * mean));
+  let mean = m1 / ${hides ? "many" : "9.0"};
+  let spread = sqrt(max(vec3<f32>(0.0), m2 / ${hides ? "many" : "9.0"} - mean * mean));
   // What is far from all there is round about now cannot be right any more. (Standing still there is little to go wrong, and what is finer than the rays lie apart may stand out.)
   let room = mix(uni.u[6].w, 1.0, smoothstep(0.5, 6.0, moved));
   let past = before(at);
@@ -354,11 +410,15 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
   let off = length(old - kept) / max(mean.x, 1e-3);
   age *= 1.0 - 0.75 * smoothstep(0.02, 0.25, off);
   let hist = vec4<f32>(ycocgToRgb(kept), through);
-  if (age < 0.5) { return Gathered(mix(hist, fresh, select(0.5, 0.9, own)), select(0.25, 1.0, own)); }
+  if (age < 0.5) { return Gathered(mix(hist, ${hides ? "begun.sky" : "fresh"}, select(0.5, 0.9, own)), select(0.25, 1.0, own)); }
   if (!own) { return Gathered(hist, age * mix(1.0, 0.97, smoothstep(0.1, 1.0, moved))); }
-  return Gathered(mix(hist, fresh, 1.0 / (age + 1.0)), age + 1.0);
+  return Gathered(mix(hist, ${hides ? "begun.sky" : "fresh"}, 1.0 / (age + 1.0)), age + 1.0);
 }
 `;
+
+export const TEMPORAL_RESOLVE_WGSL = resolveWgsl(false);
+/** The same for `clouds: "domes"`. */
+export const DOMES_RESOLVE_WGSL = resolveWgsl(true);
 
 /** Every way to go through the four dots of a square, one after the other. */
 const TURNS = [0, 1, 2, 3].flatMap((a) => [0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3].flatMap((c) => (new Set([a, b, c]).size === 3 ? [[a, b, c, 6 - a - b - c]] : []))));

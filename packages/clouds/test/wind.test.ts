@@ -6,8 +6,8 @@ import { card } from "./card.ts";
 
 /** Where the clouds have been blown to, and which way and how far they lean, frame by frame. */
 function flown(frames: { time: number; from: number }[], form: "domes" | "towers" = "domes") {
-  const { device, frames: written } = card(), sky = createVolumetricSky({ form }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000);
-  const renderer = { backend: { device }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
+  const { renderer: known, frames: written } = card(), sky = createVolumetricSky({ form }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000);
+  const renderer = { ...known, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
   const out = frames.map(({ time, from }) => {
     written.length = 0;
     sky.update(renderer as never, camera, { time, windAngleDeg: from });

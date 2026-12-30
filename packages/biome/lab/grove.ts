@@ -266,7 +266,7 @@ const draw = (now: number) => {
   }
   const hour = lightNow(), programs = pipelinesOf(renderer);
   const show = () => {
-    if (!off.has("clouds")) clouds.update(seconds, hour);
+    if (!off.has("clouds")) clouds.update(seconds, hour, finish.depth);
     finish.begin(share);
     grove.update(camera, seconds, off, hour, high);
     finish.render(hour, off);

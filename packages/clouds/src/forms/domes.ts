@@ -257,16 +257,8 @@ const SKY_WIRING: DomesWiring = {
 };
 const DOMES_WGSL = domesWgsl(SKY_WIRING);
 
-/** The same body, for the shadow. */
-export const DOMES_SHADOW_WGSL = /* wgsl */ `${DOMES_WGSL}
-fn sampleMacroDensityBSM(pos: vec3<f32>) -> f32 {
-  let high = length(pos) - R_EARTH - CLOUD_BOT;
-  let air = airAt(pos.xz);
-  let depth = domeDepth(high, air);
-  if (high <= 0.0 || !domeNear(air, depth)) { return -1.0; }
-  return domeMuch(domeAt(noisePlace(pos, high), high, air, depth), high, air, depth, SOFT_RIM) * uni.u[11].z;
-}
-`;
+/** The same body, for the way to a low sun (sky/sunway.ts). */
+export const DOMES_SUN_WAY_WGSL = DOMES_WGSL;
 
 /** Metres over the clouds' base of a place `name`. (From the middle of the earth a height is only good to half a metre: too little for a cloud right before the eye.) */
 const highOf = (raised: boolean, name: string) => (raised ? `over(${name})` : `length(${name}) - R_EARTH - CLOUD_BOT`);
@@ -278,7 +270,11 @@ export const LAND_BACK = 0.46;
  * BACK: how much of the land's light a closed sky throws back down to it; as much of the sun's it keeps from it. */
 const SOAK_WGSL = /* wgsl */ `const SOAK: f32 = 0.0031;
 const LEAVES: f32 = 0.32;
+const OTHERS: f32 = SIGMA * 0.1;
 const BACK: f32 = ${LAND_BACK};`;
+
+/** How many heights the map of the way to a low sun has. */
+export const WAY_SLICES = 48;
 
 /** Right before the eye: lumps of 6 m and less. */
 const CLOSE_WGSL = /* wgsl */ `
@@ -290,6 +286,26 @@ const CLOSE_WGSL = /* wgsl */ `
         c.folds += close * 0.2;
       }`;
 
+/**
+ * What the clouds more than 2 km off take of a low sun's light on its way to a place (x and z from the eye, metres over the sea), in metres of
+ * whole cloud: x all of them, y those with open air before them. Nothing under a high sun, and beyond the map. extra.e[17]: the way to the sun, and from how far off it counts; [18]: that way's
+ * heading, and how far the eye, with the air that has gone by, is from the map's middle; [19]: how wide and high it is, by half, its middle, and how far to go by it.
+ */
+const FAR_WAY_WGSL = /* wgsl */ `
+fn farWay(xz: vec2<f32>, tall: f32) -> vec2<f32> {
+  if (extra.e[19].w <= 0.0) { return vec2<f32>(0.0); }
+  let sun = extra.e[17];
+  let heading = extra.e[18].xy;
+  let at = xz + extra.e[18].zw;
+  let along = dot(at, heading);
+  let place = vec2<f32>(dot(at, vec2<f32>(-heading.y, heading.x)) / extra.e[19].x, (tall * length(sun.xz) - along * sun.y - extra.e[19].z) / extra.e[19].y);
+  let out = at + sun.xz * sun.w;
+  let high = (tall + sun.y * sun.w + dot(out, out) / (2.0 * R_EARTH) - CLOUD_BOT) / ${DOMES_DEEP_M}.0;
+  let way = textureSampleLevel(sunWayTex, linClampSampler, vec3<f32>(place * 0.5 + 0.5, high), 0.0).rg * clamp((1.0 - high) * ${WAY_SLICES}.0, 0.0, 1.0);
+  let edge = max(abs(place.x), abs(place.y));
+  return way * extra.e[19].w * (1.0 - smoothstep(0.9, 0.99, edge));
+}`;
+
 const RAISED_WGSL = /* wgsl */ `
 /** 0 for an eye near the ground, 1 for one well above it: with it goes all that is only for the ground, or only for the air. */
 var<private> aloft: f32 = 0.0;
@@ -298,10 +314,7 @@ var<private> outside: f32 = 0.0;
 fn over(q: vec3<f32>) -> f32 { return q.y + dot(q.xz, q.xz) / (2.0 * R_EARTH) - CLOUD_BOT; }
 `;
 
-/** What the eye sees of them. `raised`: places are given from the eye's foot, x, metres over the sea, z; else from the middle of the earth. */
-const domesBody = (raised: boolean) => /* wgsl */ `${raised ? RAISED_WGSL : ""}${raised ? domesWgsl({ ...SKY_WIRING, raised }) : DOMES_WGSL}
-${SOAK_WGSL}
-/** The small lumps, for the eye. far: metres from it. (They are only for the skin: deep inside they would change nothing, and far off they are finer than the picture.) */
+const fineWgsl = (raised: boolean) => /* wgsl */ `/** The small lumps, for the eye. far: metres from it. (They are only for the skin: deep inside they would change nothing, and far off they are finer than the picture.) */
 fn domeFine(coarse: Dome, at: vec3<f32>, high: f32, air: vec3<f32>, depth: f32, far: f32) -> Dome {
   var c = coarse;
   // (Where a large lump ends its skin is drawn in to a third, and small ones with it: they are given back what that takes from them.)
@@ -340,6 +353,16 @@ fn domeFine(coarse: Dome, at: vec3<f32>, high: f32, air: vec3<f32>, depth: f32, 
   return c;
 }
 
+`;
+/** The body with its larger small lumps, for the shadow on the land (sky/landshade.ts). */
+export const DOMES_FINE_WGSL = DOMES_WGSL + fineWgsl(false);
+
+/** What the eye sees of them. `raised`: places are given from the eye's foot, x, metres over the sea, z; else from the middle of the earth. */
+const domesBody = (raised: boolean) => /* wgsl */ `${raised ? RAISED_WGSL : ""}${raised ? domesWgsl({ ...SKY_WIRING, raised }) : DOMES_WGSL}
+${SOAK_WGSL}
+${FAR_WAY_WGSL}
+${fineWgsl(raised)}/** Of the point last lit: what other clouds, with open air between, take of the sun's light, metres of whole cloud. */
+var<private> others: f32 = 0.0;
 /** How much of the sun's light is taken on its way in to a point: for the nearest look the weather is that of the point itself; a thin rim must not have the thick middle behind it as thin. */
 fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
   // (A low sun's light goes a long way through the ragged base. Three looks can all fall into its gaps, so for it the base is whole.)
@@ -361,8 +384,13 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>, air: vec3<f32>) -> f32 {
   let q = p + sunDir * 1050.0;
   let high = ${highOf(raised, "q")};
   let here = airAt(q.xz);
-  way += 1875.0 * smoothstep(-500.0, 1400.0, domeDepth(high, here)) * domeThere(here) * smoothstep(-100.0, 200.0, high);
-  return way * uni.u[11].z;
+  let deep = domeDepth(high, here);
+  way += 1875.0 * smoothstep(-500.0, 1400.0, deep) * domeThere(here) * smoothstep(-100.0, 200.0, high);
+  // And under a low sun all that lies beyond, on the long way out of the clouds.
+  let far = farWay(p.xz, ${raised ? "p.y" : "p.y - R_EARTH"}) * uni.u[11].z;
+  // (Where this cloud has ended by then, all of it is other clouds.)
+  others = mix(far.x, far.y, smoothstep(-200.0, 0.0, deep));
+  return way * uni.u[11].z + far.x - others;
 }
 
 fn cloudMaybe(pos: vec3<f32>, high: f32) -> bool {
@@ -417,12 +445,13 @@ const litWgsl = (faces = "") => /* wgsl */ `        // Light that has been throw
         let first = 0.8 * p0 * exp(-tau * 0.38) + 0.246 * p1 * exp(-tau * 0.042);
         let soaked = (2.75 * max(sunDir.y, 0.0) + 1.2${faces}) * (down + LEAVES) / (toSun + down + 2.0 * LEAVES) + 0.67${faces} * exp(-toSun * 1.91);
         let both = up + down + 2.0 * LEAVES;
-        let rad = sunIn * (first + soaked * holds)
+        let rad = sunIn * exp(-others * OTHERS) * (first + soaked * holds)
           + skyMean * 1.24 * (down + LEAVES) / both
           + landMean * 1.1 * (up + LEAVES) / both * mix(0.6, 1.0, smoothstep(0.1, 0.85, folds));
 `;
 
 export const DOMES_FORM: CloudForm = {
+  volume: "sunWayTex",
   top: `CLOUD_BOT + ${DOMES_DEEP_M}.0`,
   haze: "0.00002",
   body: domesBody(false),
@@ -442,7 +471,8 @@ export const DOMES_FORM: CloudForm = {
       if (high <= 0.0 || !domeNear(air, depth)) {
         lastSkin = min(depth, -1.0);
         lastDist = dist;
-        dist += clamp(-depth - stick, stride * 0.9, stride * 3.0) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
+        let open = -depth - stick;
+        dist += max(stride * 0.9, min(open, max(stride * 3.0, open * 0.8))) * (0.8 + 0.2 * fract(jitter + f32(s) * 0.618));
         continue;
       }
       let at = noisePlace(p, high);
@@ -460,7 +490,7 @@ export const DOMES_FORM: CloudForm = {
       lastDist = dist;
       // (A near one has a crisp edge; far off, one finer than a step would flicker.)
       let d = domeMuch(c, high, air, depth, clamp(dist * 0.005, 8.0, 60.0)) * uni.u[11].z * farFade;
-      let stepNow = stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, min(abs(skin), high))) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
+      let stepNow = stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, abs(skin))) * (0.8 + 0.4 * fract(jitter + f32(s) * 0.618));
       if (d > 0.002) {
 ${litWgsl()}        let stepTrans = exp(-d * SIGMA * stepNow);
         accumLight += transmittance * rad * (1.0 - stepTrans);
@@ -495,6 +525,7 @@ const GROUND_LIGHT_WGSL = SKY_LIGHT_WGSL.replaceAll("skyViewLutTex", "groundView
 
 /** The same clouds for an eye anywhere: under, among or above them (sky/anywhere.ts). */
 export const DOMES_ANYWHERE: CloudForm = {
+  volume: DOMES_FORM.volume,
   top: DOMES_FORM.top,
   haze: DOMES_FORM.haze,
   body: domesBody(true),
@@ -547,10 +578,12 @@ export const DOMES_ANYWHERE: CloudForm = {
       seen.skin += (rim - 3.0) * 0.5 * aloft * mix(3.6, 1.0, smoothstep(80.0, 600.0, high));
       let d = domeMuch(seen, high, air, depth, rim) * uni.u[11].z * farFade;
       // (Along a wall of cloud its skin says how far one can go: in short steps the walk would end beside it.)
-      var stepNow = max(stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, min(abs(skin), high))), -skin * 0.5 * aloft) * (0.8 + 0.4 * dice);
+      var stepNow = max(stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, abs(skin))), -skin * 0.5 * aloft) * (0.8 + 0.4 * dice);
       // (Under the level at which water comes out there is nothing yet: on by what is missing to it, or a level way along the base would end in open sky.)
       if (d <= 0.002 && skin > 0.0) { stepNow = max(stepNow, 2.0 * (domeLevel(air, c.lumps) - c.foot) * aloft * (0.8 + 0.4 * dice)); }
       if (d > 0.002) {
+        // (In the mist at a cloud's foot how thick it is says how far one can go. A rim is as thin, but must not be leapt over.)
+        stepNow = max(stepNow, aloft * smoothstep(60.0, 160.0, skin) * min(0.08 / (d * SIGMA), min(12.0 + 0.12 * dist, 15.0 / max(abs(rd.y), 0.01))));
         front = min(front, dist - before);
 ${litWgsl(" * faces").replace("        let tau = way * SIGMA;", "        let tau = way * SIGMA;\n        let faces = mix(1.0, clamp((depth - outside) / 67.5, 0.0, 1.0), aloft);")}        // (It ends where the scene stands, to the metre.)
         let stepTrans = exp(-d * SIGMA * (min(stepNow, tEnd - dist) + before));

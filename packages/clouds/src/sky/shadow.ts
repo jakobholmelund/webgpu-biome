@@ -1,7 +1,6 @@
-// How much of the sun the clouds take on its way to the ground: a map of them, seen from the sun. From Tripmosphere, an earlier project by the same author.
+// How much of the sun the clouds take on its way to the ground: a map of the towers, seen from the sun (the domes have landshade.ts). From Tripmosphere, an earlier project by the same author.
 
 import { ATMOS_CONSTANTS } from "../air/constants.ts";
-import { DOMES_SHADOW_WGSL } from "../forms/domes.ts";
 import { CLOUD_LIGHT_WGSL } from "../forms/form.ts";
 import { TOWERS_SHADOW_WGSL } from "../forms/towers.ts";
 
@@ -100,8 +99,6 @@ fn bakeBeerShadowMap(@builtin(global_invocation_id) id: vec3<u32>) {
 `;
 
 export const BEER_SHADOW_MAP_WGSL = beerShadowMapWgsl(TOWERS_SHADOW_WGSL);
-/** The same for `clouds: "domes"`. */
-export const DOMES_SHADOW_MAP_WGSL = beerShadowMapWgsl(DOMES_SHADOW_WGSL);
 
 export const FILTER_BEER_SHADOW_WGSL = /* wgsl */ `
 @group(0) @binding(0) var bsmIn: texture_2d<f32>;

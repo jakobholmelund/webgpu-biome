@@ -152,6 +152,8 @@ export function createFinish(renderer: THREE.WebGPURenderer, o: FinishOptions) {
   const forward = new THREE.Matrix4();
   let scale = 1;
   return {
+    /** How far what stands in the picture is, as it was last drawn. */
+    depth: seen.getTexture("depth"),
     /** Before the grove is brought up to date: how wide and high the drawn picture is, as a share of the screen's. */
     begin(share: number) {
       scale = share;

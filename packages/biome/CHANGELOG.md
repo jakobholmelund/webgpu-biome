@@ -17,6 +17,8 @@ Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1
 - `createGroundLitter`: `kinds` picks what is strewn, `pebbles` is a new kind, and `rock` gives its colours. Left out, it strews what it did.
 - `createEndlessVolumetricSky({ clouds: "domes" })`: fair-weather clouds with a flat, dark base and a lumpy top, many small ones toward the horizon, and fibres of ice high up. They take fewer texture reads a step than the old ones and no fluid pass, and 5 MB more for the weather map, which is made once at the start. The default is still `"towers"`.
 - The volumetric sky is sharper and steadier, of both kinds: what it keeps from earlier frames now follows the camera's travel and the wind, and is dropped at a cut. Near `domes` have fine lumps and frayed rims.
+- `transmission(position)` of the volumetric sky: how much of the sun comes through the clouds to a place, for a material. The `domes`' shadow is finer and does not crawl; what `beerShadowTex` holds of them has another layout than of the towers, so ask `transmission`.
+- `depth` in that sky's `update`: the depth of your scene, so that `domes` behind hills and woods are drawn only now and then.
 - What `update` of that sky takes besides, all three read by the domes alone: `sunOnClouds` (0 to 1, default 1), how much of the sun still reaches the clouds, for the hour after it has set; `land`, the colour of the land under them, which lights them from below; and `cloudLight` (default 1), how much of the sun they get beside what the blue is drawn with.
 
 ## 0.2.0

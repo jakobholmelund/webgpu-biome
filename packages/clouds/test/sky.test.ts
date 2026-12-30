@@ -44,9 +44,9 @@ test("a sky without a renderer says so once, and does not stop the page", () => 
   assert.ok(warned.length <= 1);
 });
 
-test("shadows on the land lie where their map was made, and a jump makes a new map at once", () => {
-  const { device, passes, resources } = card(), renderer = { backend: { device }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
-  const sky = createVolumetricSky(), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000), middles: Vector3[] = [];
+test("shadows of the towers lie where their map was made, and a jump makes a new map at once", () => {
+  const { passes, resources, renderer: known } = card(), renderer = { ...known, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
+  const sky = createVolumetricSky({ form: "towers" }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000), middles: Vector3[] = [];
   sky.transmission(positionWorld).traverse((n) => { const { value } = n as unknown as { value: unknown }; if (value instanceof Vector3 && !middles.includes(value)) middles.push(value); });
   assert.equal(middles.length, 1);
   const maps = () => passes.filter((p) => p === "bakeBeerShadowMap").length;
@@ -61,7 +61,7 @@ test("shadows on the land lie where their map was made, and a jump makes a new m
 });
 
 test("the domes are told the land's colour and how bright to be, and are lit as they are where nothing is said", () => {
-  const { device, frames } = card(), renderer = { backend: { device }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
+  const { frames, renderer: known } = card(), renderer = { ...known, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
   const sky = createVolumetricSky({ form: "domes" }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000);
   const told = (more: object) => { frames.length = 0; sky.update(renderer as never, camera, { time: 0, ...more }); return frames.filter((f) => f.length === 80).at(-1)!.slice(40, 44).map((v) => +v.toFixed(3)); };
   assert.deepEqual(told({}), [...CLEAR_DAY.groundAlbedo, 1]);
@@ -73,7 +73,7 @@ test("the domes are told the land's colour and how bright to be, and are lit as 
 });
 
 test("the gathered picture goes with the eye and the wind, and is dropped after a leap or under other clouds", () => {
-  const { device, frames } = card(), renderer = { backend: { device }, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
+  const { frames, renderer: known } = card(), renderer = { ...known, getDrawingBufferSize: (v: { set(x: number, y: number): void }) => v.set(640, 360) };
   const sky = createVolumetricSky({ form: "domes" }), camera = new PerspectiveCamera(60, 16 / 9, 0.5, 40000), sun = [0, 0.8, 0.6] as const;
   const next = (more: object) => {
     frames.length = 0;

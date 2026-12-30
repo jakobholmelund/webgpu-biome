@@ -394,17 +394,22 @@ export interface VolumetricSkyUpdateEnv {
   land?: readonly [number, number, number];
   /** How much of the sun the clouds get, 1 (default) as much as the blue behind them is drawn with (`clouds: "domes"`). */
   cloudLight?: number;
+  /** The scene's depth as it was last drawn: hidden clouds are then drawn only now and then (`clouds: "domes"`; see `VolumetricSkyFrame.depth`). */
+  depth?: THREE.Texture;
 }
 
 export type VolumetricSkyReflectionState = VolumetricSkyPicture;
 
 export interface EndlessVolumetricSky {
   readonly skyMesh: THREE.Mesh;
+  /** The clouds seen from the sun, of `clouds: "towers"`. (For the domes, and for any material of your own, ask `transmission`.) */
   readonly beerShadowTex: THREE.Texture;
   readonly skyViewTex: THREE.Texture;
   readonly transLutTex: THREE.Texture;
   getSunDirection(presetId?: SkyPresetId): [number, number, number];
   getBeerShadowBasis(presetId?: SkyPresetId): BeerShadowBasis;
+  /** For a material: how much of the sun comes through the clouds to a place (metres, as `camWorldX` and the others tell the eye's), 0 to 1. */
+  transmission(position: THREE.Node<"vec3">): THREE.Node<"float">;
   getReflectionState(): VolumetricSkyReflectionState;
   update(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, env: VolumetricSkyUpdateEnv): void;
   getGpuResourceCounts(): VolumetricSkyGpuCounts;
@@ -423,6 +428,7 @@ export function createEndlessVolumetricSky(opts: { /** Steps along a ray (defaul
     get skyViewTex() { return sky.skyView; },
     get transLutTex() { return sky.transmittance; },
     getSunDirection: sunOf,
+    transmission: (position) => sky.transmission(position),
     getBeerShadowBasis: (presetId) => computeBeerShadowBasis(sunOf(presetId)),
     getReflectionState: () => sky.picture(),
     update(renderer, camera, env) {
@@ -430,7 +436,7 @@ export function createEndlessVolumetricSky(opts: { /** Steps along a ray (defaul
       sky.update(renderer, camera, {
         time: env.timeS, eye: [env.camWorldX, env.camWorldY, env.camWorldZ], sun: env.sunDir, air: env.preset ?? SKY_PRESETS[env.presetId ?? "daylight-summer"],
         coverage: env.coverage ?? form.coverage, density: form.densityScale, tall: form.cloudType, anvil: form.anvilSpread, torn: form.erosion,
-        windAngleDeg: env.windAngleDeg, seed: env.seed, sunOnClouds: env.sunOnClouds, steps: env.steps, pictureHeight: env.pictureHeight, land: env.land, cloudLight: env.cloudLight,
+        windAngleDeg: env.windAngleDeg, seed: env.seed, sunOnClouds: env.sunOnClouds, steps: env.steps, pictureHeight: env.pictureHeight, land: env.land, cloudLight: env.cloudLight, depth: env.depth,
       });
     },
     getGpuResourceCounts: () => sky.gpuCounts(),

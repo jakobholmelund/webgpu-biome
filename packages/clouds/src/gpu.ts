@@ -3,6 +3,7 @@
 export const GPU_BUF = {
   COPY_DST: 0x0008,
   UNIFORM: 0x0040,
+  STORAGE: 0x0080,
 } as const;
 
 export const GPU_TEX = {

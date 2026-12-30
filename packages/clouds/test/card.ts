@@ -24,12 +24,16 @@ export function card() {
       beginComputePass:()=>({
         setPipeline:(p:{entryPoint:string})=>passes.push(p.entryPoint),
         setBindGroup(){},dispatchWorkgroups(){},end(){},
-      }),copyTextureToTexture(){},finish(){},
+      }),copyTextureToTexture(){},clearBuffer(){},finish(){},
     }),
     queue:{ submit(){}, writeTexture(){}, writeBuffer(b:{label:string},_offset:number,data:Float32Array) {
       if (b.label==="cloud receivers") ground.receivers=data;
       else frames.push(data instanceof ArrayBuffer ? Array.from(new Float32Array(data)) : Array.from(data));
     }},
   } as unknown as GPUDevice;
-  return { device, resources, frames, passes, ground };
+  /** A renderer on it: what three.js knows of a texture is a texture of this card. */
+  const own = new Map<object, object>();
+  const backend = { device, has: (t: object) => own.has(t), get: (t: object) => own.get(t) ?? {} };
+  const renderer = { backend, initTexture: (t: object) => void own.set(t, { texture: { sampleCount: 1, createView: () => ({}) } }) };
+  return { device, resources, frames, passes, ground, renderer };
 }

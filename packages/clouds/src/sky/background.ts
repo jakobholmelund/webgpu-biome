@@ -43,7 +43,7 @@ export function createBackground(needs: BackgroundNeeds) {
     const km = max(high.mul(0.001), 0.05), dense = float(8).mul(float(1).sub(exp(km.div(-8)))).div(km);
     return exp(vec3(0.42, 0.93, 2.19).mul(far.mul(-0.00002).mul(dense)));
   };
-  /** How much of the sun the far clouds leave the land: from their weather alone, for the shadow's map ends 22 km from the eye. */
+  /** How much of the sun the far clouds leave the land: from their weather alone, for the shadow's map ends some 20 km from the eye. */
   const farShade = (xz: THREE.Node<"vec2">) => {
     const at = xz.add(onMap).add(toCloud).mul(0.000038), a = needs.weather.sample(at).level(float(0)), b = needs.weather.sample(at.mul(1.44).add(vec2(float(0.37).add(boil.mul(0.016)), float(0.11).sub(boil.mul(0.012))))).level(float(0));
     const other = needs.weather.sample(vec2(at.x.mul(0.7961).sub(at.y.mul(0.6052)), at.x.mul(0.6052).add(at.y.mul(0.7961))).div(4.3)).level(float(0)).b;
