@@ -51,7 +51,7 @@ fn stormOf(i: i32) -> Storm {
   let g = smoothstep(0.0, 0.65, s.w);
   let young = max(smoothstep(0.0, 0.25, s.w), 0.02);
   let wide = s.z * mix(0.52, 1.0, g) * young;
-  return Storm(s.xy, s.z, mix(0.4, 1.0, g) * young, smoothstep(0.4, 1.0, s.w), wide, vec2<f32>(cos(face.x), sin(face.x)), wide * vec2<f32>(1.0 / sqrt(abs(face.y)), sqrt(abs(face.y)) * sign(face.y)), select(0.0, 256.0, face.z < 0.0), vec2<f32>(abs(face.z), face.w), i);
+  return Storm(s.xy, s.z, mix(0.4, 1.0, g) * young, smoothstep(0.4, 1.0, s.w), wide, vec2<f32>(cos(face.x), sin(face.x)), wide * vec2<f32>(1.0 / abs(face.y), face.y), select(0.0, 256.0, face.z < 0.0), vec2<f32>(abs(face.z), face.w), i);
 }
 /** What lies so before the wind and across it, along the trunk's own two ways; and a place in the trunk's volume, before it is turned and mirrored, from one in the storm. */
 fn turnedIn(s: Storm, v: vec2<f32>) -> vec2<f32> { return vec2<f32>(dot(v, s.turn), dot(v, vec2<f32>(-s.turn.y, s.turn.x))); }
@@ -253,6 +253,7 @@ fn trunkIn(i: i32, xz: vec2<f32>, high: f32) -> InHeap {
 }
 
 var<private> stormOpen: f32 = 0.5;
+var<private> stormTall: f32 = 1.0;
 /** The trunk and the anvil of all storms. x: metres inside; y: how much of a cloud it is there; z: how high the top of what is there lies; w: 1 in the trunk, 0 in the anvil. */
 fn stormAt(xz: vec2<f32>, high: f32) -> vec4<f32> {
   var found = vec4<f32>(-1.0e6, 1.0, 0.0, 1.0);
@@ -264,6 +265,7 @@ fn stormAt(xz: vec2<f32>, high: f32) -> vec4<f32> {
     let c = stormSolid(s, p);
     if (c.depth > found.x) { found = vec4<f32>(c.depth, mix(c.much, 1.0, c.stem), mix(300.0 + 4.5 * c.thick * c.much, ${metres(STORM.top)} * s.tall, c.stem), c.stem);
       stormOpen = c.open;
+      stormTall = s.tall;
       owner = i;
       moored = vec3<f32>(extra.e[14].zw - s.at, 1.0);
     }
@@ -275,8 +277,10 @@ fn stormAt(xz: vec2<f32>, high: f32) -> vec4<f32> {
 fn besideTall(xz: vec2<f32>) -> f32 {
   var beside = smoothstep(0.0, 0.35, ${KIND_WGSL.towers});
   for (var i = 0; i < i32(${STORMS}); i++) {
-    let s = stormOf(i);
-    beside = max(beside, smoothstep(34000.0, 15000.0, length(xz + extra.e[14].zw - s.at)) * smoothstep(0.4, 0.8, s.tall) * smoothstep(0.0, 0.6, s.size));
+    let s = extra.e[28 + i];
+    let g = smoothstep(0.0, 0.65, s.w);
+    let tall = mix(0.4, 1.0, g) * max(smoothstep(0.0, 0.25, s.w), 0.02);
+    beside = max(beside, smoothstep(34000.0, 15000.0, length(xz + extra.e[14].zw - s.xy)) * smoothstep(0.4, 0.8, tall) * smoothstep(0.0, 0.6, s.z));
   }
   return beside * (1.0 - asSheet());
 }
@@ -286,46 +290,20 @@ fn belowStorms(xz: vec2<f32>) -> f32 {
   var below = 1.0;
   let ahead = extra.e[27].xy;
   for (var i = 0; i < i32(${STORMS}); i++) {
-    let s = stormOf(i);
-    let o = xz + extra.e[14].zw - s.at;
+    let s = extra.e[28 + i];
+    let face = extra.e[40 + i];
+    let g = smoothstep(0.0, 0.65, s.w);
+    let young = max(smoothstep(0.0, 0.25, s.w), 0.02);
+    let wide = s.z * mix(0.52, 1.0, g) * young;
+    let spread = smoothstep(0.4, 1.0, s.w);
+    let anvil = vec2<f32>(abs(face.z), face.w);
+    let o = xz + extra.e[14].zw - s.xy;
     let p = vec2<f32>(dot(o, ahead), dot(o, vec2<f32>(-ahead.y, ahead.x)));
-    let oval = length((p / s.size - vec2<f32>(0.6 * s.anvil.y * s.spread, 0.0)) / (vec2<f32>(s.anvil.x + 0.4 * s.anvil.y, 0.95 * s.anvil.x) * max(s.spread, 0.1)));
-    let foot = length(p) / (s.wide * ${metres(STORM.tower)});
-    below = min(below, min(mix(1.0, 0.45, smoothstep(1.0, 0.7, oval) * s.spread), mix(1.0, 0.05, smoothstep(2.1, 0.8, foot))));
+    let oval = length((p / s.z - vec2<f32>(0.6 * anvil.y * spread, 0.0)) / (vec2<f32>(anvil.x + 0.4 * anvil.y, 0.95 * anvil.x) * max(spread, 0.1)));
+    let foot = length(p) / (wide * ${metres(STORM.tower)});
+    below = min(below, min(mix(1.0, 0.45, smoothstep(1.0, 0.7, oval) * spread), mix(1.0, 0.05, smoothstep(2.1, 0.8, foot))));
   }
   return below;
-}
-
-/**
- * The rain that falls out of the storms, before a ray's way through the clouds: how thick it is, for a ray that goes under their foot. It falls in a few shafts, each
- * thick in its middle and without a rim, that trail behind the storm the more the farther they have fallen; some do not come down to the land. eye: metres over the sea.
- */
-fn rainBefore(eye: f32, rd: vec3<f32>, most: f32) -> f32 {
-  var all = 0.0;
-  let level = max(length(rd.xz), 0.02);
-  let ahead = extra.e[27].xy;
-  let shafts = array<vec4<f32>, 3>(vec4<f32>(300.0, -300.0, 2500.0, 1.8), vec4<f32>(-1700.0, 2300.0, 1300.0, 1.1), vec4<f32>(2600.0, -2300.0, 1500.0, 0.9));
-  for (var i = 0; i < i32(${STORMS}); i++) {
-    let s = stormOf(i);
-    if (s.spread <= 0.0) { continue; }
-    for (var j = 0; j < 3; j++) {
-      let shaft = shafts[j];
-      let foot = s.at - extra.e[14].zw + (ahead * shaft.x + vec2<f32>(-ahead.y, ahead.x) * shaft.y * sign(s.broad.y)) * s.wide;
-      let first = dot(foot, rd.xz) / (level * level);
-      let fallen = clamp(${BASE} - eye - rd.y * first - first * first / (2.0 * R_EARTH), -400.0, 1500.0);
-      if (first <= -6000.0 || fallen <= -350.0) { continue; }
-      let to = foot - ahead * (0.35 * fallen + 0.00025 * fallen * fallen);
-      let near = dot(to, rd.xz) / (level * level);
-      let aside = (to.x * rd.z - to.y * rd.x) / level;
-      let wide = shaft.z * s.wide * (1.0 + 0.0002 * fallen);
-      // (Streaks in it, now thick now thin, and none as straight as a post.)
-      let streaks = textureSampleLevel(weatherTex, linWrapSampler, vec2<f32>((aside + 0.3 * fallen) / 15000.0 + f32(i * 3 + j) * 0.37, fallen / 21000.0 + f32(j) * 0.21), 0.0);
-      let thick = 0.45 + 0.75 * smoothstep(0.25, 0.75, streaks.a) + 0.5 * smoothstep(0.3, 0.8, streaks.b);
-      let lands = 1.0 - (0.25 + 0.3 * f32(j)) * smoothstep(100.0, 1000.0, fallen + 500.0 * (streaks.g - 0.5));
-      all += shaft.w * thick * lands * exp(-aside * aside / (wide * wide)) * smoothstep(-0.6 * wide, 0.8 * wide, min(near, most)) * smoothstep(-350.0, 150.0, fallen) * smoothstep(0.0, 0.6, s.spread);
-    }
-  }
-  return all;
 }
 
 /** How far a ray can go that is so many metres over all there is: for ever if it does not come down. */
@@ -368,7 +346,7 @@ fn lowOf(raw: vec3<f32>, xz: vec2<f32>, high: f32) -> Body {
     let young = clamp(found.y / 1450.0, 0.0, 1.0);
     rough = mix(1.0, 0.6 * young, own);
     body = Body(vec3<f32>(max(raw.x, 0.24 * own), mix(raw.y, max(found.y, raw.y), own), raw.z), joined(body.depth, found.x, max(450.0 * young, 1.0)), own, 1.0);
-    if (own > 0.5 && high < 900.0) { body.air.z += 0.55 * smoothstep(0.5, 1.0, own) * footOf(xz + ${onMap}) / 50.0; }
+    if (own > 0.05 && high < 900.0 && body.depth > -300.0) { body.air.z += 0.28 * smoothstep(0.0, 1.0, own) * footOf(xz + ${onMap}) / 50.0; }
   }
   return body;
 }
@@ -396,12 +374,12 @@ fn bodyOf(raw: vec3<f32>, xz: vec2<f32>, high: f32) -> Body {
     opened = mix(opened, stormOpen, own);
     icy = own * (1.0 - storm.w);
     sheeted *= 1.0 - own;
-    let young = youngOf(stormOf(owner));
+    let young = min(2.5 * stormTall, 1.0);
     rough = mix(rough, 0.62 * storm.w * young, own);
     body = Body(vec3<f32>(max(body.air.x, mix(0.14, 0.26, storm.w) * own), mix(body.air.y, storm.z, own), body.air.z), joined(body.depth, storm.x, max(500.0 * young, 1.0)), max(body.tall, own), mix(1.0, storm.y, own));
-    if (heaped == 2 && high < 1500.0) { let moor = xz + moored.xy;
+    if (heaped == 2 && high < 1500.0 && body.depth > -300.0) { let moor = xz + moored.xy;
       // (And out under its lower towers there is less of it. Little by little from a low cloud beside it, whose foot is where it was.)
-      body.air.z += (footOf(moor) + 380.0 * smoothstep(4200.0, 10000.0, length(moor))) * smoothstep(0.5, 1.0, own) / 50.0; }
+      body.air.z += (footOf(moor) + 380.0 * smoothstep(4200.0, 10000.0, length(moor))) * smoothstep(0.2, 1.0, own) / 50.0; }
   }
   return body;
 }
@@ -442,7 +420,7 @@ const diceOf = (seed: number, many: number) => Array.from({ length: many }, (_, 
 /** What tells it from others, as the shaders have it (FACES_AT). */
 export function faceOf(shape: number): [number, number, number, number] {
   const [a, b, c, d, e, f] = diceOf(Math.round(shape * 1000) + 17, 6), wide = 10300 + 2200 * c;
-  return [(a - 0.5) * 1.5, (0.82 + 0.6 * b * b) * (d < 0.5 ? -1 : 1), wide * (e < 0.4 ? -1 : 1), Math.min(wide * (0.27 + 0.3 * f), 18300 - wide)];
+  return [(a - 0.5) * 1.5, Math.sqrt(0.82 + 0.6 * b * b) * (d < 0.5 ? -1 : 1), wide * (e < 0.4 ? -1 : 1), Math.min(wide * (0.27 + 0.3 * f), 18300 - wide)];
 }
 
 /** The storms of a sky. One keeps its face for as long as it is there, wherever it goes. */

@@ -1,8 +1,9 @@
 // Weathers, and how one goes over into another. Only numbers: no three.js, no graphics card and no clock of its own, so that a game, a test and a
 // server all come to the same sky for the same time.
 
-import type { CloudKind, IceSheet, MiddleSheet } from "../forms/kind.ts";
+import { type CloudKind, type IceSheet, type MiddleSheet, greyNumbers } from "../forms/kind.ts";
 import { type StormPlace, MOST_STORMS } from "../forms/solids.ts";
+import { rainAt as sampleRainAt } from "./flashes.ts";
 import { between, resting, sameStorm } from "./mix.ts";
 import { type WeatherName, WEATHERS } from "./named.ts";
 
@@ -62,6 +63,8 @@ export interface Weather {
   ahead(time: number): readonly WeatherNow[];
   /** `at`, for whoever draws: a `to` without `from` begins at the last time given here. */
   play(time: number): WeatherNow;
+  /** Rain intensity (0 to 1) at world `(x, y, z)` at `time`, matching the GPU curtains and `sky.rain`. */
+  rainAt(x: number, z: number, time: number, y?: number): number;
 }
 
 /** One change of the log. axis and drift are settled when it is written down, by the sky it starts from. */
@@ -158,6 +161,10 @@ export function createWeather(first: NextWeather = "fair", options: { around?: r
       return soon.list;
     },
     play(time) { if (Number.isFinite(time)) played = time; return at(time); },
+    rainAt(x, z, time, y = 0) {
+      const now = at(time), rad = now.axis * RAD;
+      return sampleRainAt(x, z, { base: now.kind.base, falls: greyNumbers(now.kind, now.coverage)[5], storms: now.storms, wind: [-Math.cos(rad), -Math.sin(rad)] }, y);
+    },
   };
   return weather;
 }

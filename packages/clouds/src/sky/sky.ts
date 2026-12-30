@@ -41,6 +41,8 @@ import { bakeDomesMap } from "../forms/domesMap.ts";
 import { DOMES_LEAN, TOWERS_LEAN, leanOf } from "../forms/form.ts";
 import { type CloudWeather, type Weather, type WeatherNow, createWeather } from "../weather/weather.ts";
 import type { WeatherName } from "../weather/named.ts";
+import { type FlashEvent, FlashLimiter, activeFlashAt, flashesBetween } from "../weather/flashes.ts";
+import { FLASH_AT, createRainQuery } from "./rain.ts";
 import { type CloudKind, EXTRA_LONG, FAIR, FAIR_ICE, GREY_AT, type IceSheet, KIND_AT, type MiddleSheet, NO_SHEET, ROWS_AT, SWELLS_AT, swellsOf, deepOf, liddedOf, greyNumbers, kindApart, kindNumbers, sheetNumbers } from "../forms/kind.ts";
 import { type StormPlace, Storms } from "../forms/solids.ts";
 import { Heaps } from "../forms/heaps.ts";
@@ -113,6 +115,10 @@ export interface VolumetricSkyFrame {
   ice?: IceSheet;
   /** Thunderclouds, 4 at most: where (metres, as the camera's place), how large (1), how far grown (0 to 1), and which `shape` (any number; without it the place says that). */
   storms?: readonly StormPlace[];
+  /** Of the domes: lightning brightness and rate, 0 (off) to 1 (default). */
+  flashes?: number;
+  /** Of the domes: called when a deterministic lightning flash begins during normal playback (never dropped by the visual limiter; silent on pause, rewind, or leaps over 1 s). */
+  onFlash?: (flash: FlashEvent) => void;
   /** How thick they are, about 1. */
   density?: number;
   /** Of the towers: 0 flat to 1 tall; how far their tops spread, 0 to 1; how torn their edges are, 0 to 1. */
@@ -167,6 +173,11 @@ export interface VolumetricSky {
    * as `eye` is: where that is not the camera's own (and the sky not made with `anywhere`), add what lies between the two.
    */
   transmission(position: Vec3): THREE.Node<"float">;
+  /**
+   * For a material: how hard it rains at a place (0 to 1), matching the GPU rain curtains and `weather.rainAt`. Zero on `"towers"`.
+   * The place is told as `eye` is: with `anywhere` it follows `eye` automatically.
+   */
+  rain(position: Vec3): THREE.Node<"float">;
   /**
    * The same on everything at once: from now on this light, the scene's sun, comes through the clouds to whatever it lights, with no change to
    * any material. Its own shadows stay as they are, and its colour and strength may change. Call it before the first frame is drawn with that
@@ -743,6 +754,10 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
           { binding: 5, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
           { binding: 6, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
           { binding: 7, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" } },
+          ...(domes ? [
+            { binding: 8, visibility: GPU_STAGE.FRAGMENT, texture: { sampleType: "float" as const } },
+            { binding: 9, visibility: GPU_STAGE.FRAGMENT, sampler: { type: "filtering" as const } },
+          ] : []),
         ],
       });
       taaPipe = dev.createRenderPipeline({
@@ -827,6 +842,10 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         { binding: 5, resource: transTex!.createView() },
         { binding: 6, resource: farView! },
         { binding: 7, resource: ageViews![from] },
+        ...(domes ? [
+          { binding: 8, resource: skyViewGpuTex!.createView() },
+          { binding: 9, resource: skyViewSampler! },
+        ] : []),
       ],
     })) as [GPUBindGroup, GPUBindGroup];
     frameIndex = 0;
@@ -838,6 +857,9 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
   // (What the shadow asks for is told as the same for all that is drawn in a frame, and its map is one texture from the first moment to the
   // last. Only so does it reach a material that knows of no nodes, on a thing that never moves.)
   const landShade = domes ? createLandShade() : null, stormShade = domes ? createStormShade() : null;
+  const rainQuery = domes ? createRainQuery() : null;
+  const flashLimiter = new FlashLimiter();
+  let lastFlashTime = Number.NaN;
   const towersShade = new THREE.StorageTexture(512, 512);
   towersShade.name = "clouds, shadow";
   towersShade.type = THREE.HalfFloatType;
@@ -877,6 +899,11 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
     get transmittance() { return (transExternal as unknown as THREE.Texture) ?? transOutTex; },
     // (The scene's places are not the sky's where `eye` has moved the one under the other.)
     transmission: anywhere ? (position) => transmission(position.add(uShift) as unknown as Vec3) : transmission,
+    rain: !domes
+      ? () => float(0) as unknown as THREE.Node<"float">
+      : anywhere
+        ? (position) => rainQuery!.at(position.add(uShift) as unknown as Vec3)
+        : (position) => rainQuery!.at(position),
     shade(light) {
       const known = light as THREE.DirectionalLight & { colorNode?: unknown };
       if (shaded.has(light)) { if (shaded.get(light) !== sky) console.warn("webgpu-clouds: this light has the shadow of another sky, and three.js keeps the first it was given: put a new light in its place."); return light; }
@@ -1043,7 +1070,37 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       const ahead = told?.weather.ahead(t) ?? NONE;
       if (ahead !== coming.of) coming = { of: ahead, texts: [...new Set(ahead.map((w) => textFor(w.kind, w.middle, w.ice, w.storms.length)))], heaps: ahead.some((w) => w.kind.towers > 0 || w.storms.length > 0) };
       const { middle = told?.now.middle ?? NO_SHEET, ice = told?.now.ice ?? FAIR_ICE, storms = told?.now.storms ?? [] } = frame;
-      if (domes) { extraF32.set(kindNumbers(kind, uniF32[44], [axisX, axisZ]), KIND_AT); extraF32.set(sheetNumbers(middle, ice), 128); extraF32[ROWS_AT] = middle.rows ?? 0.5; extraF32[SWELLS_AT] = swellsOf(middle, uniF32[44]); extraF32.set(greyNumbers(kind, uniF32[44]), GREY_AT); uFar.value = 1 - 0.93 * Math.min(extraF32[GREY_AT + 4] * 1.6, 1); faces.put(extraF32, storms, told && storms.length && !frame.storms ? [-axisX, -axisZ] : [windDirX, windDirZ]); text = textFor(kind, middle, ice, storms.length); if (shared) { shared.text = text; shared.coming = coming.texts; } uOver.value.set(kind.base, kind.base + deepOf(kind)); }
+      extraF32.fill(0, FLASH_AT, FLASH_AT + 8);
+      if (domes) {
+        extraF32.set(kindNumbers(kind, uniF32[44], [axisX, axisZ]), KIND_AT);
+        extraF32.set(sheetNumbers(middle, ice), 128);
+        extraF32[ROWS_AT] = middle.rows ?? 0.5;
+        extraF32[SWELLS_AT] = swellsOf(middle, uniF32[44]);
+        extraF32.set(greyNumbers(kind, uniF32[44]), GREY_AT);
+        uFar.value = 1 - 0.93 * Math.min(extraF32[GREY_AT + 4] * 1.6, 1);
+        faces.put(extraF32, storms, told && storms.length && !frame.storms ? [-axisX, -axisZ] : [windDirX, windDirZ]);
+        text = textFor(kind, middle, ice, storms.length);
+        if (shared) { shared.text = text; shared.coming = coming.texts; }
+        uOver.value.set(kind.base, kind.base + deepOf(kind));
+        const flashLevel = clampRange(frame.flashes ?? 1, 0, 1);
+        if (storms.length > 0 && flashLevel > 0) {
+          if (frame.onFlash && Number.isFinite(lastFlashTime) && t > lastFlashTime && t - lastFlashTime <= 1.0) {
+            for (const event of flashesBetween(lastFlashTime, t, storms, { seed, base: kind.base, flashes: flashLevel })) frame.onFlash(event);
+          }
+          const active = activeFlashAt(t, storms, { seed, base: kind.base, flashes: flashLevel });
+          if (active && flashLimiter.allow(`${seed}:${active.slot}`)) {
+            const st = storms[active.storm];
+            const grown = st?.grown ?? 1;
+            const g = THREE.MathUtils.smoothstep(grown, 0, 0.65);
+            const young = Math.max(THREE.MathUtils.smoothstep(grown, 0, 0.25), 0.02);
+            const tall = (0.4 + 0.6 * g) * young;
+            const radius = 5500 * (st?.size ?? 1) * tall;
+            extraF32.set([active.at[0], active.at[1], active.at[2], active.strength * active.envelope * flashLevel], FLASH_AT);
+            extraF32.set([active.ground ? 1 : 0, active.seed, radius, kind.base], FLASH_AT + 4);
+          }
+        }
+        lastFlashTime = t;
+      }
       const rayOwn = rayPipes ? rayPipes.pick(text, coming.texts, leapt, !!told) : rayPipe;
       if (rayPipes) uniF32[27] = rayPipes.room;
       const [bayerX, bayerY] = getBayerOffset2x2(frameIndex);
@@ -1088,7 +1145,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       // (The domes' sun is held over the horizon after it has set. Its face is not to be seen there.)
       extraF32[36] = domes ? THREE.MathUtils.smoothstep(1 - uniF32[62], 0.86, 0.97) : 1;
       // (How much of what lies before the sun spreads its light: then its face is not to be seen through it as through smoke.)
-      if (domes) extraF32[37] = Math.min(Math.max(middle.cover * 3, extraF32[GREY_AT + 4] * 2), 1);
+      if (domes) extraF32[37] = Math.min(Math.max(middle.cover * 3, extraF32[GREY_AT + 4] * 2, ice.veil * 2, storms.length > 0 ? 1 : 0), 1);
       extraF32[55] = high;
       if (domes) { const shut = Math.min(extraF32[GREY_AT + 4] * 1.6, 1) * (1 - THREE.MathUtils.smoothstep((high - kind.base) / deepOf(kind), 0, 1)); uLeast.value.fromArray(LEAST_BLUE.map((v, i) => v + (LEAST_GREY[i] - v) * shut)); }
       extraF32.set([gone[0] + wind[0], gone[1], gone[2] + wind[1], changes ? 3 : 8], 60);
@@ -1134,6 +1191,7 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
         p.end();
       }
       stormShade?.update(extraF32.subarray(104, 176), sunDir);
+      rainQuery?.update(extraF32);
       landShade?.update(device, enc, timed, { uni: uniF32, extra: extraF32, sun: sunDir, eye: [eyeX, eyeY, eyeZ], blown: [blown.x, blown.z], seed, cover: uniF32[44] });
       if (shared) {
         // The air and the clouds' shadow as they are for every eye; only the light round the eye changes as it climbs.
@@ -1310,6 +1368,8 @@ export function createVolumetricSky(options: VolumetricSkyOptions = {}): Volumet
       landShade?.dispose(lights.size > 0);
       hidden?.dispose();
       heaps?.dispose();
+      flashLimiter.reset();
+      lastFlashTime = Number.NaN;
       // (Beyond its map there is full sun.)
       uEye.value.set(0, 1e9, 0);
       if (lights.size === 0) towersShade.dispose();

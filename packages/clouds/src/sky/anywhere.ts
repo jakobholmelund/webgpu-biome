@@ -9,6 +9,7 @@ import { STORM_SPAN_WGSL } from "../forms/solids.ts";
 import type { CloudForm } from "../forms/form.ts";
 import { EXTRA_LONG, ICE, KIND_WGSL, MIDDLE } from "../forms/kind.ts";
 import { SUN_THROUGH_WGSL, rayHeadWgsl } from "./march.ts";
+import { RAIN_AND_FLASH_WGSL } from "./rain.ts";
 
 const VIEW_WGSL = /* wgsl */ `
 /**
@@ -209,13 +210,7 @@ ${form.walk}
   if (cut.ground < FAR && aloft > 0.0) { share = mix(share, min(vec3<f32>(1.0), share / max(vec3<f32>(1.0) - clear(eyeHigh, cut.ground, 0.0), vec3<f32>(1e-4))), aloft); }
   var cloudLit = (accumLight * horizVis + shadedAir * (shutOff + leaks)) * aerial + shadedAir * share * (1.0 - effTrans);
 
-${form.rains ? `  // (Seen from under them.)
-  if (aloft < 1.0 && lim >= FAR && cut.ground >= FAR) {
-    let wet = rainOf(rd, eyeHigh, cut.start, 0.5) * (1.0 - aloft);
-    cloudLit = mix(cloudLit, shadedAir * 0.95, wet);
-    effTrans *= 1.0 - wet;
-  }
-` : ""}${form.veil}
+${form.veil}
 
   let solid = weightSum > 0.03;
   var far = vec2<f32>(min(200.0, 9.2 / max(abs(rd.y), 0.03)), 0.0);
@@ -248,7 +243,7 @@ struct ExtraUniforms { e: array<vec4<f32>, ${EXTRA_LONG}>, };
 @group(0) @binding(7) var ageTex: texture_2d<f32>;
 ${depthWgsl(8, samples)}
 @group(0) @binding(9) var skyViewSampler: sampler;
-${SKY_UV_WGSL}${STORM_SPAN_WGSL}${viewWgsl(form)}${TRIANGLE_WGSL}
+${SKY_UV_WGSL}${RAIN_AND_FLASH_WGSL}${STORM_SPAN_WGSL}${viewWgsl(form)}${TRIANGLE_WGSL}
 fn rgbToYcocg(c: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
 }
@@ -268,7 +263,9 @@ fn fsMain(@builtin(position) pos: vec4<f32>) -> Out {
   let long = length(way);
   let rd = way / long;
   let eyeHigh = extra.e[13].w;
-  let entry = entryOf(eyeHigh, rd, cutOf(eyeHigh, rd).start);
+  let cut = cutOf(eyeHigh, rd);
+  let entry = entryOf(eyeHigh, rd, cut.start);
+  let dotWide = 2.0 * view.lens.y / extra.e[0].y;
   var lim = standsAt(px);
   if (lim <= entry) { lim = FAR; }
   let got = gathered(px, rd, lim, entry);
@@ -276,7 +273,8 @@ fn fsMain(@builtin(position) pos: vec4<f32>) -> Out {
   var seen = vec4<f32>(0.0);
   for (var i = 0; i < SAMPLES; i++) {
     let there = reach(textureLoad(depthTex, px, i), long);
-    seen += select(got.sky, vec4<f32>(0.0, 0.0, 0.0, 1.0), there <= max(entry, got.front));
+    let baseSample = select(got.sky, vec4<f32>(0.0, 0.0, 0.0, 1.0), there <= max(entry, got.front));
+    seen += applyRainAndFlash(baseSample, rd, eyeHigh, min(there, cut.ground), dotWide, there < FAR);
   }
   let grain = fract(52.9829189 * fract(dot(pos.xy + 5.588238 * f32(u32(extra.e[1].z) % 64u), vec2<f32>(0.06711056, 0.00583715))));
   let held = vec4<f32>(half(got.sky.r, grain), half(got.sky.g, grain), half(got.sky.b, grain), half(got.sky.a, grain));

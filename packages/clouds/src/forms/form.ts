@@ -13,8 +13,6 @@ export interface CloudForm {
   spans?: boolean;
   /** For a kind that shuts the light out: how far the air under it lies in its shade, 0 to 1. Then `airUnder` says what that looks like. */
   grey?: string;
-  /** Whether rain can fall from it: then `rainOf` says what of a ray's way is behind it. */
-  rains?: boolean;
   /** What stands at binding 4, a volume: the towers' plumes if it is not said. */
   volume?: string;
 }

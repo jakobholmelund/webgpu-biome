@@ -6,6 +6,7 @@ import { CLOUD_LIGHT_WGSL, type CloudForm } from "../forms/form.ts";
 import { EXTRA_LONG } from "../forms/kind.ts";
 import { TOWERS_FORM } from "../forms/towers.ts";
 import { clamp01, clampRange } from "../num.ts";
+import { RAIN_AND_FLASH_WGSL } from "./rain.ts";
 
 /** The sun itself: its face, and the glow close round it. Needs the sky's numbers, transLutTex and linClampSampler. */
 const SUN_WGSL = /* wgsl */ `const RG_KM: f32 = 6371.0;
@@ -45,7 +46,7 @@ fn sunGlow(rd: vec3<f32>) -> vec3<f32> { return sunGlare(rd, 0.0, pow(clamp(dot(
 `;
 
 /** What of the sun's face is seen through so much open sky: droplets spread it long before they hold its light back. extra.e[9].y: 1 where sheets of them lie before it, 0 on a fair day. */
-export const SUN_THROUGH_WGSL = /* wgsl */ `fn sunThrough(open: f32) -> f32 { return open * mix(1.0, smoothstep(0.12, 0.7, open), extra.e[9].y); }
+export const SUN_THROUGH_WGSL = /* wgsl */ `fn sunThrough(open: f32) -> f32 { return open * mix(1.0, smoothstep(0.22, 0.94, open), extra.e[9].y); }
 `;
 
 /** What everything that sends a ray through the clouds stands on: the sky's numbers and maps, the droplets, and the cloud itself. */
@@ -222,14 +223,11 @@ ${form.grey ? "  accumLight = slate(accumLight, shutOff, sunDir.y);\n" : ""}  le
   let horizVis = smoothstep(${form.fades?.join(", ") ?? "0.012, 0.068"}, rd.y)${form.grey ? ` * mix(1.0, smoothstep(46000.0, 24000.0, tStart), ${form.grey})` : ""};
 ${form.grey ? `  // (Nor does one see through it far off: what the walk has left open there is the same air.)
   let leaks = transmittance * shutOff * smoothstep(6000.0, 18000.0, tStart);
-` : ""}  ${form.rains ? "var" : "let"} effTrans = mix(${form.grey ? "1.0 - shutOff" : "1.0"}, transmittance${form.grey ? " - leaks" : ""}, horizVis);
+` : ""}  ${form.sheets ? "var" : "let"} effTrans = mix(${form.grey ? "1.0 - shutOff" : "1.0"}, transmittance${form.grey ? " - leaks" : ""}, horizVis);
   let aerialTrans = exp(-avgDist * ${form.haze}${form.grey ? ` * (1.0 + 1.5 * ${form.grey})` : ""});
-  ${form.rains ? "var" : "let"} cloudLit = mix(${form.grey ? "shadedAir" : "skyCol"} * (1.0 - effTrans), accumLight * horizVis${form.grey ? " + shadedAir * (shutOff * (1.0 - horizVis) + leaks * horizVis)" : ""}, aerialTrans);
+  ${form.sheets ? "var" : "let"} cloudLit = mix(${form.grey ? "shadedAir" : "skyCol"} * (1.0 - effTrans), accumLight * horizVis${form.grey ? " + shadedAir * (shutOff * (1.0 - horizVis) + leaks * horizVis)" : ""}, aerialTrans);
 
-${form.rains ? `  let wet = rainOf(rd, obsAltM, tStart, jitter);
-  cloudLit = mix(cloudLit, shadedAir * 0.95, wet);
-  effTrans *= 1.0 - wet;
-` : ""}${form.veil}
+${form.veil}
 
   let finalHdr = (skyCol * effTrans + sunDisc * effTrans + cloudLit) * cirrusTrans + cirrusHdr;
   let solid = weightSum > 0.03;
@@ -243,7 +241,7 @@ export const DOMES_RAYMARCH_WGSL = cloudRaymarchWgsl(DOMES_FORM, true);
 
 const resolveWgsl = (hides: boolean) => /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
-struct ExtraUniforms { e: array<vec4<f32>, 20>, };
+struct ExtraUniforms { e: array<vec4<f32>, ${hides ? EXTRA_LONG : 20}>, };
 
 @group(0) @binding(0) var<uniform> uni: Uniforms;
 @group(0) @binding(1) var<uniform> extra: ExtraUniforms;
@@ -252,9 +250,22 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(4) var linClampSampler: sampler;
 @group(0) @binding(5) var transLutTex: texture_2d<f32>;
 @group(0) @binding(6) var farTex: texture_2d<f32>;
-@group(0) @binding(7) var ageTex: texture_2d<f32>;
+@group(0) @binding(7) var ageTex: texture_2d<f32>;${hides ? `
+@group(0) @binding(8) var skyViewLutTex: texture_2d<f32>;
+@group(0) @binding(9) var skyViewSampler: sampler;` : ""}
 
-${SUN_WGSL}
+${SUN_WGSL}${hides ? `
+fn skyViewUV(rd: vec3<f32>) -> vec2<f32> {
+  let elev = asin(clamp(rd.y, -1.0, 1.0));
+  let azim = atan2(rd.x, rd.z);
+  let u = fract(azim / 6.2831853 + 0.5);
+  let signE = select(-1.0, 1.0, elev >= 0.0);
+  let vRaw = 0.5 + 0.5 * signE * sqrt(max(0.0, abs(elev) / 1.5707963));
+  let skyH = max(f32(textureDimensions(skyViewLutTex).y), 2.0);
+  let v = clamp((vRaw * (skyH - 1.0) + 0.5) / skyH, 0.5 / skyH, (skyH - 0.5) / skyH);
+  return vec2<f32>(u, v);
+}
+${RAIN_AND_FLASH_WGSL}` : ""}
 struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
 
 @vertex
@@ -287,7 +298,9 @@ fn fsMain(in: VSOut) -> Out {
   let got = gathered(vec2<i32>(floor(in.pos.xy)), rd);
   let grain = fract(52.9829189 * fract(dot(uv + 5.588238 * f32(u32(extra.e[1].z) % 64u), vec2<f32>(0.06711056, 0.00583715))));
   let held = vec4<f32>(half(got.sky.r, grain), half(got.sky.g, grain), half(got.sky.b, grain), half(got.sky.a, grain));
-  return Out(held, vec4<f32>(got.sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * ${hides ? "sunThrough(max(got.sky.a - 0.025, 0.0) / 0.975)" : "got.sky.a"}, got.sky.a), got.age);
+  ${hides ? `let dotWide = 2.0 * uni.u[1].w / extra.e[0].y;
+  let pic = vec4<f32>(got.sky.rgb + sunFace(rd, dotWide) * sunThrough(max(got.sky.a - 0.025, 0.0) / 0.975), got.sky.a);
+  return Out(held, applyRainAndFlash(pic, rd, extra.e[13].w, 60000.0, dotWide, false), got.age);` : `return Out(held, vec4<f32>(got.sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * got.sky.a, got.sky.a), got.age);`}
 }
 
 /**

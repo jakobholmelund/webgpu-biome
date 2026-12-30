@@ -172,7 +172,7 @@ fn thinned() -> f32 { return select(1.0, mix(1.0, shelf.w, sheeted), ${k.shelves
 /** How high the base lies there over the lowest there is, metres. */
 fn risen() -> f32 { return select(0.0, shelf.x * sheeted, ${k.shelves} > 0.0); }
 /** Whether the sky has such a sheet, 0 to 1: a kind may be on its way into another. And whether the place last asked for is in it. */
-fn shelved() -> f32 { return clamp(${k.shelves} / 50.0, 0.0, 1.0); }
+fn shelved() -> f32 { return smoothstep(0.0, 90.0, ${k.shelves}); }
 fn asSheet() -> f32 { return select(0.0, shelved() * sheeted, ${k.shelves} > 0.0); }
 ` : ""}/** The weather over a place. x: how far inside a cloud it stands (under 0: beside it), y: how high the air carries it, z: a slow noise. */
 fn airAt(xz: vec2<f32>) -> vec3<f32> {
@@ -237,7 +237,7 @@ ${k ? `  let inside = max(air.x, 0.0);
   let hill = (domeTop(air.x, air.y) - high) / sqrt(1.0 + steep * steep);
   // (The lid bends the tops over, not the flanks: so it is still metres to the skin.)
   let under = select(${k.lid} - high, (${k.lid} + shelf.y - high) * mix(1.0, ${ask.raised ? "mix(0.94, 0.9, aloft)" : "0.94"}, shelved()), ${k.shelves} > 0.0);
-  if (${k.towers} + ${STORMS} > 0.0) { flank = select(steep, 0.0, under < hill); }
+  if (${k.towers} + ${STORMS} + ${k.shelves} > 0.0) { flank = select(steep, 0.0, under < hill); }
   let bends = max(${k.bend} - abs(hill - under), 0.0);
   return min(hill, under) - 0.25 * bends * bends / ${k.bend};` : `  let steep = air.y * 5.5 * exp(-5.5 * max(air.x, 0.0)) / 3600.0;
   return (domeTop(air.x, air.y) - high) / sqrt(1.0 + steep * steep);`}
@@ -480,20 +480,6 @@ fn shredAt(pos: vec3<f32>, high: f32, hung: vec4<f32>, far: f32) -> vec2<f32> {
   let roof = mix(0.8, 1.45, clamp(1.25 * (1.0 - hung.w), 0.0, 1.0));
   return vec2<f32>(much * much * 0.3 * smoothstep(16000.0, 9000.0, far), roof * mix(0.95, 0.5, smoothstep(0.05, 0.75, body)) * mix(0.85, 1.15, up));
 }
-/** How much of a ray's light rain takes on its way to where the clouds begin (out metres off). It falls where they are thickest, in shafts that trail behind them. */
-fn rainOf(rd: vec3<f32>, eyeHigh: f32, out: f32, jitter: f32) -> f32 {
-  if (${KIND_WGSL.falls} <= 0.0 || out <= 1600.0) { return 0.0; }
-  let wide = log(min(out, 50000.0) / 1500.0) / 8.0;
-  let wind = vec2<f32>(${KIND_WGSL.across}.y, -${KIND_WGSL.across}.x);
-  var all = 0.0;
-  for (var i = 0; i < 8; i++) {
-    let far = 1500.0 * exp((f32(i) + jitter) * wide);
-    let falls = ${BASE} - eyeHigh - rd.y * far - far * far / (2.0 * R_EARTH);
-    let w = textureSampleLevel(weatherTex, linWrapSampler, (rd.xz * far - wind * falls * 0.45 + extra.e[14].zw + uni.u[14].xy * 55.0 + uni.u[13].xy) * 0.000038, 0.0);
-    all += smoothstep(0.58, 0.76, w.g) * (0.35 + 1.3 * w.a) * far;
-  }
-  return 1.0 - exp(-all * wide * 0.0011 * ${KIND_WGSL.falls});
-}
 `;
 
 /** The body with its larger small lumps, for the shadow on the land (sky/landshade.ts). */
@@ -543,7 +529,7 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>) -> f32 {${raised ? "\n  outside = 
   if (${KIND_WGSL.shelves} > 0.0) {
     // (Under a low sun there is no such thing as the sunny side of a gap: all its light comes in from above.)
     let steep = smoothstep(0.1, 0.35, sunDir.y);
-    slab = asSheet() * smoothstep(mix(-0.2, 0.1, steep), mix(-0.1, 0.24, steep), bare.x)
+    slab = asSheet() * smoothstep(1.8, 0.4, flank) * smoothstep(mix(-0.2, 0.1, steep), mix(-0.1, 0.24, steep), bare.x)
       * max(${raised ? `mix(smoothstep(20.0, 120.0, stands.depth), smoothstep(0.5, 2.0, stands.depth / max(${KIND_WGSL.lumps}, 1.0)), aloft)` : `smoothstep(min(20.0, 0.02 * ${KIND_WGSL.lid}), min(120.0, 0.12 * ${KIND_WGSL.lid}), stands.depth)`}, (1.0 - steep) * smoothstep(750.0, 450.0, own - shelf.x));
   }
   let hung = shelf;
@@ -724,7 +710,14 @@ const veilWgsl = (raised: boolean) => /* wgsl */ `  var cirrusHdr = vec3<f32>(0.
     // (What a cloud before it hides needs no look. A tower or an anvil can stand before it or behind it, wherever the eye is.)
     let hid = mix(effTrans, 1.0, smoothstep(0.9, 1.1, avgDist / midFar));
     if (midFar > 0.0 && midFar < ${raised ? "min(lim, 110000.0)" : "110000.0"} && hid > 0.004) {
-      let mid = middleAt(${raised ? "" : "ro.xz + "}rd.xz * midFar, rd, midFar, sunDir, jitter);
+      let midXZ = ${raised ? "" : "ro.xz + "}rd.xz * midFar;
+      let mid = middleAt(midXZ, rd, midFar, sunDir, jitter);
+      var midSun = mid.sun;
+      var midAmb = 1.0;
+      if (${STORMS} > 0.0) {
+        midSun += stormWay(midXZ, ${MIDDLE}.w - ${BASE}, sunDir).y * uni.u[11].z * SIGMA * 0.45;
+        midAmb = mix(1.0, belowStorms(midXZ), 0.55);
+      }
       // (An eye that goes through it finds it thin out, not a wall at its nose.)
       let fades = (1.0 - smoothstep(60000.0, 110000.0, midFar)) * smoothstep(40.0, 500.0, midFar);
       midSeen = (1.0 - exp(-mid.deep)) * fades;
@@ -735,9 +728,9 @@ const veilWgsl = (raised: boolean) => /* wgsl */ `  var cirrusHdr = vec3<f32>(0.
       // (From below it is what comes through, from above what is thrown back.)
       let over = select(up, 1.0 - 0.6 * up, rd.y < 0.0);
       // (Close to the sun what is thin burns out in its light.)
-      let burns = min(hgPhaseNorm(cosTheta, 0.965), 90.0) * 0.32 * exp(-mid.sun * 0.6);
-      let lit = (0.8 * p0 * exp(-mid.sun * 0.35) + burns + 0.246 * p1 * exp(-mid.sun * 0.07) + (2.75 * max(sunDir.y, 0.0) + 1.2) * over * 1.25 * deep / (deep + 2.0)) * mid.side;
-      midHdr = (sunHere * lit + (zenithSkyCol * 0.65 + horizSkyCol * 0.35) * uni.u[9].w / 1.16 * mix(0.75, 1.0, over)) * midSeen;
+      let burns = min(hgPhaseNorm(cosTheta, 0.965), 90.0) * 0.32 * exp(-midSun * 0.6);
+      let lit = (0.8 * p0 * exp(-midSun * 0.35) + burns + 0.246 * p1 * exp(-midSun * 0.07) + (2.75 * max(sunDir.y, 0.0) + 1.2) * over * 1.25 * deep / (deep + 2.0)) * mid.side;
+      midHdr = (sunHere * lit + (zenithSkyCol * 0.65 + horizSkyCol * 0.35) * uni.u[9].w / 1.16 * mix(0.75, 1.0, over) * midAmb) * midSeen;
       ${raised ? "let clearHere = clear(eyeHigh, midFar, ${MIDDLE}.w);\n      midHdr = midHdr * clearHere + skyCol * (vec3<f32>(1.0) - clearHere) * midSeen;".replace("${MIDDLE}", MIDDLE) : "midHdr = mix(skyCol * midSeen, midHdr, exp(-midFar * 0.00002));"}
       // (What lies before it is not dimmed by it, and what lies behind it is.)
       cloudLit *= 1.0 - midSeen * smoothstep(0.9, 1.1, avgDist / midFar);
@@ -949,17 +942,11 @@ fn middleAt(xz: vec2<f32>, rd: vec3<f32>, dist: f32, sunDir: vec3<f32>, jitter: 
 export const DOMES_FORM: CloudForm = {
   volume: "sunWayTex",
   base: BASE, top: `${BASE} + ${DEEP}`, fades: [KIND_WGSL.fadeLow, KIND_WGSL.fadeHigh],
-  spans: true, sheets: true, grey: KIND_WGSL.gloom, rains: true,
+  spans: true, sheets: true, grey: KIND_WGSL.gloom,
   haze: "0.00002",
   body: domesBody(false),
   walk: /* wgsl */ `${lightsWgsl(SKY_LIGHT_WGSL)}    if (${STORMS} + ${KIND_WGSL.towers} > 0.0) { going = rd; }
     if (${STORMS} > 0.0) { stormy = storms; }
-    if (${STORMS} > 0.0 && true) {
-      // (Water in the air, in the shade of all that is over it: hardly brighter than the sky's light under there.)
-      let rain = exp(-rainBefore(obsAltM, rd, 1.0e9));
-      transmittance = rain;
-      accumLight = (skyMean * 0.42 + sunHeld * tSunHere * 0.012 * max(sunDir.y, 0.05)) * (1.0 - rain);
-    }
     var lastSkin = -1000.0;
     var lastDist = dist;
     // (For what is dear: weight, and weight times way, of what is seen first and of what is seen through that; where the ray was last in a cloud.)
@@ -1070,20 +1057,14 @@ const GROUND_LIGHT_WGSL = SKY_LIGHT_WGSL.replaceAll("skyViewLutTex", "groundView
 
 /** The same clouds for an eye anywhere: under, among or above them (sky/anywhere.ts). */
 export const DOMES_ANYWHERE: CloudForm = {
-  grey: KIND_WGSL.gloom, rains: true,
+  grey: KIND_WGSL.gloom,
   volume: DOMES_FORM.volume,
   base: DOMES_FORM.base,
   top: DOMES_FORM.top,
   spans: true,
   haze: DOMES_FORM.haze,
   body: domesBody(true),
-  walk: /* wgsl */ `${lightsWgsl(GROUND_LIGHT_WGSL)}    if (${STORMS} > 0.0 && eyeHigh < ${BASE}) {
-      // (Water in the air, in the shade of all that is over it: hardly brighter than the sky's light under there.)
-      let rain = exp(-rainBefore(eyeHigh, rd, tEnd));
-      transmittance = rain;
-      accumLight = (skyMean * 0.42 + sunHeld * tSunHere * 0.012 * max(sunDir.y, 0.05)) * (1.0 - rain);
-    }
-    // (An eye in a cloud has not come in through its skin just now.)
+  walk: /* wgsl */ `${lightsWgsl(GROUND_LIGHT_WGSL)}    // (An eye in a cloud has not come in through its skin just now.)
     if (${STORMS} + ${KIND_WGSL.towers} > 0.0) { going = rd; }
     if (${STORMS} > 0.0) { stormy = stormSpan(eyeHigh, rd); }
     var lastSkin = select(-1000.0, 1.0, tStart == 0.0);
@@ -1165,6 +1146,9 @@ export const DOMES_ANYWHERE: CloudForm = {
       let d = domeMuch(seen, high, air, depth, rim) * body.much * uni.u[11].z * farFade;
       // (Along a wall of cloud its skin says how far one can go: in short steps the walk would end beside it.)
       var stepNow = max(stride * mix(0.42, 1.0, smoothstep(40.0, 260.0, abs(skin))), -skin * 0.5 * aloft / (1.0 + domeBulges(air) / 400.0)) * (0.8 + 0.4 * dice);
+      if (${STORMS} + ${KIND_WGSL.towers} > 0.0) {
+        stepNow = max(stepNow * mix(1.0, 1.7, smoothstep(150.0, 500.0, skin)) * (1.0 + 1.6 * icy), -0.55 * skin);
+      }
       // (Under the level at which water comes out there is nothing yet: on by what is missing to it, or a level way along the base would end in open sky.)
       if (d <= 0.002 && skin > 0.0) { stepNow = max(stepNow, mix(2.0, 0.9, shelved()) * (domeLevel(air, c.lumps) - c.foot) * aloft * (0.8 + 0.4 * dice)); }
       if (d > 0.002) {

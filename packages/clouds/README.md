@@ -187,6 +187,65 @@ renderer.setAnimationLoop((ms) => {
 
 [webgpu-stage](https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/stage) offers the same function, and an atmosphere that takes it in.
 
+## Weathers, storms, rain and lightning
+
+With `form: "domes"` (the default), a sky can carry a weather that names low clouds, thin sheets over them, thunderclouds, rain and lightning, and moves smoothly from one to another:
+
+```js
+import { createVolumetricSky, createWeather, thunderAfter } from "webgpu-clouds";
+
+const weather = createWeather("fair");
+const sky = createVolumetricSky();
+scene.add(sky.mesh);
+
+// Go over into a thunderstorm across five minutes of the sky's time.
+weather.to("storm", { over: 300 });
+
+renderer.setAnimationLoop((ms) => {
+  sky.update(renderer, camera, {
+    time: ms / 1000,
+    sun,
+    weather,
+    flashes: 1,
+    onFlash: (flash) => {
+      // Schedule your own thunder sound using speed of sound (343 m/s).
+      const delayS = thunderAfter(flash, camera.position.toArray());
+      void delayS;
+    },
+  });
+  renderer.render(scene, camera);
+});
+```
+
+- **Named weathers (`WEATHERS`).** `clear`, `fair`, `broken`, `overcast`, `rain`, `flocks`, `veiled`, `towers` and `storm`. Hours of the day (dawn, dusk, night) are never weathers: keep them in `air` and `sun`, and each weather has its morning and its night. `SKIES` groups the preset air/weather pairings by name.
+- **Changes (`createWeather`).** `weather.to(next, { over, from, around })` goes from whatever sky is there at that moment, even half-way through another change, without a leap or kink. `over` defaults to 300 s (`0` is a cut). Asking for a partial object merges over `like` (or over the current weather), e.g. `{ like: "rain", coverage: 0.9 }`. The log is pure: `weather.at(time)` gives the same numbers in any order, forwards or back.
+- **Cloud kinds and sheets.** Set `kind` from `CLOUDS` (`heaps`, `tall`, `rolls`, `deck`, `sheet`, `rain`), `middle` for altocumulus/altostratus sheets and `ice` for high cirrus fibres or a veiled halo, or pass `storms` directly (up to 4 thunderclouds, each with `{ x, z, size, grown, shape }`).
+- **Rain curtains.** Heavy rain and storm shafts are drawn as a last pass after temporal history so they never smear. In the usual sky they sit behind the scene's geometry; with `anywhere: true` they are occluded per sample by scene depth. Ask how hard it rains (0 to 1) in a material with `sky.rain(position)`, or on the CPU with `weather.rainAt(x, z, time, y)` or `rainAt(x, z, state, y)`.
+- **Lightning.** Drawn as a last pass after temporal history: textured glow inside the storm cell, plus a forked cloud-to-ground bolt on about a quarter of flashes. `flashes` scales brightness and rate from `0` (off) to `1` (default). `onFlash` fires when a deterministic flash starts during normal playback (silent on pause, rewind, or jumps over 1 s) and never drops events when the visual limiter suppresses a flash; `thunderAfter(flash, ear)` returns seconds until thunder arrives. The library makes no sound.
+- **Flashing safety.** By default, the library's own flashes stay at least 1 s apart and never exceed 3 in any real second, use a single smooth envelope without multi-stroke flicker, and stay localized to the storm cell (rather than flashing the full screen). This does not constitute a whole-page WCAG conformance claim: scenes that add their own full-screen lights or bloom should bound them separately.
+
+### Time per sky
+
+Measured at 1920 × 1080 on an Apple M3 Max (milliseconds per frame, lower quartile of 32 interleaved rounds in `ab.mjs`):
+
+| Sky | Clouds | Gathering | Total |
+| --- | ---: | ---: | ---: |
+| Fair, from the side | 0.71 ms | 0.23 ms | 0.94 ms |
+| Fair, low sun | 0.95 ms | 0.22 ms | 1.17 ms |
+| Fair, last light | 0.74 ms | 0.21 ms | 0.95 ms |
+| Fair, looking up | 1.37 ms | 0.28 ms | 1.65 ms |
+| Fair, among (`anywhere`) | 1.18 ms | 0.66 ms | 1.84 ms |
+| Fair, above (`anywhere`) | 1.19 ms | 0.56 ms | 1.75 ms |
+| Flocks (altocumulus) | 0.86 ms | 0.26 ms | 1.12 ms |
+| Towers (cumulus congestus) | 1.46 ms | 0.23 ms | 1.69 ms |
+| Deck (closed stratocumulus) | 1.46 ms | 0.23 ms | 1.69 ms |
+| Rolls (broken stratocumulus) | 1.63 ms | 0.24 ms | 1.87 ms |
+| Sheet (stratus) | 1.68 ms | 0.24 ms | 1.92 ms |
+| Rain (nimbostratus + curtains) | 2.07 ms | 0.41 ms | 2.48 ms |
+| Storm (cumulonimbus + anvil + rain) | 2.00 ms | 0.28 ms | 2.28 ms |
+| Under a storm | 1.58 ms | 0.53 ms | 2.11 ms |
+| Storm from above (`anywhere`) | 1.43 ms | 0.59 ms | 2.02 ms |
+
 ## How cloudy
 
 `coverage` and `cover` are settings, not shares of the sky. With `"domes"`, 0.2 gives a few small clouds, 0.5 covers a fifth of the sky, 0.7 half of it, and from 0.8 on it is closed.

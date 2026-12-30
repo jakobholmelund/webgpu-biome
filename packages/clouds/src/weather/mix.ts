@@ -48,7 +48,7 @@ function mixTops(a: CloudKind, b: CloudKind, t: number): Pick<CloudKind, "tops" 
 }
 
 /** What only a whole sheet has: its steps, its rags, its thin places. On a single cloud they are holes with hard edges. */
-const SHEETLY = ["shelves", "shreds", "thins"] as const;
+const SHEETLY = ["shelves", "shreds", "thins", "under"] as const;
 /** `t`: how far to `b`. `sheet`: how far with what only a sheet has. `s`: how far the whole change has come: rain has its own time in it. */
 function mixKind(a: CloudKind, b: CloudKind, t: number, sheet: number, s: number): CloudKind {
   if (a === b) return a;
