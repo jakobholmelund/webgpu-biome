@@ -13,7 +13,7 @@ import { GROUND_RECIPES } from "../src/index.ts";
 import { PLACE_PAGES, SITE, placePage, scanRows, scans, sitePage, spareScans } from "../tools/site-pages.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), ".."), read = (path: string) => readFileSync(resolve(root, path), "utf8");
-const PAGES = ["index", "grove", "studio", "ground", "trees", "flora", "rocks", "credits"], html = Object.fromEntries(PAGES.map((p) => [p, read(`${p}.html`)]));
+const PAGES = ["index", "grove", "studio", "ground", "trees", "flora", "rocks", "clouds", "credits"], html = Object.fromEntries(PAGES.map((p) => [p, read(`${p}.html`)]));
 const cards = JSON.parse(read("lab/assets/studio/cards.json")) as Record<keyof typeof THINGS, { id: string; name: string; latin?: string; shelf: string }[]>;
 
 test("the shelves' words are the studio's own things, in its order", () => {
@@ -97,7 +97,7 @@ test("the credits list every scan, and in the table only those that something we
 });
 
 test("the pages print samples that are there, each with the settings for Vite that the README has", () => {
-  for (const page of ["index", "trees", "flora", "rocks"]) {
+  for (const page of ["index", "trees", "flora", "rocks", "clouds"]) {
     const named = [...html[page].matchAll(/<!-- sample (\w+) -->/g)].map((m) => m[1]);
     assert.equal(named.length, 1, page);
     const sample = read(`tools/samples/${named[0]}.ts`);

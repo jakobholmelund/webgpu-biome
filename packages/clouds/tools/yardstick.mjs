@@ -14,6 +14,7 @@
 //   … --paths 64        ways of light a dot (default 512)
 //   node tools/yardstick.mjs --against <folder>              the numbers of --out beside those of another run
 
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServer } from "vite";
@@ -23,7 +24,7 @@ import { slab } from "./slab.mjs";
 const has = (name) => process.argv.includes(name), arg = (name, or) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : or; };
 const out = resolve(arg("--out", join(import.meta.dirname, "../.yardstick"))), only = arg("--only", "").split(",").filter(Boolean), paths = Number(arg("--paths", 512)), [wide, high] = arg("--size", "640x360").split("x").map(Number);
 const file = join(out, "numbers.json"), written = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}), numbers = written();
-if (!["--prove", "--error", "--pace", "--smear", "--going", "--against"].some(has)) { console.error("say --prove, --error, --pace, --smear, --going or --against <folder>"); process.exit(2); }
+if (!["--prove", "--error", "--pace", "--smear", "--going", "--against", "--publish"].some(has)) { console.error("say --prove, --error, --pace, --smear, --going, --publish <folder> or --against <folder>"); process.exit(2); }
 mkdirSync(out, { recursive: true });
 
 if (has("--against")) {
@@ -47,7 +48,8 @@ async function on(name, how, work) {
   } catch (e) { complain(e.stack ?? e); for (const x of page.errors) complain(x); } finally { await page.close(); }
 }
 const views = (names, more = []) => (only.length ? [...names, ...more].filter((n) => only.includes(n)) : has("--more") || has("--high") ? more : names), keep = (name, more) => { const now = written(); now[name] = { ...now[name], ...more }; writeFileSync(file, `${JSON.stringify(now, null, 1)}\n`); };
-const save = (name, url) => writeFileSync(join(out, name), Buffer.from(url.split(",")[1], "base64"));
+const saveUrl = (target, url) => writeFileSync(target, Buffer.from(url.split(",")[1], "base64"));
+const save = (name, url) => saveUrl(join(out, name), url);
 
 if (has("--prove")) await on("clouds, exact way proved", {}, async (yard) => {
   const { faults, slab: ours, ...views } = await yard("prove", {}), other = slab(150000);
@@ -93,6 +95,77 @@ if (has("--pace")) await on("clouds pace, by pass", { alone: true, fps: 0 }, asy
     console.log(`${name.padEnd(9)} ${ms.toFixed(2)} ms a frame:  ${Object.entries(passes).map(([p, { ms, times }]) => `${p} ${ms.toFixed(2)}${times < 0.99 ? ` every ${Math.round(1 / times)}th` : ""}`).join(", ")}`);
   }
 });
+if (has("--publish")) {
+  const pubDir = resolve(arg("--publish"));
+  const reuseDir = arg("--reuse", "") ? resolve(arg("--reuse")) : "";
+  const bundlesFile = arg("--bundles", "") ? resolve(arg("--bundles")) : "";
+  const sharePath = arg("--share", "") ? resolve(arg("--share")) : "";
+  mkdirSync(pubDir, { recursive: true });
+  const publishViews = ["side", "behind", "before", "noon", "low", "dusk", "under", "broken", "horizon", "closed", "evening", "lastlight"];
+  const reuseNums = reuseDir && existsSync(join(reuseDir, "numbers.json")) ? JSON.parse(readFileSync(join(reuseDir, "numbers.json"), "utf8")) : {};
+  const freshViews = new Set(["behind", "dusk", "evening", "lastlight"]);
+  let meta = { browser: "", adapter: null, timestamps: false };
+  const viewData = {};
+  const exacts = {};
+  await on("clouds yardstick publish", { alone: true, fps: 0 }, async (yard) => {
+    meta = await yard("meta");
+    const hero = await yard("heroAndShare");
+    hero.faults.forEach(complain);
+    saveUrl(join(pubDir, "hero.webp"), hero.heroWebp);
+    if (sharePath) { mkdirSync(resolve(sharePath, ".."), { recursive: true }); saveUrl(sharePath, hero.shareJpg); }
+    for (const name of publishViews) {
+      const reusedPath = reuseDir && !freshViews.has(name) ? join(reuseDir, `${name}.exact`) : "";
+      const known = reusedPath && existsSync(reusedPath) ? readFileSync(reusedPath, "utf8") : "";
+      if (known && (name === "side" || name === "under")) exacts[name] = known;
+      const res = await yard("measure", name, { wide, high, paths: known ? paths : 256, known, seconds: Number(arg("--seconds", 20)) });
+      res.faults.forEach(complain);
+      saveUrl(join(pubDir, `${name}-ours.webp`), res.quickWebp);
+      saveUrl(join(pubDir, `${name}-exact.webp`), res.exactWebp);
+      saveUrl(join(pubDir, `${name}-diff.webp`), res.diffWebp);
+      if (res.known && (name === "side" || name === "under")) exacts[name] = res.known;
+      const paceRes = await yard("pace", name, { wide: 1920, high: 1080, frames: 64 });
+      paceRes.faults?.forEach(complain);
+      const ms = paceRes.passes ? Object.values(paceRes.passes).reduce((s, p) => s + p.ms * p.times, 0) : null;
+      const smearRes = await yard("smear", name, {});
+      smearRes.faults.forEach(complain);
+      const prevGrain = known ? (reuseNums[name]?.grain ?? null) : res.grain;
+      viewData[name] = {
+        error: +res.error.toFixed(3),
+        cloudy: +res.cloudy.toFixed(3),
+        grain: prevGrain !== null ? +Number(prevGrain).toFixed(3) : null,
+        stops: res.stops !== null ? +res.stops.toFixed(3) : null,
+        lean: res.lean !== null ? +res.lean.toFixed(3) : null,
+        cover: +res.cover.toFixed(2),
+        ours: +res.ours.toFixed(3),
+        theirs: +res.theirs.toFixed(3),
+        ms: ms !== null ? +ms.toFixed(3) : null,
+        passes: paceRes.passes ? Object.fromEntries(Object.entries(paceRes.passes).map(([k, v]) => [k, { ms: +v.ms.toFixed(3), times: +v.times.toFixed(3) }])) : null,
+        smear: smearRes.frames,
+        paths: known ? (reuseNums[name]?.paths ?? 512) : res.paths,
+        reused: Boolean(known),
+      };
+      console.log(`publish ${name.padEnd(9)} err=${res.error.toFixed(2)} grain=${(prevGrain ?? 0).toFixed(2)} ms=${ms?.toFixed(2) ?? "-"} smear=${smearRes.frames}`);
+    }
+    const qRes = await yard("qualities", exacts);
+    qRes.faults.forEach(complain);
+    const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: resolve(import.meta.dirname, "../../.."), encoding: "utf8" }).trim();
+    const bundles = bundlesFile && existsSync(bundlesFile) ? JSON.parse(readFileSync(bundlesFile, "utf8")) : null;
+    const report = {
+      schema: 1,
+      date: new Date().toISOString().slice(0, 10),
+      commit,
+      browser: meta.browser,
+      adapter: meta.adapter,
+      resolution: "1920x1080",
+      paths: Number(arg("--paths", 512)),
+      bundles,
+      qualities: qRes.qualities,
+      views: viewData,
+    };
+    writeFileSync(join(pubDir, "numbers.json"), `${JSON.stringify(report, null, 2)}\n`);
+    console.log(`published ${pubDir}/numbers.json`);
+  });
+}
 await Promise.race([vite.close(), new Promise((r) => setTimeout(r, 1500))]);
 rmSync(vite.config.cacheDir, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);

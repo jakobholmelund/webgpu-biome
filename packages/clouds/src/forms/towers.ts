@@ -69,7 +69,7 @@ ${fields}
 `;
 
 /** Of the full sky: broad streets of cloud, with open sky between them. */
-export const BAKE_WEATHER_2D_WGSL = towersMapWgsl({ period: "3.0", by: "0.20" }, /* wgsl */ `  let deckMask = smoothstep(0.32, 0.72, tileFbm2D(warpedUv, 2.0, 3));
+export const BAKE_WEATHER_2D_WGSL = /* @__PURE__ */ towersMapWgsl({ period: "3.0", by: "0.20" }, /* wgsl */ `  let deckMask = smoothstep(0.32, 0.72, tileFbm2D(warpedUv, 2.0, 3));
   let covRaw = clamp(macroBand * 0.58 + tileWorley2D(warpedUv, 3.0) * 0.28 + ridgeBreak * 0.18 - 0.04, 0.0, 1.0);
   let covField = clamp(mix(covRaw * 0.68, covRaw * 1.20, deckMask), 0.0, 1.0);
   let towerCluster = tileFbm2D(fract(uv * 2.0 + vec2<f32>(0.37, 0.19)), 3.0, 4);
@@ -77,7 +77,7 @@ export const BAKE_WEATHER_2D_WGSL = towersMapWgsl({ period: "3.0", by: "0.20" },
   let typeField = clamp((towerCluster * 0.54 + towerPeaks * 0.50 - 0.04) * mix(0.4, 1.15, deckMask), 0.0, 1.0);`);
 
 /** Of the cloud layer: great heaps that hold together, small ones beside them, and wide gaps. */
-export const LAYER_WEATHER_WGSL = towersMapWgsl({ period: "4.0", by: "0.16" }, /* wgsl */ `  let covField = clamp(macroBand * 0.62 + tileWorley2D(warpedUv, 4.0) * 0.26 + ridgeBreak * 0.18 - 0.06, 0.0, 1.0);
+export const LAYER_WEATHER_WGSL = /* @__PURE__ */ towersMapWgsl({ period: "4.0", by: "0.16" }, /* wgsl */ `  let covField = clamp(macroBand * 0.62 + tileWorley2D(warpedUv, 4.0) * 0.26 + ridgeBreak * 0.18 - 0.06, 0.0, 1.0);
   let towerCluster = tileFbm2D(fract(uv * 2.0 + vec2<f32>(0.37, 0.19)), 4.0, 4);
   let towerPeaks = tileWorley2D(fract(warpedUv + vec2<f32>(0.52, 0.14)), 5.0);
   let typeField = clamp(towerCluster * 0.54 + towerPeaks * 0.50 - 0.05, 0.0, 1.0);`);

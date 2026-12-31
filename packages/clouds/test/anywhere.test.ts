@@ -130,7 +130,7 @@ test("a camera whose picture fills only a part of the pass has its clouds there"
 
 test("an orthographic camera is refused, and the light on the scene goes with a sky that is moved", () => {
   const { sky, frame, depth } = stage();
-  assert.throws(() => sky.over(vec4(0) as never, texture(depth) as never, { camera: new OrthographicCamera() as never }), /perspective/);
+  assert.throws(() => sky.over(vec4(0) as never, texture(depth) as never, { camera: new OrthographicCamera() as never }), /perspective/i);
   const moved: Vector3[] = [];
   sky.transmission(positionWorld).traverse((n) => { const { value } = n as unknown as { value: unknown }; if (value instanceof Vector3) moved.push(value); });
   frame([], { eye: [1000, 2500, 0] });

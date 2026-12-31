@@ -107,6 +107,6 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
 
 /** The layer's shader for each kind of cloud. The domes are denser: a crisp skin, and nothing to be seen behind it. */
 export const LAYER_MARCH_WGSL = {
-  towers: layerMarchWgsl(TOWERS_LAYER_WGSL, { view: "0.009", shade: "0.004" }),
-  domes: layerMarchWgsl(DOMES_LAYER_WGSL, { view: "0.02", shade: "0.006" }),
+  towers: /* @__PURE__ */ layerMarchWgsl(TOWERS_LAYER_WGSL, { view: "0.009", shade: "0.004" }),
+  domes: /* @__PURE__ */ layerMarchWgsl(DOMES_LAYER_WGSL, { view: "0.02", shade: "0.006" }),
 };

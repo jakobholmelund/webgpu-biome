@@ -1,0 +1,499 @@
+{
+  "schema": 1,
+  "date": "2026-12-31",
+  "commit": "a1b3fa7",
+  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "adapter": {
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "device": "",
+    "description": ""
+  },
+  "resolution": "1920x1080",
+  "paths": 512,
+  "bundles": {
+    "measuredAt": "2026-12-31T03:35:18.265Z",
+    "add-sky": {
+      "libRaw": 439097,
+      "libGz": 130425,
+      "totalRaw": 1271300,
+      "totalGz": 362299,
+      "starsRaw": 19398,
+      "starsGz": 14688,
+      "threeGz": 217186,
+      "lazyStars": true
+    },
+    "full-sky": {
+      "libRaw": 434942,
+      "libGz": 128935,
+      "totalRaw": 1267136,
+      "totalGz": 360804,
+      "starsRaw": 19398,
+      "starsGz": 14688,
+      "threeGz": 217181,
+      "lazyStars": true
+    },
+    "layer-only": {
+      "libRaw": 120280,
+      "libGz": 38918,
+      "totalRaw": 930115,
+      "totalGz": 254974,
+      "starsRaw": 0,
+      "starsGz": 0,
+      "threeGz": 216056,
+      "lazyStars": false
+    }
+  },
+  "qualities": {
+    "low": {
+      "side": {
+        "ms": 0.614,
+        "error": 8.597,
+        "smear": null
+      },
+      "under": {
+        "ms": 0.854,
+        "error": 13.278,
+        "smear": null
+      }
+    },
+    "medium": {
+      "side": {
+        "ms": 0.826,
+        "error": 8.003,
+        "smear": null
+      },
+      "under": {
+        "ms": 1.25,
+        "error": 10.298,
+        "smear": null
+      }
+    },
+    "high": {
+      "side": {
+        "ms": 1.321,
+        "error": 1.263,
+        "smear": null
+      },
+      "under": {
+        "ms": 2.265,
+        "error": 4.697,
+        "smear": null
+      }
+    },
+    "ultra": {
+      "side": {
+        "ms": 1.433,
+        "error": 1.262,
+        "smear": null
+      },
+      "under": {
+        "ms": 2.25,
+        "error": 4.697,
+        "smear": null
+      }
+    }
+  },
+  "views": {
+    "side": {
+      "error": 1.263,
+      "cloudy": 2.632,
+      "grain": 0.48,
+      "stops": 0.513,
+      "lean": 0.027,
+      "cover": 4.28,
+      "ours": 0.306,
+      "theirs": 0.347,
+      "ms": 1.267,
+      "passes": {
+        "shadow": {
+          "ms": 0.044,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.03,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 0.973,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.248,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 512,
+      "reused": true
+    },
+    "behind": {
+      "error": 2.042,
+      "cloudy": 3.987,
+      "grain": 0.991,
+      "stops": 0.785,
+      "lean": 0.317,
+      "cover": 4.65,
+      "ours": 0.341,
+      "theirs": 0.385,
+      "ms": 1.357,
+      "passes": {
+        "shadow": {
+          "ms": 0.048,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.03,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.05,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.258,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 96,
+      "reused": false
+    },
+    "before": {
+      "error": 1.881,
+      "cloudy": 3.441,
+      "grain": 0.687,
+      "stops": 0.627,
+      "lean": 0.14,
+      "cover": 4.51,
+      "ours": 0.359,
+      "theirs": 0.403,
+      "ms": 1.64,
+      "passes": {
+        "shadow": {
+          "ms": 0.051,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.412,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.238,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.324,
+          "times": 1
+        }
+      },
+      "smear": 1,
+      "paths": 512,
+      "reused": true
+    },
+    "noon": {
+      "error": 1.144,
+      "cloudy": 2.167,
+      "grain": 0.556,
+      "stops": 0.381,
+      "lean": 0.004,
+      "cover": 4.55,
+      "ours": 0.348,
+      "theirs": 0.393,
+      "ms": 1.423,
+      "passes": {
+        "shadow": {
+          "ms": 0.04,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.031,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.122,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.26,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 512,
+      "reused": true
+    },
+    "low": {
+      "error": 1.303,
+      "cloudy": 2.62,
+      "grain": 0.623,
+      "stops": 0.675,
+      "lean": -0.135,
+      "cover": 4.76,
+      "ours": 0.33,
+      "theirs": 0.376,
+      "ms": 1.679,
+      "passes": {
+        "way to the sun": {
+          "ms": 0.221,
+          "times": 0.063
+        },
+        "shadow": {
+          "ms": 0.088,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.007,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.288,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.288,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 512,
+      "reused": true
+    },
+    "dusk": {
+      "error": 1.767,
+      "cloudy": 3.657,
+      "grain": 0.955,
+      "stops": 1.114,
+      "lean": 0.243,
+      "cover": 4.99,
+      "ours": 0.319,
+      "theirs": 0.366,
+      "ms": 1.387,
+      "passes": {
+        "way to the sun": {
+          "ms": 0.313,
+          "times": 0.063
+        },
+        "shadow": {
+          "ms": 0.088,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.049,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.23,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 14,
+      "reused": false
+    },
+    "under": {
+      "error": 4.696,
+      "cloudy": 6.291,
+      "grain": 2.74,
+      "stops": 1.138,
+      "lean": 0.373,
+      "cover": 2.32,
+      "ours": 0.634,
+      "theirs": 0.654,
+      "ms": 2.75,
+      "passes": {
+        "shadow": {
+          "ms": 0.065,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.039,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 2.199,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.484,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 512,
+      "reused": true
+    },
+    "broken": {
+      "error": 6.05,
+      "cloudy": 7.134,
+      "grain": 3.768,
+      "stops": 1.244,
+      "lean": 0.492,
+      "cover": 6.2,
+      "ours": 0.731,
+      "theirs": 0.792,
+      "ms": 2.532,
+      "passes": {
+        "shadow": {
+          "ms": 0.07,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.039,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.995,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.465,
+          "times": 1
+        }
+      },
+      "smear": 7,
+      "paths": 512,
+      "reused": true
+    },
+    "horizon": {
+      "error": 0.82,
+      "cloudy": 2.094,
+      "grain": 0.412,
+      "stops": 0.482,
+      "lean": -0.01,
+      "cover": 6.95,
+      "ours": 0.213,
+      "theirs": 0.281,
+      "ms": 1.424,
+      "passes": {
+        "shadow": {
+          "ms": 0.049,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.033,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.084,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.289,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 512,
+      "reused": true
+    },
+    "closed": {
+      "error": 11.527,
+      "cloudy": 11.533,
+      "grain": 6.923,
+      "stops": 1.831,
+      "lean": 1.019,
+      "cover": 1.4,
+      "ours": 0.983,
+      "theirs": 0.997,
+      "ms": 2.35,
+      "passes": {
+        "shadow": {
+          "ms": 0.073,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.04,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.798,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.476,
+          "times": 1
+        }
+      },
+      "smear": 1,
+      "paths": 512,
+      "reused": true
+    },
+    "evening": {
+      "error": 2.169,
+      "cloudy": 3.49,
+      "grain": 1.177,
+      "stops": 1.063,
+      "lean": 0.29,
+      "cover": 6.1,
+      "ours": 0.464,
+      "theirs": 0.52,
+      "ms": 1.79,
+      "passes": {
+        "way to the sun": {
+          "ms": 0.227,
+          "times": 0.063
+        },
+        "shadow": {
+          "ms": 0.113,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.008,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.351,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.311,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 8,
+      "reused": false
+    },
+    "lastlight": {
+      "error": 1.596,
+      "cloudy": 2.437,
+      "grain": 0.912,
+      "stops": 0.91,
+      "lean": 0.152,
+      "cover": 6.91,
+      "ours": 0.5,
+      "theirs": 0.565,
+      "ms": 1.528,
+      "passes": {
+        "way to the sun": {
+          "ms": 0.216,
+          "times": 0.063
+        },
+        "shadow": {
+          "ms": 0.087,
+          "times": 1
+        },
+        "shadow, shown": {
+          "ms": 0.005,
+          "times": 0.063
+        },
+        "clouds": {
+          "ms": 1.172,
+          "times": 1
+        },
+        "gathering": {
+          "ms": 0.255,
+          "times": 1
+        }
+      },
+      "smear": 0,
+      "paths": 8,
+      "reused": false
+    }
+  }
+}

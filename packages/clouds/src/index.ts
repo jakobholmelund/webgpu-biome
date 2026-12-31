@@ -11,7 +11,8 @@ export { type LightFrame, NIGHT_GLOW, NIGHT_LUX, SKY_LUX, type SkyLight, airLeav
 export { type AutoReading, type AutoState, QUALITIES, type QualityName, RUNGS, type Rung, feedAuto, restAuto, rungOf, slowness, startAuto } from "./quality.ts";
 export { type CloudsCode, CloudsError, says } from "./says.ts";
 export type { CloudBillow } from "./layer/banks.ts";
-export { type CloudLayer, type CloudLayerOptions, createCloudLayer } from "./layer/layer.ts";
+export { type AddSkyOptions, type AddedSky, addSky } from "./add.ts";
+export { type CloudLayer, type CloudLayerFrame, type CloudLayerOptions, createCloudLayer } from "./layer/layer.ts";
 export { type BeerShadowBasis, computeBeerShadowBasis } from "./sky/shadow.ts";
 export type { SkyOver } from "./sky/over.ts";
 export {

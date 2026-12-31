@@ -96,7 +96,7 @@ function madeFiles(): Plugin {
 
 /** The site's pages, beside this file; the lab's own lie in lab/. */
 function page(path: string): string { return resolve(import.meta.dirname, path); }
-const PAGES = { front: page("index.html"), grove: page("grove.html"), ground: page("ground.html"), studio: page("studio.html"), trees: page("trees.html"), flora: page("flora.html"), rocks: page("rocks.html"), credits: page("credits.html") };
+const PAGES = { front: page("index.html"), grove: page("grove.html"), ground: page("ground.html"), studio: page("studio.html"), trees: page("trees.html"), flora: page("flora.html"), rocks: page("rocks.html"), clouds: page("clouds.html"), credits: page("credits.html") };
 const LAB = {
   lab: page("lab/index.html"), gallery: page("lab/gallery.html"), redwood: page("lab/redwood.html"), flythrough: page("lab/flythrough.html"), photogrammetry: page("lab/photogrammetry.html"),
 };

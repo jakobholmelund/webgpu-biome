@@ -55,7 +55,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib",
+    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node tools/strip-wgsl.mjs lib && node ../../tooling/rewrite-dts-extensions.mjs lib",
     "prepack": "pnpm run build:lib"
   },
   "devDependencies": {

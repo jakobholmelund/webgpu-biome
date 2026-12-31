@@ -6,18 +6,34 @@ import { LAYER_WEATHER_WGSL } from "../forms/towers.ts";
 import { BANK_LEVELS, BANK_SIZE, bakeCloudBanks, type CloudBillow } from "./banks.ts";
 import { bakeDomesMap } from "../forms/domesMap.ts";
 import { LAYER_MARCH_WGSL } from "./march.ts";
+import { computeSunDirection } from "../air/sun.ts";
+import { says, wayOf } from "../says.ts";
 
 // WebGPU flag values, also usable by hosts without ambient WebGPU globals.
 const GPUBufferUsage = { COPY_DST: 8, UNIFORM: 64, STORAGE: 128 };
 const GPUTextureUsage = { TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_DST: 2 };
 
+export interface CloudLayerFrame {
+  /** Seconds. The clouds drift and change with it. */
+  time: number;
+  /** Direction toward the sun: `[x, y, z]`, `Vector3`, or `{ elevation, azimuth }` in degrees. */
+  sun: readonly [number, number, number] | { readonly x: number; readonly y: number; readonly z: number } | { readonly elevation: number; readonly azimuth: number };
+  /** Wind direction and speed up there: `from` in degrees from +x towards +z (default 245), `speed` in m/s (default 14); or a `Vector3(toX, toZ, speed)`. */
+  wind?: { readonly from?: number; readonly speed?: number } | THREE.Vector3;
+  /** How cloudy it is, 0 to 1 (default 0.4). */
+  coverage?: number;
+}
+
 export interface CloudLayerOptions {
-  device: GPUDevice;
+  /** WebGPU device. Optional when `renderer` is supplied. */
+  device?: GPUDevice;
+  /** Three.js WebGPU renderer (used to obtain `device` when `device` is omitted). */
+  renderer?: THREE.WebGPURenderer;
   /**
-   * - "towers" (default): banks cut out of a slab of noise, tall and quick.
+   * - "towers" (or "banks", default): banks cut out of a slab of noise, tall and quick.
    * - "domes": fair-weather clouds with a flat base and a round top, large and small, that change slowly.
    */
-  form?: "towers" | "domes";
+  form?: "towers" | "banks" | "domes";
   /** Centre of the directional cache in world metres. */
   origin: readonly [number,number,number];
   /** Side of the receiver map in metres. */
@@ -32,7 +48,10 @@ export interface CloudLayerOptions {
 }
 
 export function createCloudLayer(options: CloudLayerOptions) {
-  const {device,origin,extent = 3072,offset = [0,0],compact,form = "towers"} = options;
+  const {origin,extent = 3072,offset = [0,0],compact} = options;
+  const form: "towers" | "domes" = options.form === "domes" ? "domes" : "towers";
+  const device = options.device ?? (options.renderer?.backend as unknown as { device?: GPUDevice } | undefined)?.device;
+  if (!device) throw says.noWebgpu();
   const width = compact ? 1536 : 2560, rows = width/4;
   const side = 128, height = rows+side;
   const buffers: GPUBuffer[] = [], textures: GPUTexture[] = [];
@@ -128,16 +147,7 @@ export function createCloudLayer(options: CloudLayerOptions) {
   data[17] = banks ? 1 : 0;
   data.set([...origin,extent],8);
   data.set(offset,14);
-  return {
-    sample, transmission, weatherDirection,
-    setTerrain(heightAt: (x:number,z:number)=>number) {
-      const map = new Float32Array(side*side);
-      for (let j=0;j<side;j++) for (let i=0;i<side;i++) {
-        map[j*side+i] = heightAt(origin[0]+((i+0.5)/side-0.5)*extent,origin[2]+((j+0.5)/side-0.5)*extent);
-      }
-      device.queue.writeBuffer(ground,0,map);
-    },
-    update(tSec:number,sun:THREE.Vector3,wind:THREE.Vector3,cover:number) {
+  const step = (tSec:number,sun:THREE.Vector3,wind:THREE.Vector3,cover:number) => {
       if (disposed || tSec===last) return;
       const dt = Number.isFinite(last) ? Math.max(0,Math.min(0.15,tSec-last)) : 0;
       last=tSec;
@@ -168,7 +178,37 @@ export function createCloudLayer(options: CloudLayerOptions) {
       device.queue.submit([encoder.finish()]);
       phase = (phase+1)%16;
       started=true;
+    };
+  const scratchSun = new THREE.Vector3(), scratchWind = new THREE.Vector3();
+  function update(frame: CloudLayerFrame): void;
+  function update(tSec: number, sun: THREE.Vector3, wind: THREE.Vector3, cover: number): void;
+  function update(first: number | CloudLayerFrame, sun?: THREE.Vector3, wind?: THREE.Vector3, cover?: number): void {
+    if (typeof first === "number") { step(first, sun!, wind!, cover!); return; }
+    const s = first.sun;
+    const sunArr = typeof s === "object" && s !== null && !Array.isArray(s) && "elevation" in s && "azimuth" in s
+      ? computeSunDirection(s.elevation, s.azimuth)
+      : wayOf(s, "sun");
+    scratchSun.set(sunArr[0], sunArr[1], sunArr[2]);
+    const w = first.wind;
+    if (w && typeof (w as THREE.Vector3).isVector3 === "boolean" && (w as THREE.Vector3).isVector3) {
+      scratchWind.copy(w as THREE.Vector3);
+    } else {
+      const fromRad = (((w as { from?: number } | undefined)?.from ?? 245) * Math.PI) / 180;
+      const speed = (w as { speed?: number } | undefined)?.speed ?? 14;
+      scratchWind.set(-Math.cos(fromRad), -Math.sin(fromRad), speed);
+    }
+    step(first.time, scratchSun, scratchWind, first.coverage ?? 0.4);
+  }
+  return {
+    sample, transmission, weatherDirection,
+    setTerrain(heightAt: (x:number,z:number)=>number) {
+      const map = new Float32Array(side*side);
+      for (let j=0;j<side;j++) for (let i=0;i<side;i++) {
+        map[j*side+i] = heightAt(origin[0]+((i+0.5)/side-0.5)*extent,origin[2]+((j+0.5)/side-0.5)*extent);
+      }
+      device.queue.writeBuffer(ground,0,map);
     },
+    update,
     dispose() {
       if (disposed) return;
       disposed=true;

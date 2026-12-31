@@ -3,7 +3,7 @@
 
 import * as THREE from "three/webgpu";
 import { texture, uv, vec2, vec3, vec4 } from "three/tsl";
-import { CLEAR_DAY, SKY_HDR_GAIN, type VolumetricSkyFrame, createVolumetricSky } from "../src/index.ts";
+import { CLEAR_DAY, SKY_HDR_GAIN, type VolumetricSkyFrame, createSky, createVolumetricSky, sunDirection } from "../src/index.ts";
 import { getBayerOffset2x2 } from "../src/sky/march.ts";
 import { SkyView } from "../src/sky/over.ts";
 import { type SkyInsides, insidesOf } from "../src/sky/sky.ts";
@@ -119,9 +119,22 @@ const shown = (() => {
     flat.width = wide; flat.height = high;
     pen.drawImage(canvas, 0, 0);
     map.dispose();
-    return { png: flat.toDataURL("image/png"), dots: pen.getImageData(0, 0, wide, high).data };
+    return { png: flat.toDataURL("image/png"), webp: flat.toDataURL("image/webp", 0.88), dots: pen.getImageData(0, 0, wide, high).data };
   };
 })();
+function diffWebp(a: Uint8ClampedArray, b: Uint8ClampedArray, wide: number, high: number, gain = 5): string {
+  const c = document.createElement("canvas"); c.width = wide; c.height = high;
+  const ctx = c.getContext("2d")!;
+  const img = ctx.createImageData(wide, high);
+  for (let i = 0; i < a.length; i += 4) {
+    img.data[i] = Math.min(255, Math.abs(a[i] - b[i]) * gain);
+    img.data[i + 1] = Math.min(255, Math.abs(a[i + 1] - b[i + 1]) * gain);
+    img.data[i + 2] = Math.min(255, Math.abs(a[i + 2] - b[i + 2]) * gain);
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c.toDataURL("image/webp", 0.88);
+}
 
 /** Oklab (Ottosson 2020) of an sRGB colour: a step of 0.01 or so can just be seen, side by side. */
 const linear = Float32Array.from({ length: 256 }, (_, i) => (i / 255 <= 0.04045 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4));
@@ -257,7 +270,7 @@ const yard = {
     }
     const a = await shown(quick, wide, high), b = await shown(exact, wide, high);
     const cloudy = counts.map((c, i) => (c && Math.min(quick[i * 4 + 3], exact[i * 4 + 3]) < 0.95 ? 1 : 0));
-    const out = { name, error: apart(a.dots, b.dots, counts), cloudy: apart(a.dots, b.dots, cloudy), grain, seconds, paths: done, ...between(quick, exact, counts), quick: a.png, exact: b.png, ...(known ? {} : { known: packed(exact) }), faults: faults.splice(0) };
+    const out = { name, error: apart(a.dots, b.dots, counts), cloudy: apart(a.dots, b.dots, cloudy), grain, seconds, paths: done, ...between(quick, exact, counts), quick: a.png, exact: b.png, quickWebp: a.webp, exactWebp: b.webp, diffWebp: diffWebp(a.dots, b.dots, wide, high, 5), ...(known ? {} : { known: packed(exact) }), faults: faults.splice(0) };
     reference.dispose(); end();
     return out;
   },
@@ -334,6 +347,118 @@ const yard = {
     for (let i = 0; i < tail[0].length; i++) shake += Math.abs(leaps(tail, i) - leaps(true3, i));
     seen!.dispose(); run.sky.dispose();
     return { name, how, off: apart(last!.dots, real[0].dots), ...kept(fine(tail[0], wide, high), fine(true3[0], wide, high)), shake: (shake / tail[0].length) * 100, picture: last!.png, real: real[0].png, faults: faults.splice(0) };
+  },
+  /** GPU adapter and browser metadata for published yardstick reports. */
+  async meta() {
+    const adapter = await navigator.gpu?.requestAdapter();
+    const info = adapter?.info;
+    return {
+      browser: navigator.userAgent,
+      adapter: info ? { vendor: info.vendor || "", architecture: info.architecture || "", device: info.device || "", description: info.description || "" } : null,
+      timestamps: device.features.has("timestamp-query"),
+    };
+  },
+  /** Sunset hero picture (1600x900 WebP) and link-preview share card (1200x630 JPEG). */
+  async heroAndShare() {
+    const wide = 1600, high = 900;
+    renderer.setSize(wide, high, false);
+    const scene = new THREE.Scene();
+    const sky = createSky(renderer, { shafts: true, night: true, reflections: true, quality: "high" });
+    await sky.ready;
+    scene.add(sky.mesh);
+    const camera = new THREE.PerspectiveCamera(54, wide / high, 0.5, 40000);
+    camera.position.set(0, 14, 0);
+    camera.rotation.set(THREE.MathUtils.degToRad(10), 0, 0, "YXZ");
+    const sun = sunDirection(4.5, 182);
+    for (let i = 0; i < 36; i++) {
+      sky.update(camera, { time: 60 + i / 30, sun, coverage: 0.56, visibility: 25000 });
+      await renderer.renderAsync(scene, camera);
+    }
+    await device.queue.onSubmittedWorkDone();
+    const flat = document.createElement("canvas");
+    flat.width = wide; flat.height = high;
+    const pen = flat.getContext("2d")!;
+    pen.drawImage(canvas, 0, 0, wide, high);
+    const heroWebp = flat.toDataURL("image/webp", 0.88);
+    const share = document.createElement("canvas");
+    share.width = 1200; share.height = 630;
+    const sp = share.getContext("2d")!;
+    const srcW = Math.round(high * (1200 / 630));
+    sp.drawImage(flat, Math.round((wide - srcW) / 2), 0, srcW, high, 0, 0, 1200, 630);
+    const shareJpg = share.toDataURL("image/jpeg", 0.88);
+    sky.dispose();
+    return { heroWebp, shareJpg, faults: faults.splice(0) };
+  },
+  /** Measures all four quality presets (`low`, `medium`, `high`, `ultra`) at 1920x1080 on `side` and `under` (ms, error vs exact when provided). */
+  async qualities(exacts: Record<string, string> = {}) {
+    const levels = ["low", "medium", "high", "ultra"] as const;
+    const out: Record<string, Record<string, { ms: number; error: number | null; smear: number | null }>> = {};
+    const hasTs = device.features.has("timestamp-query");
+    const set = hasTs ? device.createQuerySet({ type: "timestamp", count: 32 }) : null;
+    const buf = hasTs ? device.createBuffer({ size: 256, usage: 0x200 | 0x4 }) : null;
+    const back = hasTs ? device.createBuffer({ size: 256, usage: 0x1 | 0x8 }) : null;
+    for (const q of levels) {
+      out[q] = {};
+      for (const name of ["side", "under"] as const) {
+        const view = ALL.find((v) => v.name === name)!;
+        renderer.setSize(1920, 1080, false);
+        const qSky = createSky(renderer, { quality: q });
+        await qSky.ready;
+        const camera = new THREE.PerspectiveCamera(view.fov ?? 58, 16 / 9, 0.5, 40000);
+        camera.rotation.set(THREE.MathUtils.degToRad(view.pitch), 0, 0, "YXZ");
+        const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - view.sun), THREE.MathUtils.degToRad(180 - view.side));
+        const eye: [number, number, number] = [4000, view.eye ?? 14, -2500];
+        const draw = (t: number, e: [number, number, number] = eye) =>
+          qSky.update(camera, { time: t, sun: [sun.x, sun.y, sun.z], coverage: view.cover, cloudLight: ALL_OF_IT, air: CLEAR_DAY, eye: e });
+        for (let i = 0; i < 40; i++) draw(60 + i / 60);
+        await device.queue.onSubmittedWorkDone();
+        let ms = 0;
+        if (hasTs && set && buf && back) {
+          const inside = insidesOf.get(qSky)!;
+          const totals: number[] = [];
+          for (let i = 0; i < 32; i++) {
+            const passes: string[] = [];
+            inside.clock = (p) => { passes.push(p); return { querySet: set, beginningOfPassWriteIndex: passes.length * 2 - 2, endOfPassWriteIndex: passes.length * 2 - 1 }; };
+            draw(61 + i / 60);
+            const enc = device.createCommandEncoder();
+            enc.resolveQuerySet(set, 0, passes.length * 2, buf, 0);
+            enc.copyBufferToBuffer(buf, 0, back, 0, 256);
+            device.queue.submit([enc.finish()]);
+            await back.mapAsync(1);
+            const at = new BigInt64Array(back.getMappedRange().slice(0));
+            back.unmap();
+            let done = at[0], sum = 0;
+            passes.forEach((_p, k) => { const from = at[k * 2] > done ? at[k * 2] : done, to = at[k * 2 + 1]; if (to > from) sum += Number(to - from) / 1e6; if (to > done) done = to; });
+            totals.push(sum);
+          }
+          inside.clock = undefined;
+          ms = totals.sort((x, y) => x - y)[totals.length >> 1];
+        }
+        let error: number | null = null;
+        if (exacts[name]) {
+          const exact = unpacked(exacts[name]);
+          const ew = 640, eh = 360;
+          renderer.setSize(ew, eh, false);
+          const s2 = createSky(renderer, { quality: q });
+          await s2.ready;
+          const c2 = new THREE.PerspectiveCamera(view.fov ?? 58, ew / eh, 0.5, 40000);
+          c2.rotation.set(THREE.MathUtils.degToRad(view.pitch), 0, 0, "YXZ");
+          for (let i = 0; i < 48; i++) s2.update(c2, { time: 60, sun: [sun.x, sun.y, sun.z], coverage: view.cover, cloudLight: ALL_OF_IT, air: CLEAR_DAY, eye });
+          await device.queue.onSubmittedWorkDone();
+          const ref = await createReference(insidesOf.get(s2)!, ew, eh);
+          const qPic = await ref.quick();
+          const a = await shown(qPic, ew, eh);
+          const b = await shown(exact, ew, eh);
+          error = apart(a.dots, b.dots, sky(view, exact, ew, eh));
+          ref.dispose();
+          s2.dispose();
+        }
+        out[q][name] = { ms: +ms.toFixed(3), error: error !== null ? +error.toFixed(3) : null, smear: null };
+        qSky.dispose();
+      }
+    }
+    set?.destroy(); buf?.destroy(); back?.destroy();
+    return { qualities: out, faults: faults.splice(0) };
   },
   /** Whether the slow way itself is right, by things that can be known without it. */
   async prove({ wide = 256, high = 144 } = {}) {

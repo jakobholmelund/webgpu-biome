@@ -395,6 +395,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
   let carryPass: CarryPass | null = null;
   let lastWallTime = Number.NaN;
   let lastSimTime = Number.NaN;
+  let noSceneUpdates = 0;
   let lastEyeRatio = 1;
   let prevEye = 1;
   let prevMoonKey = 0;
@@ -1694,7 +1695,8 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
         : (position) => rainQuery!.at(position),
     shade(light) {
       const known = light as THREE.DirectionalLight & { colorNode?: unknown };
-      if (shaded.has(light)) { if (shaded.get(light) !== sky) console.warn("webgpu-clouds: this light has the shadow of another sky, and three.js keeps the first it was given: put a new light in its place."); return light; }
+      if (shaded.has(light)) { if (shaded.get(light) !== sky) tell(says.shadeTwice()); return light; }
+      if (boundRenderer !== null && frameIndex > 0 && light.parent !== null) tell(says.shadeLate());
       // (three.js takes such a node in place of the light's colour and strength, which are therefore told again. Its types do not know of it.)
       const own = uniform(new THREE.Color()).setGroup(renderGroup).onRenderUpdate((_, self) => { self.value.copy(light.color).multiplyScalar(light.intensity); });
       known.colorNode = own.mul(transmission(positionWorld.add(uShift) as unknown as Vec3));
@@ -1731,7 +1733,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
     },
     air(direction) { return sampleSkyViewLutTsl(open, vec3(direction.x, max(direction.y, 0.004), direction.z) as unknown as Vec3).add(uLeast) as unknown as Vec3; },
     over(color, depth, { camera, haze } = {}) {
-      if (!anywhere) throw new Error("webgpu-clouds: over() is for a sky made with anywhere: true.");
+      if (!anywhere) throw says.over();
       const node: SkyOver = new SkyOver({
         shared: () => shared,
         least: uLeast as unknown as Vec3,
@@ -1758,6 +1760,10 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
       const camera = (twoArg ? first : second) as THREE.PerspectiveCamera;
       const frame = (twoArg ? second : third!) as VolumetricSkyFrame;
       if (!readyDone) return;
+      if (boundRenderer !== null && !anywhere) {
+        if (mesh.parent !== null) noSceneUpdates = 0;
+        else if (++noSceneUpdates === 120) tell(says.noScene());
+      }
       if ((camera as unknown as { isOrthographicCamera?: boolean })?.isOrthographicCamera) throw says.camera();
       if (boundRenderer !== null && (typeof frame.time !== "number" || !Number.isFinite(frame.time))) throw says.time(frame.time);
       const wallNow = typeof performance !== "undefined" ? performance.now() / 1000 : Number.NaN;

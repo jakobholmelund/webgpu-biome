@@ -12,6 +12,7 @@ import { ShaftsPass } from "./shafts.ts";
 import { type SkyText, Variants } from "./variants.ts";
 import { getBayerOffset2x2 } from "./march.ts";
 import { SKY_HDR_GAIN } from "./measure.ts";
+import { says } from "../says.ts";
 
 /** What of the sky its last frame was drawn with: to know what has gone on since. */
 export interface SkyMoment { eye: number[]; blown: number[]; seed: number; clouds: number[]; light: number[]; key: string; /** A change of weather is under way, so slow that eight frames of the past are as good as three. */ calm?: boolean }
@@ -513,7 +514,7 @@ export function smoothly(map: GPUTexture, wrap: THREE.Wrapping = THREE.ClampToEd
 export function cameraOf(...nodes: unknown[]): THREE.Camera {
   for (const node of nodes) {
     const camera = (node as FromPass | undefined)?.passNode?.camera ?? ((node as THREE.Camera | undefined)?.isCamera ? (node as THREE.Camera) : null);
-    if ((camera as THREE.OrthographicCamera | null)?.isOrthographicCamera) throw new Error("webgpu-clouds: over() needs a perspective camera: an orthographic one has no eye to look from.");
+    if ((camera as THREE.OrthographicCamera | null)?.isOrthographicCamera) throw says.camera();
     if (camera) return camera;
   }
   throw new Error("webgpu-clouds: over() needs the camera the scene was drawn with: over(color, depth, { camera }). (It finds it by itself where color or depth come from a pass().)");

@@ -59,7 +59,7 @@ function replaceExact(src: string, target: string, replacement: string): string 
 }
 
 // Keep primary & mid detail octaves (< 26 km, < 14 km) for crisp cloud reflections while skipping sub-pixel < 7 km 3D fetches.
-const ROUND_WALK_WGSL = replaceExact(
+const ROUND_WALK_WGSL = /* @__PURE__ */ replaceExact(
   DOMES_FORM.walk,
   "dist / max(transmittance, 0.05)",
   "max(dist / max(transmittance, 0.05), 7000.0)",

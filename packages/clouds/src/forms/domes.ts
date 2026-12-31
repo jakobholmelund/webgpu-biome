@@ -330,7 +330,7 @@ const SKY_WIRING: DomesWiring = {
   // (Rising air gives up its water little by little: a cloud is thin mist at its foot, and whole some hundred metres up.)
   grows: " * mix(0.25, 1.0, smoothstep(0.0, " + KIND_WGSL.mist + ", high - level))",
 };
-const DOMES_WGSL = domesWgsl(SKY_WIRING);
+const DOMES_WGSL = /* @__PURE__ */ domesWgsl(SKY_WIRING);
 
 /** The same body, for the way to a low sun (sky/sunway.ts). */
 export const DOMES_SUN_WAY_WGSL = STORM_SPAN_WGSL + DOMES_WGSL;
@@ -508,7 +508,7 @@ fn shredAt(pos: vec3<f32>, high: f32, hung: vec4<f32>, far: f32) -> vec2<f32> {
 `;
 
 /** The body with its larger small lumps, for the shadow on the land (sky/landshade.ts). */
-export const DOMES_FINE_WGSL = STORM_SPAN_WGSL + DOMES_WGSL + fineWgsl(false);
+export const DOMES_FINE_WGSL = STORM_SPAN_WGSL + DOMES_WGSL + /* @__PURE__ */ fineWgsl(false);
 
 /** What the eye sees of them. `raised`: places are given from the eye's foot, x, metres over the sea, z; else from the middle of the earth. */
 const domesBody = (raised: boolean) => /* wgsl */ `${raised ? RAISED_WGSL : ""}${STORM_SPAN_WGSL}${raised ? domesWgsl({ ...SKY_WIRING, raised }) : DOMES_WGSL}
@@ -711,7 +711,7 @@ function replaceExact(src: string, target: string, replacement: string): string 
 }
 
 /** For an eye among them: with how far the skin is turned to the sun. */
-const facedWgsl = replaceExact(
+const facedWgsl = /* @__PURE__ */ replaceExact(
   litWgsl(true, " * faces"),
   "        let tau = way * SIGMA;",
   "        let tau = way * SIGMA;\n        let faces = mix(1.0, clamp((depth - outside) / 115.0, 0.0, 1.2) * mix(0.74, 1.12, smoothstep(0.1, 0.8, folds)), aloft);",
@@ -1117,7 +1117,7 @@ ${afterWgsl(false)}`,
 };
 
 /** The sky's light on the clouds is the ground's table's: that of a high eye is dark, for most of the air is under it. */
-const GROUND_LIGHT_WGSL = SKY_LIGHT_WGSL.replaceAll("skyViewLutTex", "groundViewTex");
+const GROUND_LIGHT_WGSL = /* @__PURE__ */ SKY_LIGHT_WGSL.replaceAll("skyViewLutTex", "groundViewTex");
 
 /** The same clouds for an eye anywhere: under, among or above them (sky/anywhere.ts). */
 export const DOMES_ANYWHERE: CloudForm = {

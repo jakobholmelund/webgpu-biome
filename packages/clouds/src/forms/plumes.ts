@@ -122,7 +122,7 @@ ${how.slice}
 `;
 
 /** Of the full sky: 64 a side, a quarter of it each frame. */
-export const FLUID_PLUME_3D_WGSL = plumesWgsl({
+export const FLUID_PLUME_3D_WGSL = /* @__PURE__ */ plumesWgsl({
   bindings: /* wgsl */ `struct Uniforms { u: array<vec4<f32>, 16>, };
 struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 @group(0) @binding(0) var<uniform> uni: Uniforms;
@@ -138,7 +138,7 @@ struct ExtraUniforms { e: array<vec4<f32>, 20>, };
 });
 
 /** Of the cloud layer: 32 a side, all of it some 13 times a second. */
-export const LAYER_PLUMES_WGSL = plumesWgsl({
+export const LAYER_PLUMES_WGSL = /* @__PURE__ */ plumesWgsl({
   bindings: /* wgsl */ `struct Evolution { time: f32, dt: f32 };
 @group(0) @binding(0) var<uniform> frame: Evolution;
 @group(0) @binding(1) var fluidIn: texture_3d<f32>;

@@ -340,9 +340,9 @@ ${form.veil}
 }
 `;
 
-export const CLOUD_RAYMARCH_WGSL = cloudRaymarchWgsl(TOWERS_FORM);
+export const CLOUD_RAYMARCH_WGSL = /* @__PURE__ */ cloudRaymarchWgsl(TOWERS_FORM);
 /** The same for `clouds: "domes"`. */
-export const DOMES_RAYMARCH_WGSL = cloudRaymarchWgsl(DOMES_FORM, true);
+export const DOMES_RAYMARCH_WGSL = /* @__PURE__ */ cloudRaymarchWgsl(DOMES_FORM, true);
 
 /** Bilateral 4-tap upsample of quarter-res shaftA (rhoA.rgb, dA km) guided by smooth full-res distance dKm. */
 export const SHAFTS_UPSAMPLE_WGSL = /* wgsl */ `
@@ -648,9 +648,9 @@ ${hides ? `      // (What was not looked at counts for nothing.)
 }
 `;
 
-export const TEMPORAL_RESOLVE_WGSL = resolveWgsl(false);
+export const TEMPORAL_RESOLVE_WGSL = /* @__PURE__ */ resolveWgsl(false);
 /** The same for `clouds: "domes"`. */
-export const DOMES_RESOLVE_WGSL = resolveWgsl(true);
+export const DOMES_RESOLVE_WGSL = /* @__PURE__ */ resolveWgsl(true);
 
 /** Every way to go through the four dots of a square, one after the other. */
 const TURNS = [0, 1, 2, 3].flatMap((a) => [0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3].flatMap((c) => (new Set([a, b, c]).size === 3 ? [[a, b, c, 6 - a - b - c]] : []))));
