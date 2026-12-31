@@ -1238,10 +1238,11 @@ export function createFlora(options: FloraOptions): Flora {
       const isRosette = archId.greaterThan(0.5).and(archId.lessThan(1.5));
       const isForb = archId.greaterThan(1.5).and(archId.lessThan(2.5));
 
-      // Cushion sprig LOD tuck
+      // Cushion sprig LOD tuck: only tuck fine tier-0 sprigs slightly approaching handoff; never squash tier-1 cards!
       const isSprigV = step(float(0.5), aPart.x).mul(step(aPart.x, float(1.5)));
-      const yScaleC = mix(float(1), mix(float(1), float(0.32), lodFold), isSprigV);
-      const xzScaleC = mix(float(1), mix(float(1), float(0.68), lodFold), isSprigV);
+      const tuckAmt = select(isTier1, float(0), lodFold.mul(0.18));
+      const yScaleC = mix(float(1), float(1).sub(tuckAmt), isSprigV);
+      const xzScaleC = mix(float(1), float(1).sub(tuckAmt.mul(0.5)), isSprigV);
 
       // Rosette architectural posture for ladyFern (`pKind == 1` & `arch` in `0.5..0.62`)
       const isLadyFernV = step(float(0.5), trNode.y)
@@ -1825,7 +1826,7 @@ export function createFlora(options: FloraOptions): Flora {
             Discard(isUrnBell.and(bloomAmt.lessThan(0.08)));
             const cushOcc = clamp(fract(partOnes), float(0.38), float(0.99));
             const interiorAo = mix(float(0.70), float(1.06), cushOcc);
-            const softCut = clamp(tex.a.sub(0.48).div(max(aaUv.mul(1.6), float(0.12))).add(0.5).mul(float(1).sub(vLodFold.mul(0.26))), float(0), float(1));
+            const softCut = clamp(tex.a.sub(0.48).div(max(aaUv.mul(1.6), float(0.12))).add(0.5), float(0), float(1));
             const cutThresh = mix(float(0.3).add(vLodFold.mul(0.48)), float(0.22), uScanOn);
             Discard(isUrnBell.not().and(tex.a.lessThan(cutThresh)));
             alphaOut.assign(select(isUrnBell, float(1), select(scanActive, softCut, float(1))));
@@ -2081,7 +2082,7 @@ export function createFlora(options: FloraOptions): Flora {
 
             const effCut = select(scanActive, select(isFern.or(isStrap), tex.a, float(1)), select(isStrap, strapCut, select(isFern, tex.a, float(1))));
             Discard(effCut.lessThan(select(scanActive, float(0.22), select(isStrap, float(0.42), float(0.22)))));
-            const scanAlpha = clamp(effCut.sub(0.46).div(max(aaUv.mul(1.8), float(0.14))).add(0.5).mul(float(1).sub(vLodFold.mul(0.24))), float(0), float(1));
+            const scanAlpha = clamp(effCut.sub(0.46).div(max(aaUv.mul(1.8), float(0.14))).add(0.5), float(0), float(1));
             const sharpStrapAlpha = clamp(strapCut.sub(0.42).div(float(0.26)), float(0), float(1));
             const procFernAlpha = clamp(tex.a.sub(0.48).div(max(aaUv.mul(1.8), float(0.14))).add(0.5), float(0), float(1));
             alphaOut.assign(select(scanActive, select(isFern.or(isStrap), scanAlpha, float(1)), select(isStrap, sharpStrapAlpha, select(isFern, procFernAlpha, float(1)))));

@@ -496,3 +496,63 @@ test("real-extent culling ball encloses fitted, leaning, sloped, conifer-sheet, 
   }
   trees.dispose();
 });
+
+test("shapesInReach honors impFar and leavesTo for compute far leaves", () => {
+  const reach = shapesInReach({
+    shapes: 1,
+    lists: { near: 0, mid: 1, far: 2, depths: 3, footClose: 9, footFar: 10, midThin: -1, close: -1 },
+    bands: [0.05, 0.02],
+    keepThin: 1.5,
+    keepThinBare: 0.8,
+    byDistance: true,
+  });
+  const basePass = {
+    planes: [0, 0, -1, 1000, 0, 0, 1, 1000, 1, 0, 0, 1000, -1, 0, 0, 1000, 0, 1, 0, 1000, 0, -1, 0, 1000],
+    camera: { x: 0, y: 2, z: 0 },
+    pxPerM: 800,
+    nearPx: 255,
+    farPx: 80,
+    band: 0.25,
+    range: 1000,
+    farMode: 2,
+    impostorPx: 36,
+    voxelStart: 100,
+    voxelEnd: 200,
+    shadow: false,
+    shadowImpostors: false,
+    leaves: true,
+    close: true,
+    footDetailDist: 20,
+  };
+  // At 260 m: beyond default 175 * scale (175 m), within 175 * scale * impFar (525 m) and < leavesTo (500 m).
+  reach.setTrees(1, (_i, into) => {
+    into.shape = 0;
+    into.x = 0;
+    into.y = 5;
+    into.z = -260;
+    into.radius = 6;
+    into.size = 10;
+    into.wood = 1;
+    into.thin = 0.5;
+    into.closeWithin = 0;
+    return true;
+  });
+  const FAR = 1 << 2;
+  assert.equal(reach.of({ ...basePass, impFar: 1, leavesTo: 1e9 })[0] & FAR, 0, "default impFar=1 drops far mesh past 175 m");
+  assert.equal(reach.of({ ...basePass, impFar: 3, leavesTo: 500 })[0] & FAR, FAR, "impFar=3 keeps far mesh at 260 m under leavesTo=500");
+
+  // At 550 m: beyond leavesTo=500 m, dropped even with high impFar.
+  reach.setTrees(1, (_i, into) => {
+    into.shape = 0;
+    into.x = 0;
+    into.y = 5;
+    into.z = -550;
+    into.radius = 6;
+    into.size = 10;
+    into.wood = 1;
+    into.thin = 0.5;
+    into.closeWithin = 0;
+    return true;
+  });
+  assert.equal(reach.of({ ...basePass, impFar: 5, leavesTo: 500 })[0] & FAR, 0, "leavesTo=500 drops far mesh at 550 m");
+});

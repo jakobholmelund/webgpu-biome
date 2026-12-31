@@ -77,8 +77,8 @@ const umbel: Grower = (pen, rnd, tier) => {
       }
     } else {
       pen.shade = HERB_SHADE.flower;
-      if (tier === 1) pen.dome(add(h.at, h.n, h.r * 0.75), h.n, h.r * 1.2, h.r * 0.4, "umbelTop", h.spin);
-      pen.card(h.at, h.r * 2.1, h.r * 1.05, "umbelSide", -h.r * 0.06);
+      if (tier === 1) pen.dome(add(h.at, h.n, h.r * 0.75), h.n, h.r * 0.96, h.r * 0.36, "umbelTop", h.spin);
+      pen.card(h.at, h.r * (tier === 1 ? 1.58 : 1.88), h.r * (tier === 1 ? 0.9 : 0.98), "umbelSide", -h.r * 0.06);
     }
   }
 };
@@ -155,8 +155,8 @@ const nettle: Grower = (pen, dice, tier) => {
     const rnd = fork(dice), yaw = turn + s * 2.4, r = s ? 0.05 + 0.13 * Math.sqrt(rnd()) : 0.02, tall = (s ? 0.62 + 0.3 * rnd() : 0.92) * 1.0, foot: V3 = [Math.cos(yaw) * r, 0, Math.sin(yaw) * r];
     const path = course(foot, toward(yaw, 1.4 + 0.1 * rnd()), tall, 8, 0.12, rnd, 0.045), nodes = 11, tone = rnd();
     if (tier === 2) {
-      pen.shade = HERB_SHADE.leaf; pen.tone = tone; pen.phase = tone * 30; pen.sway = 0.015;
-      pen.card(foot, tall * 0.3, tall * 1.04, "nettleSide");
+      pen.shade = HERB_SHADE.leaf; pen.tone = 0.78 + 0.22 * tone; pen.phase = tone * 30; pen.sway = 0.015;
+      pen.card(foot, tall * 0.185, tall * 1.0, "nettleSide");
       continue;
     }
     pen.shade = HERB_SHADE.stem; pen.tone = tone; pen.sway = 0;
@@ -235,13 +235,16 @@ const spire: Grower = (pen, dice, tier) => {
     for (let i = 0; i < 6; i++) {
       const t = 0.07 + 0.055 * i, e = along(path, t), y = face + i * 2.4 + rnd() * 0.4, long = 0.17 - 0.021 * i;
       pen.shade = HERB_SHADE.leaf; pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.005;
-      if (tier === 2) continue;
+      if (tier === 2) {
+        if (i % 3 === 0) pen.leaf(e.at, toward(y, 0.75), UP, { long: long * 1.1, wide: long * 0.42, cell: "leafFoxglove", seg: 1, cols: 1, sag: 1.3, fold: 0.3 });
+        continue;
+      }
       pen.leaf(e.at, toward(y, 0.75), UP, { long, wide: long * 0.38, cell: "leafFoxglove", seg: tier ? 2 : 4, cols: 2, sag: 1.3, fold: 0.3 });
     }
     if (tier === 2) {
       const a = along(path, start - 0.03).at, b = path[10];
-      pen.shade = HERB_SHADE.heart; pen.sway = 0.004;
-      pen.card([(a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2], (b[1] - a[1]) * 0.24, b[1] - a[1] + 0.02, "foxgloveSpire", a[1]);
+      pen.shade = HERB_SHADE.flower; pen.sway = 0.004;
+      pen.card([(a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2], (b[1] - a[1]) * 0.095, b[1] - a[1] + 0.015, "foxgloveSpire", a[1]);
       continue;
     }
     // (A shorter stem has fewer, not smaller, ones.)
@@ -433,7 +436,7 @@ const shrub = (kind: "hazel" | "rose"): Grower => (pen, dice, tier) => {
       const leaves = Array.from({ length: laid ? 0 : rose ? 5 : 7 }, () => [rnd(), rnd(), rnd(), rnd(), rnd()]), sprays = [0, 1].map(() => [rnd(), rnd()]);
       // (And no fuller than its own leaves, which two whole pictures would be.)
       const full = tier ? 0.7 : 1;
-      if (tier === 2) { pen.tone = sprays[0][0]; pen.phase = pen.tone * 40; if ((w + s) % 2 === 0) pen.leaf(twig[0], add(way, UP, 0.1), add(UP, toward(pen.tone * TAU, 0), 0.5), { long: rose ? 0.44 : 0.5, wide: rose ? 0.38 : 0.48, cell: rose ? "roseSpray" : "hazelSpray", seg: 1, cols: 1 }); }
+      if (tier === 2) { pen.tone = sprays[0][0]; pen.phase = pen.tone * 40; if ((w + s) % 2 === 0) pen.leaf(twig[0], add(way, UP, 0.1), add(UP, toward(pen.tone * TAU, 0), 0.5), { long: rose ? 0.44 : 0.41, wide: rose ? 0.38 : 0.39, cell: rose ? "roseSpray" : "hazelSpray", seg: 1, cols: 1 }); }
       else if (tier === 1 || laid) sprays.forEach(([t, r], k) => {
         pen.tone = t; pen.phase = t * 40;
         pen.leaf(along(twig, 0.1 + 0.4 * k).at, unit(add(way, toward(r * TAU, 0.1), 0.35 * k)), add(UP, toward(t * TAU, 0), 0.35), { long: rose ? 0.3 : full * 0.31, wide: rose ? 0.21 : full * 0.29, cell: rose ? "roseSpray" : "hazelSpray", seg: tier ? 1 : 2, cols: tier ? 1 : 2, sag: 0.4, fold: 0.15 });
@@ -450,8 +453,8 @@ const shrub = (kind: "hazel" | "rose"): Grower => (pen, dice, tier) => {
       if (rose && w % 3 !== 0) for (let k = 0; k < 2; k++) {
         const y = yaw + w * 2.4 + k * 2, at = add(add(tip, UP, 0.045), toward(y, 0.3), 0.035 * k), up = unit(add(UP, toward(y, 0), 0.8));
         pen.shade = HERB_SHADE.flower; pen.tone = rnd(); pen.sway = 0.004;
-        // (Far off on the twigs that have their leaves there, or they would hang in the air.)
-        if (tier === 2) { if (!k && (w + s) % 2 === 0) pen.leaf(add(at, squared(up, UP), -0.035), squared(up, UP), up, { long: 0.075, wide: 0.075, cell: "roseFlower", seg: 1, cols: 1 }); }
+        // (Far off on the twigs that have their leaves there, scaled to preserve total blossom area within tier-2 triangle budget.)
+        if (tier === 2) { if (!k && (w + s) % 2 === 0) pen.leaf(add(at, squared(up, UP), -0.055), squared(up, UP), up, { long: 0.135, wide: 0.135, cell: "roseFlower", seg: 1, cols: 1 }); }
         else pen.dome(at, up, 0.028, -0.01, "roseFlower", w + k, tier === 0 ? 2 : 1);
       }
     });
@@ -495,14 +498,19 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
   for (let s = 0; s < K.stems; s++) {
     const rnd = fork(dice), yaw = turn + s * 2.4, r = K.spread * Math.sqrt((s + 0.2) / K.stems), high = K.high * (s ? 0.68 + 0.3 * rnd() : 1), path = course([Math.cos(yaw) * r, 0, Math.sin(yaw) * r], toward(yaw, 1.3 + 0.15 * rnd()), high, 6, 0.1, rnd, 0.07);
     pen.shade = HERB_SHADE.stem; pen.tone = rnd(); pen.sway = 0;
-    // (A daisy's stem hardly thins, and is drawn thicker the farther off it is: it has to be seen as long as its white flower is, or that floats.)
-    const half = kind === "daisy" ? (t: number) => K.r * (1 - 0.3 * t) * [1, 1.4, 2][tier] : (t: number) => K.r * (1 - 0.55 * t);
+    // (A daisy's stem hardly thins, kept close to its true width so sub-pixel coverage stays faithful.)
+    const half = kind === "daisy" ? (t: number) => K.r * (1 - 0.3 * t) * [1, 1.04, 1.12][tier] : (t: number) => K.r * (1 - 0.55 * t);
     if (tier === 0 && K.r > 0.003) pen.tube(path, half, K.stem, 5); else pen.band(tier === 2 ? [path[0], path[6]] : tier === 1 ? thinned(path, 2) : path, half, K.stem);
     for (let k = 0; k < K.up; k++) {
       const t = 0.12 + (0.72 * k) / K.up, e = along(path, t), pair = kind === "campion" ? Math.floor(k / 2) * 1.57 + (k % 2) * Math.PI : k * 2.4, e2 = kind === "campion" ? along(path, 0.2 + 0.18 * Math.floor(k / 2)) : e;
       const long = K.long * (kind === "daisy" ? 0.55 : 0.72) * (1 - 0.62 * t);
       pen.shade = HERB_SHADE.leaf; pen.tone = rnd(); pen.phase = pen.tone * 40; pen.sway = 0.005;
-      if (tier === 2) continue;
+      if (tier === 2) {
+        if ((kind === "campion" || kind === "meadowsweet" || kind === "daisy") && k % 2 === 0) {
+          pen.leaf(e2.at, toward(yaw + pair, 0.6), UP, { long: long * 1.15, wide: long * K.broad * 1.25, cell: K.leaf, seg: 1, cols: 1, sag: 0.9, fold: 0.25 });
+        }
+        continue;
+      }
       pen.leaf(e2.at, toward(yaw + pair, 0.6), UP, { long, wide: long * K.broad, cell: K.leaf, seg: tier ? 1 : 3, cols: tier ? 1 : 2, sag: 0.9, fold: 0.25 });
     }
     const top = path[6], way = along(path, 1).way;
@@ -516,7 +524,7 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
       pen.shade = HERB_SHADE.stem;
       if (tier === 0) { pen.band([top, at], () => 0.0011, K.stem); const d = unit(add(at, top, -1)); pen.turnedBody(at, d, 0.013, [[0, 0.0015], [0.4, 0.0036], [1, 0.0026]], "stemCane", 5, () => 0.5); }
       pen.shade = HERB_SHADE.flower; pen.tone = rnd();
-      pen.dome(add(at, unit(add(at, top, -1)), 0.014), unit(add(toward(y, 0.6), way, 0.4)), 0.0125, 0.0015, "campionFlower", k, tier === 0 ? 2 : 1);
+      pen.dome(add(at, unit(add(at, top, -1)), 0.014), unit(add(toward(y, 0.6), way, 0.4)), tier === 2 ? 0.0145 : 0.0125, 0.0015, "campionFlower", k, tier === 0 ? 2 : 1);
     } else if (kind === "meadowsweet") {
       pen.shade = HERB_SHADE.flower;
       // (One plume on the stem's end and smaller ones on shoots below it, at different heights: a loose froth, not a ball.)
@@ -524,8 +532,8 @@ const tall = (kind: "daisy" | "campion" | "meadowsweet" | "thistle" | "dock"): G
         const y = yaw + q * 2.4, size = (q ? 0.068 : 0.09) * (0.75 + 0.5 * rnd()), from = along(path, 1 - 0.05 * q), at = q ? add(from.at, unit(add(toward(y, 0.5), from.way, 0.7)), 0.06 + 0.05 * rnd()) : top, d = q ? unit(add(way, toward(y, 0), 0.5)) : way;
         if (q && tier === 0) { pen.shade = HERB_SHADE.stem; pen.band([from.at, at], () => 0.0014, K.stem); pen.shade = HERB_SHADE.flower; }
         if (tier === 0) for (let k = 0; k < 3; k++) pen.leaf(add(at, d, -size * 0.25), add(d, toward(y + k * 2.1, 0.2), 0.32), toward(y + k * 2.1 + 1.57, 0), { long: size, wide: size * 0.86, cell: "meadowsweet", seg: 2, cols: 2, fold: 0.35, curl: 0.3 });
-        else if (tier === 1) pen.card(add(at, d, -size * 0.25), size * 1.05, size, "meadowsweet");
-        else if (q < 2) pen.card(add(at, d, -size * 0.25), size * 1.5, size * 1.3, "meadowsweet");
+        else if (tier === 1) pen.card(add(at, d, -size * 0.25), size * 1.04, size * 0.98, "meadowsweet");
+        else if (q < 3) pen.card(add(at, d, -size * 0.25), size * 1.38, size * 1.2, "meadowsweet");
       }
     } else if (kind === "thistle") for (let k = 0; k < 3; k++) {
       const y = yaw + k * 2.2, at = k ? add(along(path, 1 - 0.12 * k).at, toward(y, 0.7), 0.1) : top;

@@ -308,7 +308,8 @@ export function makeRockGeometry(archetype: RockArchetype, opts?: RockGeometryOp
   const allParts: number[] = [];
 
   if (archetype === "erratic") {
-    const base = buildIcosphere(tier === 1 ? 2 : 4);
+    const base = buildIcosphere(tier === 1 ? 3 : 4);
+    const tierScale = tier === 1 ? 1.008 : 1;
     const seedBase = 101 + variant * 137;
     const planes = [
       ...makeJointPlanes(variant === 1 ? 12 : 18, seedBase, 0.54, 0.86),
@@ -334,11 +335,11 @@ export function makeRockGeometry(archetype: RockArchetype, opts?: RockGeometryOp
       const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, softness);
       const ny = cy >= 0 ? cy * 0.98 + 0.02 : cy * 0.36;
       const skirt = cy < 0 ? 1.16 : 1.0 - cy * 0.06;
-      const fx = cx * skirt;
-      const fz = cz * skirt;
+      const fx = cx * skirt * tierScale;
+      const fz = cz * skirt * tierScale;
 
       const hollow = Math.max(0, -nMacro * 1.9);
-      allPositions.push(fx, ny, fz);
+      allPositions.push(fx, ny * tierScale, fz);
       allUvs.push(Math.atan2(fz, fx) / (Math.PI * 2) + 0.5, (ny + 0.36) / 1.36);
       const h01 = Math.max(0, Math.min(1, (ny + 0.36) / 1.36));
       const ao = Math.max(0.24, (0.38 + 0.62 * Math.pow(h01, 0.62)) * (1 - hollow * 0.42));
@@ -351,7 +352,8 @@ export function makeRockGeometry(archetype: RockArchetype, opts?: RockGeometryOp
   if (archetype === "cliff") {
     // A crag anchored into the hillside (`-Z` rear skirt tapers back and down to bury into the slope;
     // `+Z` face stands steep with lithology-specific bedding, foliation, columnar prisms, or massive joints).
-    const base = buildIcosphere(tier === 1 ? 2 : 4);
+    const base = buildIcosphere(tier === 1 ? 3 : 4);
+    const tierScale = tier === 1 ? 1.008 : 1;
     const PLAN = cliffForm === "massive" ? 2.6 : 3.2;
     const ELEV = cliffForm === "massive" ? 5.2 : 7;
     const seedBase = 223 + variant * 149;
@@ -426,10 +428,10 @@ export function makeRockGeometry(archetype: RockArchetype, opts?: RockGeometryOp
 
       const [cx, cy, cz, crease] = applyPlanarCuts(x, y, z, planes, cliffForm === "massive" ? 0.08 : 0.02);
       const ny = cy >= 0 ? cy : cy * 0.45;
-      const fx = Math.max(-1.14, Math.min(1.14, cx));
-      const fz = Math.max(-1.08, Math.min(0.88, cz));
+      const fx = Math.max(-1.14, Math.min(1.14, cx)) * tierScale;
+      const fz = Math.max(-1.08, Math.min(0.88, cz)) * tierScale;
 
-      allPositions.push(fx, ny, fz);
+      allPositions.push(fx, ny * tierScale, fz);
       allUvs.push((fx + 1.14) / 2.28, (ny + 0.45) / 1.45);
       const h01 = Math.max(0, Math.min(1, (ny + 0.45) / 1.45));
       const ao = 0.3 + 0.7 * Math.pow(h01, 0.55) * (1 - cleft * 2.4) * (1 - ledge * 0.25);
@@ -441,9 +443,10 @@ export function makeRockGeometry(archetype: RockArchetype, opts?: RockGeometryOp
 
   // Compound scatter clusters (`talus` = angular cleavage wedges, `cobble` = water-worn ellipsoids).
   const isTalus = archetype === "talus";
-  const subCount = tier === 1 ? 5 : isTalus ? 9 : 10;
+  const subCount = isTalus ? 9 : 10;
   const softness = isTalus ? 0.04 : 0.78;
   const basePoly = buildIcosphere(tier === 1 ? 1 : 3);
+  const subScale = tier === 1 ? 1.045 : 1;
   const vPerSub = basePoly.positions.length / 3;
   const vSeed = variant * 173;
 
@@ -478,9 +481,9 @@ export function makeRockGeometry(archetype: RockArchetype, opts?: RockGeometryOp
       const rx = cx * cyaw - dz0 * syaw;
       const rz = cx * syaw + dz0 * cyaw;
 
-      const fx = ox + rx * scaleXZ;
-      const fz = oz + rz * scaleXZ;
-      const fy = (isTalus ? 0.22 : 0.12) + dy * scaleY;
+      const fx = ox + rx * scaleXZ * subScale;
+      const fz = oz + rz * scaleXZ * subScale;
+      const fy = (isTalus ? 0.22 : 0.12) + dy * scaleY * subScale;
 
       allPositions.push(fx, fy, fz);
       allUvs.push(Math.atan2(rz, rx) / (Math.PI * 2) + 0.5, (dy + 1) * 0.5);

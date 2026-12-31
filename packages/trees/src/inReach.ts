@@ -41,6 +41,8 @@ export interface ReachPass {
   /** 0 dabs, 1 impostor, 2 hybrid, 3 splat, 4 voxels. */
   farMode: number;
   impostorPx: number;
+  impFar?: number;
+  leavesTo?: number;
   voxelStart: number;
   voxelEnd: number;
   shadow: boolean;
@@ -109,14 +111,15 @@ export function shapesInReach({ shapes, lists, bands, keepThin, keepThinBare, by
   const depths = bands.length;
   /** How much of a tree (`px` tall in the picture, `d` m off) is drawn as a mesh of any tier: `impEff` in the cull pass. */
   const asMesh = (p: ReachPass, px: number, d: number): number => {
-    if (p.farMode < 0.5 && !(byDistance && p.shadowImpostors)) return 1;
+    const leavesFade = !p.shadow && p.leavesTo !== undefined && p.leavesTo <= 1e8 ? falling(p.leavesTo, p.leavesTo * 0.82, d) : 1;
+    if (p.farMode < 0.5 && !(byDistance && p.shadowImpostors)) return leavesFade;
     const share = (edge: number) => clamp01((px - edge * (1 - p.band)) / Math.max(edge * p.band * 2, 1e-9));
     const own = p.farMode < 0.5 ? 1 : p.farMode > 3.5 ? 1 - rising(p.voxelStart, p.voxelEnd, d) : share(p.farMode > 1.5 && p.farMode < 2.5 ? p.impostorPx : p.farPx);
-    if (!byDistance) return own;
+    if (!byDistance) return Math.min(own, leavesFade);
     if (p.shadowImpostors) return 0;
-    if (p.farMode < 0.5 || p.farMode > 3.5 || p.shadow) return own;
-    const scale = Math.min(2.5, Math.max(0.5, 36 / Math.max(p.impostorPx, 8)));
-    return Math.min(own, Math.max(falling(175 * scale, 135 * scale, d), rising(Math.max(p.impostorPx * 1.25, 72), Math.max(p.impostorPx * 1.85, 108), px)));
+    if (p.farMode < 0.5 || p.farMode > 3.5 || p.shadow) return Math.min(own, leavesFade);
+    const scale = Math.min(2.5, Math.max(0.5, 36 / Math.max(p.impostorPx, 8))) * (p.impFar ?? 1);
+    return Math.min(own, leavesFade, Math.max(falling(175 * scale, 135 * scale, d), rising(Math.max(p.impostorPx * 1.25, 72), Math.max(p.impostorPx * 1.85, 108), px)));
   };
   return {
     setTrees(n, read) {
@@ -150,7 +153,7 @@ export function shapesInReach({ shapes, lists, bands, keepThin, keepThinBare, by
       // (And within how many metres, where a set's near trees go by that as well.)
       const goes = byDistance && !shadow && p.leaves, nearScale = goes ? Math.min(2.2, Math.max(0.5, 255 / Math.max(p.nearPx, 60))) : 1;
       const nearWithin = goes ? 42 * nearScale : Infinity, allNearWithin = goes ? 30 * nearScale : Infinity;
-      const onlyMeshes = p.farMode < 0.5 && !(byDistance && p.shadowImpostors);
+      const onlyMeshes = p.farMode < 0.5 && !(byDistance && p.shadowImpostors) && (p.shadow || !(p.leavesTo !== undefined && p.leavesTo <= 1e8));
       const MID = 1 << lists.mid, FAR = 1 << lists.far, THIN = lists.midThin >= 0 ? 1 << lists.midThin : 0, NEAR = 1 << lists.near;
       for (let o = 0, end = count * STRIDE; o < end; o += STRIDE) {
         const x = rows[o], y = rows[o + 1], z = rows[o + 2], out = -rows[o + 3];

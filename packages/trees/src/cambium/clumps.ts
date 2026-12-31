@@ -24,42 +24,222 @@ export function clumpsOfSprays(t: TwigInstances, sk: Skeleton, grown: Clumps, { 
   const n = t.count, want = Math.min(Math.round(grown.count * fill), n);
   if (want < 2) return grown;
   const px = new Float32Array(n), py = new Float32Array(n), pz = new Float32Array(n), area = new Float32Array(n);
+  const tx = t.x, ty = t.y, tz = t.z, tdx = t.dx, tdy = t.dy, tdz = t.dz, tScale = t.scale;
+  const tLnx = t.lobeNx, tLny = t.lobeNy, tLnz = t.lobeNz, tSky = t.sky, tNode = t.nodeIndex;
   for (let i = 0; i < n; i++) {
-    const e = 0.55 * t.scale[i];
-    px[i] = t.x[i] + e * t.dx[i];
-    py[i] = t.y[i] + e * t.dy[i];
-    pz[i] = t.z[i] + e * t.dz[i];
-    area[i] = t.scale[i] * t.scale[i];
+    const sc = tScale[i], e = 0.55 * sc;
+    px[i] = tx[i] + e * tdx[i];
+    py[i] = ty[i] + e * tdy[i];
+    pz[i] = tz[i] + e * tdz[i];
+    area[i] = sc * sc;
   }
   // Starts: each the spray farthest from those before it, so the crown's rim and its small masses have theirs.
   const { seeds, width } = apart(px, py, pz, want);
   const turn = (FACES * Math.max(width, 0.05)) ** 2;
-  const c = seeds.map((i) => [px[i], py[i], pz[i], t.lobeNx[i], t.lobeNy[i], t.lobeNz[i]]);
+  const cx = new Float64Array(want), cy = new Float64Array(want), cz = new Float64Array(want);
+  const cnx = new Float64Array(want), cny = new Float64Array(want), cnz = new Float64Array(want);
+  for (let k = 0; k < want; k++) {
+    const i = seeds[k];
+    cx[k] = px[i]; cy[k] = py[i]; cz[k] = pz[i];
+    cnx[k] = tLnx[i]; cny[k] = tLny[i]; cnz[k] = tLnz[i];
+  }
   const of = new Int32Array(n), sum = new Float64Array(want * 11);
+  const cube = Math.max(0.1, 1.6 * width);
+
+  // Reusable dense 3D grid (<= 32768 cells, covers virtually all crowns with O(1) direct lookup)
+  // + exact Int32 open-addressed hash fallback for huge sparse bounds, both preserving exact insertion order.
+  let tableSize = 256;
+  while (tableSize < want * 4) tableSize <<= 1;
+  const tableMask = tableSize - 1;
+  const cellEpochArr = new Int32Array(tableSize);
+  const cellA = new Int32Array(tableSize);
+  const cellB = new Int32Array(tableSize);
+  const cellE = new Int32Array(tableSize);
+  const cellHead = new Int32Array(tableSize);
+  const cellTail = new Int32Array(tableSize);
+  const entryNext = new Int32Array(want);
+  const kA = new Int32Array(want), kB = new Int32Array(want), kE = new Int32Array(want);
+  let denseCap = 0;
+  let dEpoch = new Int32Array(0);
+  let dHead = new Int32Array(0);
+  let dTail = new Int32Array(0);
+
   for (let round = 0; ; round++) {
-    // (Each clump by the cube it is in: a spray looks only at those near it.)
-    const cube = Math.max(0.1, 1.6 * width), cubes = new Map<number, number[]>();
-    const at = (x: number, y: number, z: number) => ((Math.floor(x / cube) + 65536) * 131072 + Math.floor(y / cube) + 65536) * 131072 + Math.floor(z / cube) + 65536;
-    c.forEach((m, k) => { const key = at(m[0], m[1], m[2]), list = cubes.get(key); if (list) list.push(k); else cubes.set(key, [k]); });
-    sum.fill(0);
-    for (let i = 0; i < n; i++) {
-      let best = -1, near = Infinity;
-      const look = (k: number) => {
-        const m = c[k], d = (px[i] - m[0]) ** 2 + (py[i] - m[1]) ** 2 + (pz[i] - m[2]) ** 2 + turn * (1 - (t.lobeNx[i] * m[3] + t.lobeNy[i] * m[4] + t.lobeNz[i] * m[5]));
-        if (d < near) [near, best] = [d, k];
-      };
-      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let e = -1; e <= 1; e++) cubes.get(at(px[i] + a * cube, py[i] + b * cube, pz[i] + e * cube))?.forEach(look);
-      if (best < 0) c.forEach((_, k) => look(k));
-      of[i] = best;
-      const o = best * 11, w = area[i];
-      const add = [px[i], py[i], pz[i], t.lobeNx[i], t.lobeNy[i], t.lobeNz[i], t.dx[i], t.dy[i], t.dz[i], t.sky[i], 1];
-      for (let q = 0; q < 11; q++) sum[o + q] += w * add[q];
+    const epoch = round + 1;
+    let minA = 0x7fffffff, maxA = -0x7fffffff, minB = 0x7fffffff, maxB = -0x7fffffff, minE = 0x7fffffff, maxE = -0x7fffffff;
+    for (let k = 0; k < want; k++) {
+      const a = Math.floor(cx[k] / cube);
+      const b = Math.floor(cy[k] / cube);
+      const e = Math.floor(cz[k] / cube);
+      kA[k] = a; kB[k] = b; kE[k] = e;
+      if (a < minA) minA = a; if (a > maxA) maxA = a;
+      if (b < minB) minB = b; if (b > maxB) maxB = b;
+      if (e < minE) minE = e; if (e > maxE) maxE = e;
+    }
+    const nA = maxA - minA + 1, nB = maxB - minB + 1, nE = maxE - minE + 1;
+    const totalCells = nA * nB * nE;
+    const useDense = totalCells > 0 && totalCells <= 32768;
+    if (useDense) {
+      if (totalCells > denseCap) {
+        denseCap = Math.max(totalCells, 4096);
+        dEpoch = new Int32Array(denseCap);
+        dHead = new Int32Array(denseCap);
+        dTail = new Int32Array(denseCap);
+      }
+      const nAB = nA * nB;
+      for (let k = 0; k < want; k++) {
+        const slot = (kA[k] - minA) + nA * (kB[k] - minB) + nAB * (kE[k] - minE);
+        entryNext[k] = -1;
+        if (dEpoch[slot] !== epoch) {
+          dEpoch[slot] = epoch;
+          dHead[slot] = k;
+          dTail[slot] = k;
+        } else {
+          entryNext[dTail[slot]] = k;
+          dTail[slot] = k;
+        }
+      }
+      sum.fill(0);
+      for (let i = 0; i < n; i++) {
+        const pxi = px[i], pyi = py[i], pzi = pz[i];
+        const lnx = tLnx[i], lny = tLny[i], lnz = tLnz[i];
+        const ax0 = Math.floor((pxi - cube) / cube);
+        const ax1 = Math.floor(pxi / cube);
+        const ax2 = Math.floor((pxi + cube) / cube);
+        const ay0 = Math.floor((pyi - cube) / cube);
+        const ay1 = Math.floor(pyi / cube);
+        const ay2 = Math.floor((pyi + cube) / cube);
+        const az0 = Math.floor((pzi - cube) / cube);
+        const az1 = Math.floor(pzi / cube);
+        const az2 = Math.floor((pzi + cube) / cube);
+        let best = -1, near = Infinity;
+        for (let ai = 0; ai < 3; ai++) {
+          const ga = ai === 0 ? ax0 : ai === 1 ? ax1 : ax2;
+          if (ga < minA || ga > maxA) continue;
+          const offA = ga - minA;
+          for (let bi = 0; bi < 3; bi++) {
+            const gb = bi === 0 ? ay0 : bi === 1 ? ay1 : ay2;
+            if (gb < minB || gb > maxB) continue;
+            const offAB = offA + nA * (gb - minB);
+            for (let ei = 0; ei < 3; ei++) {
+              const ge = ei === 0 ? az0 : ei === 1 ? az1 : az2;
+              if (ge < minE || ge > maxE) continue;
+              const slot = offAB + nAB * (ge - minE);
+              if (dEpoch[slot] !== epoch) continue;
+              for (let k = dHead[slot]; k >= 0; k = entryNext[k]) {
+                const dx = pxi - cx[k], dy = pyi - cy[k], dz = pzi - cz[k];
+                const d = dx * dx + dy * dy + dz * dz + turn * (1 - (lnx * cnx[k] + lny * cny[k] + lnz * cnz[k]));
+                if (d < near) { near = d; best = k; }
+              }
+            }
+          }
+        }
+        if (best < 0) {
+          for (let k = 0; k < want; k++) {
+            const dx = pxi - cx[k], dy = pyi - cy[k], dz = pzi - cz[k];
+            const d = dx * dx + dy * dy + dz * dz + turn * (1 - (lnx * cnx[k] + lny * cny[k] + lnz * cnz[k]));
+            if (d < near) { near = d; best = k; }
+          }
+        }
+        of[i] = best;
+        const o = best * 11, w = area[i];
+        sum[o] += w * pxi;
+        sum[o + 1] += w * pyi;
+        sum[o + 2] += w * pzi;
+        sum[o + 3] += w * lnx;
+        sum[o + 4] += w * lny;
+        sum[o + 5] += w * lnz;
+        sum[o + 6] += w * tdx[i];
+        sum[o + 7] += w * tdy[i];
+        sum[o + 8] += w * tdz[i];
+        sum[o + 9] += w * tSky[i];
+        sum[o + 10] += w;
+      }
+    } else {
+      for (let k = 0; k < want; k++) {
+        const a = kA[k], b = kB[k], e = kE[k];
+        let slot = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(e, 83492791)) & tableMask;
+        while (cellEpochArr[slot] === epoch && (cellA[slot] !== a || cellB[slot] !== b || cellE[slot] !== e)) slot = (slot + 1) & tableMask;
+        entryNext[k] = -1;
+        if (cellEpochArr[slot] !== epoch) {
+          cellEpochArr[slot] = epoch;
+          cellA[slot] = a; cellB[slot] = b; cellE[slot] = e;
+          cellHead[slot] = k;
+          cellTail[slot] = k;
+        } else {
+          entryNext[cellTail[slot]] = k;
+          cellTail[slot] = k;
+        }
+      }
+      sum.fill(0);
+      for (let i = 0; i < n; i++) {
+        const pxi = px[i], pyi = py[i], pzi = pz[i];
+        const lnx = tLnx[i], lny = tLny[i], lnz = tLnz[i];
+        const ax0 = Math.floor((pxi - cube) / cube);
+        const ax1 = Math.floor(pxi / cube);
+        const ax2 = Math.floor((pxi + cube) / cube);
+        const ay0 = Math.floor((pyi - cube) / cube);
+        const ay1 = Math.floor(pyi / cube);
+        const ay2 = Math.floor((pyi + cube) / cube);
+        const az0 = Math.floor((pzi - cube) / cube);
+        const az1 = Math.floor(pzi / cube);
+        const az2 = Math.floor((pzi + cube) / cube);
+        let best = -1, near = Infinity;
+        for (let ai = 0; ai < 3; ai++) {
+          const ga = ai === 0 ? ax0 : ai === 1 ? ax1 : ax2;
+          const ha = Math.imul(ga, 73856093);
+          for (let bi = 0; bi < 3; bi++) {
+            const gb = bi === 0 ? ay0 : bi === 1 ? ay1 : ay2;
+            const hab = ha ^ Math.imul(gb, 19349663);
+            for (let ei = 0; ei < 3; ei++) {
+              const ge = ei === 0 ? az0 : ei === 1 ? az1 : az2;
+              let slot = (hab ^ Math.imul(ge, 83492791)) & tableMask;
+              while (cellEpochArr[slot] === epoch) {
+                if (cellA[slot] === ga && cellB[slot] === gb && cellE[slot] === ge) {
+                  for (let k = cellHead[slot]; k >= 0; k = entryNext[k]) {
+                    const dx = pxi - cx[k], dy = pyi - cy[k], dz = pzi - cz[k];
+                    const d = dx * dx + dy * dy + dz * dz + turn * (1 - (lnx * cnx[k] + lny * cny[k] + lnz * cnz[k]));
+                    if (d < near) { near = d; best = k; }
+                  }
+                  break;
+                }
+                slot = (slot + 1) & tableMask;
+              }
+            }
+          }
+        }
+        if (best < 0) {
+          for (let k = 0; k < want; k++) {
+            const dx = pxi - cx[k], dy = pyi - cy[k], dz = pzi - cz[k];
+            const d = dx * dx + dy * dy + dz * dz + turn * (1 - (lnx * cnx[k] + lny * cny[k] + lnz * cnz[k]));
+            if (d < near) { near = d; best = k; }
+          }
+        }
+        of[i] = best;
+        const o = best * 11, w = area[i];
+        sum[o] += w * pxi;
+        sum[o + 1] += w * pyi;
+        sum[o + 2] += w * pzi;
+        sum[o + 3] += w * lnx;
+        sum[o + 4] += w * lny;
+        sum[o + 5] += w * lnz;
+        sum[o + 6] += w * tdx[i];
+        sum[o + 7] += w * tdy[i];
+        sum[o + 8] += w * tdz[i];
+        sum[o + 9] += w * tSky[i];
+        sum[o + 10] += w;
+      }
     }
     for (let k = 0; k < want; k++) {
       const o = k * 11, w = sum[o + 10];
       if (w <= 0) continue;
       const d = Math.hypot(sum[o + 3], sum[o + 4], sum[o + 5]) || 1;
-      c[k] = [sum[o] / w, sum[o + 1] / w, sum[o + 2] / w, sum[o + 3] / d, sum[o + 4] / d, sum[o + 5] / d];
+      cx[k] = sum[o] / w;
+      cy[k] = sum[o + 1] / w;
+      cz[k] = sum[o + 2] / w;
+      cnx[k] = sum[o + 3] / d;
+      cny[k] = sum[o + 4] / d;
+      cnz[k] = sum[o + 5] / d;
     }
     if (round === ROUNDS) break;
   }
@@ -67,40 +247,70 @@ export function clumpsOfSprays(t: TwigInstances, sk: Skeleton, grown: Clumps, { 
   // The wood each hangs on: its own spray's nearest its middle.
   const node = new Int32Array(want).fill(-1), near = new Float32Array(want).fill(Infinity);
   for (let i = 0; i < n; i++) {
-    const k = of[i], d = (px[i] - c[k][0]) ** 2 + (py[i] - c[k][1]) ** 2 + (pz[i] - c[k][2]) ** 2;
-    if (d < near[k]) [near[k], node[k]] = [d, t.nodeIndex[i]];
+    const k = of[i], dx = px[i] - cx[k], dy = py[i] - cy[k], dz = pz[i] - cz[k];
+    const d = dx * dx + dy * dy + dz * dz;
+    if (d < near[k]) { near[k] = d; node[k] = tNode[i]; }
   }
-  const kept = Array.from({ length: want }, (_, k) => k).filter((k) => node[k] >= 0), m = kept.length;
-  const leaf = fill * grown.radius.reduce((p, r) => p + r * r, 0), mean = Math.sqrt(leaf / m);
+  const kept = new Int32Array(want);
+  let m = 0;
+  for (let k = 0; k < want; k++) if (node[k] >= 0) kept[m++] = k;
+  let grownSumR2 = 0;
+  for (let i = 0; i < grown.radius.length; i++) { const r = grown.radius[i]; grownSumR2 += r * r; }
+  const leaf = fill * grownSumR2, mean = Math.sqrt(leaf / m);
   // (By how much leaf each gathered, within limits; then all to the leaf the crown has.)
-  const weight = kept.map((k) => Math.sqrt(sum[k * 11 + 10])), usual = Math.sqrt(weight.reduce((p, w) => p + w * w, 0) / m) || 1;
-  const radius = Float32Array.from(weight, (w) => mean * Math.min(MOST, Math.max(1 / MOST, w / usual)));
-  const fit = Math.sqrt(leaf / radius.reduce((p, r) => p + r * r, 0));
+  const weight = new Float64Array(m);
+  let wSumSq = 0;
+  for (let i = 0; i < m; i++) {
+    const w = Math.sqrt(sum[kept[i] * 11 + 10]);
+    weight[i] = w;
+    wSumSq += w * w;
+  }
+  const usual = Math.sqrt(wSumSq / m) || 1;
+  const radius = new Float32Array(m);
+  const invMost = 1 / MOST;
+  let radSumSq = 0;
+  for (let i = 0; i < m; i++) {
+    const r = mean * Math.min(MOST, Math.max(invMost, weight[i] / usual));
+    radius[i] = r;
+    const rf = radius[i];
+    radSumSq += rf * rf;
+  }
+  const fit = Math.sqrt(leaf / radSumSq);
+  const outRadius = new Float32Array(m);
+  for (let i = 0; i < m; i++) outRadius[i] = radius[i] * fit;
   const out: Clumps = {
     count: m,
     x: new Float32Array(m), y: new Float32Array(m), z: new Float32Array(m),
-    radius: radius.map((r) => r * fit),
+    radius: outRadius,
     nx: new Float32Array(m), ny: new Float32Array(m), nz: new Float32Array(m),
     node: new Int32Array(m),
     depth: new Float32Array(m),
     tx: new Float32Array(m), ty: new Float32Array(m), tz: new Float32Array(m),
   };
-  kept.forEach((k, i) => {
-    const o = k * 11, [x, y, z, a, b, e] = c[k], j = node[k], p = sk.parent[j];
+  const skX0 = sk.x[0], skZ0 = sk.z[0];
+  for (let i = 0; i < m; i++) {
+    const k = kept[i], o = k * 11;
+    const x = cx[k], y = cy[k], z = cz[k], a = cnx[k], b = cny[k], e = cnz[k];
+    const j = node[k], p = sk.parent[j];
     out.x[i] = x;
-    out.y[i] = Math.max(y, 0.96 * out.radius[i] + 0.01);
+    out.y[i] = Math.max(y, 0.96 * outRadius[i] + 0.01);
     out.z[i] = z;
-    const away = cone ? 1.2 / (Math.hypot(x - sk.x[0], z - sk.z[0]) || 1) : 0, nx = a + away * (x - sk.x[0]), nz = e + away * (z - sk.z[0]), l = Math.hypot(nx, b, nz) || 1;
-    [out.nx[i], out.ny[i], out.nz[i]] = [nx / l, b / l, nz / l];
+    const away = cone ? 1.2 / (Math.hypot(x - skX0, z - skZ0) || 1) : 0;
+    const nx = a + away * (x - skX0), nz = e + away * (z - skZ0), l = Math.hypot(nx, b, nz) || 1;
+    out.nx[i] = nx / l; out.ny[i] = b / l; out.nz[i] = nz / l;
     out.node[i] = j;
     // (As deep as a grown clump of so much sky: 0.25 in the open, 0.75 in the dark of the crown.)
     out.depth[i] = 0.78 - 0.56 * (sum[o + 9] / sum[o + 10]);
-    let d: [number, number, number] = [sum[o + 6], sum[o + 7], sum[o + 8]], long = Math.hypot(...d);
+    let d0 = sum[o + 6], d1 = sum[o + 7], d2 = sum[o + 8];
+    let long = Math.hypot(d0, d1, d2);
     // (Sprays that point every way say nothing: its wood's own way.)
-    if (long < 0.2 * sum[o + 10] && p >= 0) long = Math.hypot(...(d = [sk.x[j] - sk.x[p], sk.y[j] - sk.y[p], sk.z[j] - sk.z[p]]));
-    if (long < 1e-9) [d, long] = [[0, 1, 0], 1];
-    [out.tx[i], out.ty[i], out.tz[i]] = [d[0] / long, d[1] / long, d[2] / long];
-  });
+    if (long < 0.2 * sum[o + 10] && p >= 0) {
+      d0 = sk.x[j] - sk.x[p]; d1 = sk.y[j] - sk.y[p]; d2 = sk.z[j] - sk.z[p];
+      long = Math.hypot(d0, d1, d2);
+    }
+    if (long < 1e-9) { d0 = 0; d1 = 1; d2 = 0; long = 1; }
+    out.tx[i] = d0 / long; out.ty[i] = d1 / long; out.tz[i] = d2 / long;
+  }
   if (billows > 1) billow(out, billows);
   return out;
 }
@@ -110,41 +320,77 @@ export function clumpsOfSprays(t: TwigInstances, sk: Skeleton, grown: Clumps, { 
  * the first in their list), and how far off the last look found the farthest left (`width`). The points stand in cubes,
  * each with its farthest: a new start is no nearer to those in most of them than what they have.
  */
-function apart(px: Float32Array, py: Float32Array, pz: Float32Array, want: number): { seeds: number[]; width: number } {
-  const n = px.length, least = new Float32Array(n).fill(Infinity), seeds: number[] = [];
-  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
-  [px, py, pz].forEach((p, k) => { for (let i = 0; i < n; i++) { low[k] = Math.min(low[k], p[i]); high[k] = Math.max(high[k], p[i]); } });
-  const side = Math.max(1e-6, Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 12), cubes = new Map<number, number[]>();
+function apart(px: Float32Array, py: Float32Array, pz: Float32Array, want: number): { seeds: Int32Array; width: number } {
+  const n = px.length, least = new Float32Array(n).fill(Infinity), seeds = new Int32Array(want);
+  let lo0 = Infinity, lo1 = Infinity, lo2 = Infinity, hi0 = -Infinity, hi1 = -Infinity, hi2 = -Infinity;
   for (let i = 0; i < n; i++) {
-    const key = (Math.floor((px[i] - low[0]) / side) * 16 + Math.floor((py[i] - low[1]) / side)) * 16 + Math.floor((pz[i] - low[2]) / side), at = cubes.get(key);
-    if (at) at.push(i);
-    else cubes.set(key, [i]);
+    const x = px[i], y = py[i], z = pz[i];
+    if (x < lo0) lo0 = x; if (x > hi0) hi0 = x;
+    if (y < lo1) lo1 = y; if (y > hi1) hi1 = y;
+    if (z < lo2) lo2 = z; if (z > hi2) hi2 = z;
   }
-  /** A cube's points in their order, the box they fill, and the farthest of them. */
-  const held = [...cubes.values()].map((of) => {
-    const box = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
-    for (const i of of) [px, py, pz].forEach((p, k) => { box[2 * k] = Math.min(box[2 * k], p[i]); box[2 * k + 1] = Math.max(box[2 * k + 1], p[i]); });
-    return { of, box, far: Infinity, first: of[0] };
-  });
-  const beyond = (v: number, a: number, b: number) => (v < a ? a - v : v > b ? v - b : 0);
+  const side = Math.max(1e-6, Math.max(hi0 - lo0, hi1 - lo1, hi2 - lo2) / 12);
+  // Keys are in [0, 12] per axis -> 16*16*16 = 4096 possible cells!
+  const cellIndex = new Int32Array(4096).fill(-1);
+  const cellCountArr = new Int32Array(4096);
+  const ptCell = new Int32Array(n);
+  let numCells = 0;
+  for (let i = 0; i < n; i++) {
+    const key = (Math.floor((px[i] - lo0) / side) * 16 + Math.floor((py[i] - lo1) / side)) * 16 + Math.floor((pz[i] - lo2) / side);
+    let ci = cellIndex[key];
+    if (ci < 0) {
+      ci = numCells++;
+      cellIndex[key] = ci;
+    }
+    ptCell[i] = ci;
+    cellCountArr[ci]++;
+  }
+  const cellStart = new Int32Array(numCells + 1);
+  for (let c = 0; c < numCells; c++) cellStart[c + 1] = cellStart[c] + cellCountArr[c];
+  const cellCursor = cellStart.slice(0, numCells);
+  const cellPts = new Int32Array(n);
+  const boxMinX = new Float64Array(numCells).fill(Infinity), boxMaxX = new Float64Array(numCells).fill(-Infinity);
+  const boxMinY = new Float64Array(numCells).fill(Infinity), boxMaxY = new Float64Array(numCells).fill(-Infinity);
+  const boxMinZ = new Float64Array(numCells).fill(Infinity), boxMaxZ = new Float64Array(numCells).fill(-Infinity);
+  for (let i = 0; i < n; i++) {
+    const ci = ptCell[i];
+    cellPts[cellCursor[ci]++] = i;
+    const x = px[i], y = py[i], z = pz[i];
+    if (x < boxMinX[ci]) boxMinX[ci] = x; if (x > boxMaxX[ci]) boxMaxX[ci] = x;
+    if (y < boxMinY[ci]) boxMinY[ci] = y; if (y > boxMaxY[ci]) boxMaxY[ci] = y;
+    if (z < boxMinZ[ci]) boxMinZ[ci] = z; if (z > boxMaxZ[ci]) boxMaxZ[ci] = z;
+  }
+  const cellFar = new Float64Array(numCells).fill(Infinity);
+  const cellFirst = new Int32Array(numCells);
+  for (let c = 0; c < numCells; c++) cellFirst[c] = cellPts[cellStart[c]];
+
   let next = 0, width = 1;
   for (let i = 1; i < n; i++) if (py[i] > py[next]) next = i;
   for (let k = 0; k < want; k++) {
-    seeds.push(next);
+    seeds[k] = next;
     const x = px[next], y = py[next], z = pz[next];
     let far = -1, at = 0;
-    for (const h of held) {
-      const { of, box } = h, dx = beyond(x, box[0], box[1]), dy = beyond(y, box[2], box[3]), dz = beyond(z, box[4], box[5]);
+    for (let c = 0; c < numCells; c++) {
+      const dx = x < boxMinX[c] ? boxMinX[c] - x : x > boxMaxX[c] ? x - boxMaxX[c] : 0;
+      const dy = y < boxMinY[c] ? boxMinY[c] - y : y > boxMaxY[c] ? y - boxMaxY[c] : 0;
+      const dz = z < boxMinZ[c] ? boxMinZ[c] - z : z > boxMaxZ[c] ? z - boxMaxZ[c] : 0;
+      let cFar = cellFar[c], cFirst = cellFirst[c];
       // (With room for the rounding of what is kept.)
-      if ((dx * dx + dy * dy + dz * dz) * (1 - 1e-6) <= h.far) {
-        h.far = -1;
-        for (const i of of) {
-          const d = (px[i] - x) ** 2 + (py[i] - y) ** 2 + (pz[i] - z) ** 2;
+      if ((dx * dx + dy * dy + dz * dz) * (1 - 1e-6) <= cFar) {
+        cFar = -1;
+        const end = cellStart[c + 1];
+        for (let p = cellStart[c]; p < end; p++) {
+          const i = cellPts[p];
+          const ux = px[i] - x, uy = py[i] - y, uz = pz[i] - z;
+          const d = ux * ux + uy * uy + uz * uz;
           if (d < least[i]) least[i] = d;
-          if (least[i] > h.far) [h.far, h.first] = [least[i], i];
+          const li = least[i];
+          if (li > cFar) { cFar = li; cFirst = i; }
         }
+        cellFar[c] = cFar;
+        cellFirst[c] = cFirst;
       }
-      if (h.far > far || (h.far === far && h.first < at)) [far, at] = [h.far, h.first];
+      if (cFar > far || (cFar === far && cFirst < at)) { far = cFar; at = cFirst; }
     }
     next = at;
     width = Math.sqrt(far);
@@ -154,24 +400,38 @@ function apart(px: Float32Array, py: Float32Array, pz: Float32Array, want: numbe
 
 /** Turn the clumps of each of the crown's great masses to face out of it, and draw in those that stand out of its round skin. (None is pushed out: that broke the crown's outline.) */
 function billow(cl: Clumps, count: number): void {
-  const masses = crownLobes(cl, count), of = new Int32Array(cl.count), far = new Float32Array(cl.count), by: number[][] = masses.map(() => []);
+  const masses = crownLobes(cl, count), mCount = masses.length;
+  const of = new Int32Array(cl.count), far = new Float32Array(cl.count);
+  const by: number[][] = new Array(mCount);
+  for (let g = 0; g < mCount; g++) by[g] = [];
+  const clx = cl.x, cly = cl.y, clz = cl.z;
   for (let i = 0; i < cl.count; i++) {
     far[i] = Infinity;
-    masses.forEach((m, g) => { const d = Math.hypot(cl.x[i] - m.x, cl.y[i] - m.y, cl.z[i] - m.z); if (d < far[i]) [far[i], of[i]] = [d, g]; });
+    const xi = clx[i], yi = cly[i], zi = clz[i];
+    for (let g = 0; g < mCount; g++) {
+      const m = masses[g];
+      const d = Math.hypot(xi - m.x, yi - m.y, zi - m.z);
+      if (d < far[i]) { far[i] = d; of[i] = g; }
+    }
     by[of[i]].push(far[i]);
   }
-  const skin = by.map((d) => d.sort((p, q) => p - q)[Math.floor(0.7 * d.length)] ?? 0);
+  const skin = new Float64Array(mCount);
+  for (let g = 0; g < mCount; g++) {
+    const d = by[g];
+    d.sort((p, q) => p - q);
+    skin[g] = d[Math.floor(0.7 * d.length)] ?? 0;
+  }
   for (let i = 0; i < cl.count; i++) {
-    const m = masses[of[i]], r = skin[of[i]], d = far[i];
+    const g = of[i], m = masses[g], r = skin[g], d = far[i];
     // (Those in its middle stay there: they close the gaps between its outer ones.)
     if (!(r > 0) || d < 0.45 * r) continue;
     const s = d > r ? (d + 0.6 * (r - d)) / d : 1;
-    const way = [(cl.x[i] - m.x) / d, (cl.y[i] - m.y) / d, (cl.z[i] - m.z) / d];
-    cl.x[i] = m.x + (cl.x[i] - m.x) * s;
-    cl.y[i] = Math.max(m.y + (cl.y[i] - m.y) * s, 0.96 * cl.radius[i] + 0.01);
-    cl.z[i] = m.z + (cl.z[i] - m.z) * s;
-    const nx = cl.nx[i] + 1.5 * way[0], ny = cl.ny[i] + 1.5 * way[1], nz = cl.nz[i] + 1.5 * way[2], l = Math.hypot(nx, ny, nz) || 1;
-    [cl.nx[i], cl.ny[i], cl.nz[i]] = [nx / l, ny / l, nz / l];
+    const wx = (clx[i] - m.x) / d, wy = (cly[i] - m.y) / d, wz = (clz[i] - m.z) / d;
+    clx[i] = m.x + (clx[i] - m.x) * s;
+    cly[i] = Math.max(m.y + (cly[i] - m.y) * s, 0.96 * cl.radius[i] + 0.01);
+    clz[i] = m.z + (clz[i] - m.z) * s;
+    const nx = cl.nx[i] + 1.5 * wx, ny = cl.ny[i] + 1.5 * wy, nz = cl.nz[i] + 1.5 * wz, l = Math.hypot(nx, ny, nz) || 1;
+    cl.nx[i] = nx / l; cl.ny[i] = ny / l; cl.nz[i] = nz / l;
   }
 }
 
@@ -229,12 +489,19 @@ export function inItsShade(cl: Clumps): Clumps {
 
 /** What each of these clumps has of what was said of others (`values`, by clump): the nearest one's. */
 export function fromNearest(clumps: Clumps, others: Clumps, values: Float32Array): Float32Array {
-  return Float32Array.from({ length: clumps.count }, (_, i) => {
+  const n = clumps.count, m = others.count;
+  const out = new Float32Array(n);
+  const cx = clumps.x, cy = clumps.y, cz = clumps.z;
+  const ox = others.x, oy = others.y, oz = others.z;
+  for (let i = 0; i < n; i++) {
+    const xi = cx[i], yi = cy[i], zi = cz[i];
     let best = 0, near = Infinity;
-    for (let k = 0; k < others.count; k++) {
-      const d = (others.x[k] - clumps.x[i]) ** 2 + (others.y[k] - clumps.y[i]) ** 2 + (others.z[k] - clumps.z[i]) ** 2;
-      if (d < near) [near, best] = [d, k];
+    for (let k = 0; k < m; k++) {
+      const dx = ox[k] - xi, dy = oy[k] - yi, dz = oz[k] - zi;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d < near) { near = d; best = k; }
     }
-    return values[best];
-  });
+    out[i] = values[best];
+  }
+  return out;
 }

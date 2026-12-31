@@ -237,10 +237,19 @@ export function competeForLight(s: Sprays, count: number, established: number, l
     order[i] = i;
   }
   order.sort((i,j) => score[j] - score[i] || i - j);
-  const visits = new Map<number, number>();
-  for (const i of order) {
-    const n = visits.get(patch[i]) ?? 0;
-    visits.set(patch[i], n + 1);
+  let vCap = 256;
+  while (vCap < count * 2) vCap <<= 1;
+  const vMask = vCap - 1;
+  const vUsed = new Uint8Array(vCap);
+  const vKeys = new Int32Array(vCap);
+  const vCnt = new Int32Array(vCap);
+  for (let q = 0; q < count; q++) {
+    const i = order[q], pk = patch[i];
+    let slot = Math.imul(pk, 0x9e3779b1) & vMask;
+    while (vUsed[slot] && vKeys[slot] !== pk) slot = (slot + 1) & vMask;
+    let n = 0;
+    if (!vUsed[slot]) { vUsed[slot] = 1; vKeys[slot] = pk; vCnt[slot] = 1; }
+    else { n = vCnt[slot]; vCnt[slot] = n + 1; }
     score[i] /= 1 + n * 0.65;
   }
   const capacity = Math.min(limit, count, Math.max(primary, Math.floor(1.12 * established)));
@@ -286,8 +295,13 @@ export function shootTargets(
   }
   const patch = Math.max(0.12, total / count * (0.85 + 0.9 * dna.subCrownClumping));
   const light = new Float64Array(4);
-  const heads = new Map<number, number>();
   const next = new Int32Array(count);
+  let hCap = 256;
+  while (hCap < count * 2) hCap <<= 1;
+  const hMask = hCap - 1;
+  const hUsed = new Uint8Array(hCap);
+  const hKeys = new Float64Array(hCap);
+  const hHead = new Int32Array(hCap);
   const key = (a: number, b: number, c: number) => (a * 4096 + b) * 4096 + c;
   // Descending light with a stable tie break, independent of the distance tiers.
   queue.sort((k,l) => {
@@ -295,23 +309,38 @@ export function shootTargets(
     return s.sky[j] - s.sky[i] || i - j;
   });
   const cx = new Float32Array(count), cy = new Float32Array(count), cz = new Float32Array(count);
-  for (const k of queue) {
+  const patch2 = patch * patch;
+  for (let qi = 0; qi < count; qi++) {
+    const k = queue[qi];
     const i = selected ? selected[k] : k;
     if (!order[nodes[i]]) continue;
     const mid = 0.55 * s.scale[i];
     const x = s.x[i] + mid * s.dx[i], y = s.y[i] + mid * s.dy[i], z = s.z[i] + mid * s.dz[i];
     const a = Math.floor(x / patch), b = Math.floor(y / patch), c = Math.floor(z / patch);
-    let best = patch * patch, centre = -1;
-    for (let u = a-1; u <= a+1; u++) for (let v = b-1; v <= b+1; v++) for (let w = c-1; w <= c+1; w++) {
-      for (let j = heads.get(key(u,v,w)) ?? -1; j >= 0; j = next[j]) {
-        const d = (x-cx[j])**2 + (y-cy[j])**2 + (z-cz[j])**2;
-        if (d < best) { best = d; centre = j; }
+    let best = patch2, centre = -1;
+    for (let u = a - 1; u <= a + 1; u++) {
+      const hu = Math.imul(u, 73856093);
+      for (let v = b - 1; v <= b + 1; v++) {
+        const huv = hu ^ Math.imul(v, 19349663);
+        for (let w = c - 1; w <= c + 1; w++) {
+          const id = key(u, v, w);
+          let slot = (huv ^ Math.imul(w, 83492791)) & hMask;
+          while (hUsed[slot] && hKeys[slot] !== id) slot = (slot + 1) & hMask;
+          if (!hUsed[slot]) continue;
+          for (let j = hHead[slot]; j >= 0; j = next[j]) {
+            const dx = x - cx[j], dy = y - cy[j], dz = z - cz[j];
+            const d = dx * dx + dy * dy + dz * dz;
+            if (d < best) { best = d; centre = j; }
+          }
+        }
       }
     }
     if (centre < 0) {
-      const id = key(a,b,c);
-      next[k] = heads.get(id) ?? -1;
-      heads.set(id,k);
+      const id = key(a, b, c);
+      let slot = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) & hMask;
+      while (hUsed[slot] && hKeys[slot] !== id) slot = (slot + 1) & hMask;
+      if (!hUsed[slot]) { hUsed[slot] = 1; hKeys[slot] = id; next[k] = -1; hHead[slot] = k; }
+      else { next[k] = hHead[slot]; hHead[slot] = k; }
       cx[k] = x; cy[k] = y; cz[k] = z;
       grid.sampleInto(x+origin[0], y+origin[1], z+origin[2], light);
       const pull = 0.2 + 0.45 * dna.phototropism;

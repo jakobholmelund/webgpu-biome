@@ -63,6 +63,10 @@ export class AnnualShoots {
   private readonly limit: number;
   private readonly dna: CambiumDna;
   private readonly strength: number;
+  private spaceBuf?: CrownSpace;
+  private gapsBuf?: CrownSpace;
+  private boughRootCache = new Int32Array(256);
+  private readonly scratchRng = new Random(0);
 
   constructor(dna: CambiumDna, strength: number, slots: number) {
     this.dna = dna;
@@ -114,8 +118,14 @@ export class AnnualShoots {
     const { dna, families } = this;
     const { px, py, pz, origin, parent, firstChild, nextSibling, alive, order } = tree;
     const height = dna.matureHeight, tip = dna.tipRadiusMm / 1000;
-    const space = new CrownSpace(dna, origin);
-    const gaps = new CrownSpace(dna, origin, true);
+    let space = this.spaceBuf, gaps = this.gapsBuf;
+    if (!space) {
+      space = this.spaceBuf = new CrownSpace(dna, origin);
+      gaps = this.gapsBuf = new CrownSpace(dna, origin, true);
+    } else {
+      space.clear();
+      gaps!.clear();
+    }
     // Release part of the extension allowance each season. Surviving
     // extensions consume it first. Unused slots return to finishing.
     let remaining = Math.floor(this.extensionSlots * Math.min(1, year / dna.matureYears));
@@ -137,16 +147,32 @@ export class AnnualShoots {
     const lowerThinLimit = this.peripheralLimit - Math.floor(this.peripheralLimit * holdback * 0.62);
     const lowerFullLimit = this.limit - Math.floor(this.limit * holdback * 0.32);
     const recruits: { anchor: number; score: number }[] = [];
+    if (this.boughRootCache.length < tree.count) {
+      let cap = this.boughRootCache.length;
+      while (cap < tree.count) cap <<= 1;
+      this.boughRootCache = new Int32Array(cap);
+    }
+    const boughRootCache = this.boughRootCache;
+    boughRootCache.fill(-2, 0, tree.count);
     const boughRoot = (node: number): number => {
+      const cached = boughRootCache[node];
+      if (cached !== -2) return cached;
       let cur = node;
-      while (cur >= 0 && parent[cur] >= 0 && order[parent[cur]] > 0) cur = parent[cur];
+      while (cur >= 0 && parent[cur] >= 0 && order[parent[cur]] > 0) {
+        const p = parent[cur];
+        if (boughRootCache[p] !== -2) { cur = boughRootCache[p]; break; }
+        cur = p;
+      }
+      boughRootCache[node] = cur;
       return cur;
     };
+    const ox = origin[0], oy = origin[1], oz = origin[2];
     for (let i = 1; i < tree.count; i++) {
       if (!order[i] || alive[i] !== 1) continue;
       const bough = boughRoot(i);
-      gaps.claim(px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2], bough);
-      if (firstChild[i] < 0) space.claim(px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2], bough);
+      const rx = px[i] - ox, ry = py[i] - oy, rz = pz[i] - oz;
+      if (firstChild[i] < 0) gaps!.claimPair(rx, ry, rz, bough, space);
+      else gaps!.claim(rx, ry, rz, bough);
       if (families.has(i) || year <= tree.birthYear[i]) continue;
       const r = rings[i];
       if (r > height * 0.005 || firstChild[i] < 0 || nextSibling[firstChild[i]] >= 0) continue;
@@ -156,11 +182,11 @@ export class AnnualShoots {
         // Require wood for both daughters and rank the sites together
         // so the oldest, lowest indices cannot exhaust this year's draw.
         if (this.peripheral.size >= this.peripheralLimit || r < 2 * tip || light <= 0.6) continue;
-        const reach = gaps.extent(px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2]);
+        const reach = gaps!.extent(rx, ry, rz);
         // Young upper shoots can establish inside the rim if they
         // already passed the same light and wood requirements.
         if (reach < (upper(i) ? 0.68 : 0.9)) continue;
-        const noise = new Random(hashSeed(tree.seed ^ i) ^ hashSeed(year)).range(0.8, 1.2);
+        const noise = this.scratchRng.reseed(hashSeed(tree.seed ^ i) ^ hashSeed(year)).range(0.8, 1.2);
         recruits.push({ anchor: i, score: light * noise * Math.min(1, reach) * Math.sqrt(r) });
         continue;
       }
@@ -168,7 +194,7 @@ export class AnnualShoots {
       const low = !upper(i);
       if (low && lowerFull >= lowerFullLimit) continue;
       const chance = Math.sqrt(this.strength) * light * Math.min(1, r / (height * 0.0025));
-      if (new Random(hashSeed(tree.seed ^ i) ^ hashSeed(year)).chance(chance)) {
+      if (this.scratchRng.reseed(hashSeed(tree.seed ^ i) ^ hashSeed(year)).chance(chance)) {
         families.set(i, []);
         if (low) lowerFull++;
       }
@@ -207,7 +233,7 @@ export class AnnualShoots {
       const base: Direction = [px[i] - origin[0], py[i] - origin[1], pz[i] - origin[2]];
       const p = parent[i], len = Math.hypot(px[i] - px[p], py[i] - py[p], pz[i] - pz[p]) || 1;
       const axis: Direction = [(px[i] - px[p]) / len, (py[i] - py[p]) / len, (pz[i] - pz[p]) / len];
-      const rng = new Random(hashSeed(tree.seed ^ i ^ 0x72a8d9) ^ hashSeed(year));
+      const rng = this.scratchRng.reseed(hashSeed(tree.seed ^ i ^ 0x72a8d9) ^ hashSeed(year));
       // Founding shoots advance one level per season.
       const last = shoots.length;
       const peripheral = this.peripheral.has(i);
@@ -261,7 +287,7 @@ export class AnnualShoots {
 
       for (const s of shoots) {
         if (s.depth > 3) remaining--;
-        gaps.claim(base[0] + s.offset[0], base[1] + s.offset[1], base[2] + s.offset[2], bough);
+        gaps!.claim(base[0] + s.offset[0], base[1] + s.offset[1], base[2] + s.offset[2], bough);
       }
     }
 
@@ -281,7 +307,7 @@ export class AnnualShoots {
         const local: Opening[] = [];
         const score = (s: Shoot) => {
           const at: Direction = [px[i] + s.offset[0], py[i] + s.offset[1], pz[i] + s.offset[2]];
-          const room = gaps.roomAhead(at, s.heading, dna.internodeLen * dna.lateralExtension);
+          const room = gaps!.roomAhead(at, s.heading, dna.internodeLen * dna.lateralExtension);
           // Fraction of the path grown beyond the three founding levels.
           const established = 1 - 3 / s.depth;
           // Give both successful sides of a fork their next turn before
@@ -328,7 +354,7 @@ export class AnnualShoots {
           continue;
         }
         const available = remaining;
-        remaining = this.extend(tree, i, shoots, j, year, grid, gaps, cone, imbalance, remaining);
+        remaining = this.extend(tree, i, shoots, j, year, grid, gaps!, cone, imbalance, remaining);
         // Defer the whole bid only when neither sibling grew. The
         // birth-year window expires even if the second bid also fails.
         if (remaining === available && shoots[j].born === year - 1) shoots[j].retry = true;

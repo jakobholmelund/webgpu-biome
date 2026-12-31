@@ -34,6 +34,12 @@ export class Random {
     this.state = hashSeed(seed);
   }
 
+  /** Reset this stream to a new seed in place (avoids allocating short-lived `Random` instances in hot loops). */
+  reseed(seed: number): this {
+    this.state = hashSeed(seed);
+    return this;
+  }
+
   /** The next 32 bits, as an unsigned integer. */
   u32(): number {
     let t = (this.state = (this.state + 0x6d2b79f5) | 0);
@@ -84,6 +90,24 @@ export class Random {
       return [a * k, 1 - 2 * s, b * k];
     }
     return [0, 1, 0];
+  }
+
+  /** Allocation-free `onSphere()` writing `[x, y, z]` into `out`. */
+  onSphereInto(out: Float64Array): void {
+    for (let i = 0; i < 64; i++) {
+      const a = 2 * this.next() - 1;
+      const b = 2 * this.next() - 1;
+      const s = a * a + b * b;
+      if (s >= 1 || s === 0) continue;
+      const k = 2 * Math.sqrt(1 - s);
+      out[0] = a * k;
+      out[1] = 1 - 2 * s;
+      out[2] = b * k;
+      return;
+    }
+    out[0] = 0;
+    out[1] = 1;
+    out[2] = 0;
   }
 
   /** A point uniform in the unit disc, as [x, z]. */

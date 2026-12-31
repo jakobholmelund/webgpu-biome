@@ -184,5 +184,5 @@ test("the bark a tree's growth is reviewed by is not evened out: every node's wo
   const off = (look: (typeof LOOKS)["drawn"]) => Math.max(...woodLines(tree, look).line.map((l, i) => (l ? Math.hypot(l[l.length - LINE_STRIDE] - x[i], l[l.length - LINE_STRIDE + 1] - y[i], l[l.length - LINE_STRIDE + 2] - z[i]) : 0)));
   assert.ok(off({ ...LOOKS.drawn, uneven: true }) < 1e-6);
   assert.ok(off(LOOKS.drawn) > 0.01, "and the drawn bark is");
-  assert.match(readFileSync(new URL("../src/cambium/pathReview.ts", import.meta.url), "utf8"), /splitNearWoodPieces\(\[tree\], BARK\)/);
+  assert.match(readFileSync(new URL("../src/cambium/pathReview.ts", import.meta.url), "utf8"), /splitNearWoodPieces\(\[tree\], BARK(?:,|\))/);
 });

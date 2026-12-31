@@ -42,7 +42,9 @@ function makeDabPixels(): Pixels {
   return { data: img.data, width: img.width, height: img.height };
 }
 import { leafAtlasPixels, leafCell } from "./leaves.ts";
-import { LEAN_CROWN_SLOPE, LIGHT_CELLS, type LightVolume, SIGMA_MAX, bakeLight, dirToFit, fitToWorld, leafAreaIndex, packLightAtlas, skyAt, sunThrough, worldToCrownFit } from "./light.ts";
+import { LEAN_CROWN_SLOPE, LIGHT_CELLS, type LightVolume, SIGMA_MAX, bakeLight, bakeSky, dirToFit, fitToWorld, leafAreaIndex, packLightAtlas, skyAt, sunThrough, worldToCrownFit } from "./light.ts";
+import { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesMode, buildLeafTable, checkFarLeavesDetail, resolveFarLeavesDetail } from "./leafTable.ts";
+import { type FarLeavesController, type FarLeavesGradeFn, type FarLeavesStats, createFarLeaves, readTextureArrayLayers } from "./farLeaves.ts";
 import { crownLobes, lobeCount, withLobes } from "./lobes.ts";
 import { LEAF_SHARE, LEAF_SIZE_OF, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTERLY_DENSITIES, PAINTERLY_ROWS, PAINTERLY_VARIANTS, SCULPTED_COLS, SCULPTED_ROWS, SHEET_CELL, SHEET_COLS, SHEET_ROWS, painterlyAtlasPixels, sculptedAtlasPixels, sheetAtlasPixels } from "./marks.ts";
 import { evalTreeSpeciesPhenology } from "./phenology.ts";
@@ -346,10 +348,13 @@ const MAX_LOBES = 32;
  * - `hybrid`: 4-tier transition (`near` -> `mid` -> `far` dabs -> `impostor` below `impostorPx`);
  * - `splat`: compute-driven `atomicMax` software visibility buffer resolved with hardware depth;
  * - `voxels`: near Cambium 3D twigs (`0..R m`) handing off seamlessly to external `webgpu-clusters`
- *   4x4x4 SGGX Nanite voxel assemblies (`R..horizon`) driven by live zero-readback GPU `SO(3)` bones.
+ *   4x4x4 SGGX Nanite voxel assemblies (`R..horizon`) driven by live zero-readback GPU `SO(3)` bones;
+ * - `leaves`: visibility-buffer compute far leaves (64-bit `atomic-vec2u-min-max` with automatic
+ *   32-bit 2-pass fallback), zero-CPU GPU tree-prep, and multi-look deferred resolve.
  */
-export type FarMode = "dabs" | "impostor" | "hybrid" | "splat" | "voxels";
-export const FAR_MODES: readonly FarMode[] = ["dabs", "impostor", "hybrid", "splat", "voxels"];
+export type FarMode = "dabs" | "impostor" | "hybrid" | "splat" | "voxels" | "leaves";
+export const FAR_MODES: readonly FarMode[] = ["dabs", "impostor", "hybrid", "splat", "voxels", "leaves"];
+export { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesGradeFn, type FarLeavesMode, type FarLeavesStats };
 
 /** Hierarchical `SO(3)` wind bones exported per tree into `webgpu-clusters` (`0`: trunk, `1..3`: lower/mid/upper crown). */
 export const CLUSTER_BONES_PER_TREE = 4;
@@ -404,6 +409,8 @@ export interface TreeDetail {
    * leaves out whole trees alone.
    */
   twigTrim: TwigTrim;
+  /** Optional compute far-leaf tuning parameters used when `farMode === "leaves"`. */
+  farLeaves?: Partial<FarLeavesDetail>;
 }
 
 export const DEFAULT_DETAIL: TreeDetail = {
@@ -436,6 +443,7 @@ export function checkDetail(d: TreeDetail): string[] {
   if (!Number.isFinite(d.footDetailDist) || d.footDetailDist < 0) out.push("footDetailDist must be >= 0");
   if (!Number.isFinite(d.twigReach) || d.twigReach < 0.05 || d.twigReach > 1) out.push("twigReach must be in 0.05..1");
   if (!TWIG_TRIMS.includes(d.twigTrim)) out.push(`twigTrim must be one of ${TWIG_TRIMS.join(", ")}`);
+  out.push(...checkFarLeavesDetail(d.farLeaves));
   return out;
 }
 
@@ -461,6 +469,12 @@ export interface TreeWorld {
   ground?(xz: Vec2): Float;
   /** Optional topographic/canopy wind exposure multiplier (`0..1`, default `1`) evaluated at `(x, z)`. */
   windShelter?(xz: Vec2): Float;
+  /**
+   * Optional post-shade colour-grading hook for `farMode: "leaves"`, evaluated per winning leaf pixel
+   * before `air`. Zero overhead when omitted; can also be installed or cleared later via
+   * `Trees.setFarLeavesGrade(...)`.
+   */
+  gradeFarLeaves?: FarLeavesGradeFn;
 }
 
 /**
@@ -712,6 +726,13 @@ export interface Trees {
   ): ClusterWindBridge | null;
   /** Current frame statistics for opt-in `bakedPineShoots` (`null` when disabled). */
   bakedPineStats(): BakedPineShootsStats | null;
+  /** Current frame statistics for opt-in `farMode: "leaves"` (`null` when never activated). */
+  farLeavesStats(): Promise<FarLeavesStats | null>;
+  /**
+   * Install, replace, or clear an optional post-shade colour-grading hook for `farMode: "leaves"`
+   * (evaluated per winning leaf pixel before `world.air`, with zero overhead when `null`).
+   */
+  setFarLeavesGrade(grade: FarLeavesGradeFn | null): void;
   dispose(): void;
 }
 
@@ -2730,7 +2751,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // (Each variant's box of light: its own leaves and wood, and the sky they leave it. light.ts, `laiOf`.)
   const volumes: LightVolume[] = made?.volumes ?? grown.map((g, i) => bakeLight(g, { lai: laiOf(species[plan.variants[i].species]) }));
   if (!cookedGeom) yield;
-  const detail: TreeDetail = { ...DEFAULT_DETAIL };
+  const detail: TreeDetail = {
+    ...DEFAULT_DETAIL,
+    farLeaves: { ...DEFAULT_FAR_LEAVES, band: [DEFAULT_FAR_LEAVES.band[0], DEFAULT_FAR_LEAVES.band[1]] },
+  };
   const show = { near: true, mid: true, far: true, wood: true, leaves: true };
 
   // ---- What the shaders read: the trees, the variants, the species. ----
@@ -3393,6 +3417,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const uWindCfg = uniform(new THREE.Vector4(2, DEFAULT_DETAIL.footDetailDist, 0, 0));
   /** `detail.twigReach`. */
   const uTwigReach = uniform(1);
+  /** Far-leaves twig-by-twig handover `(on, stretchedFrom, stretchedTo, held)` when `farMode === "leaves"`. */
+  const uLeafBand = uniform(new THREE.Vector4(0, 1e8, 1e9, 1e9));
+  /** Far-leaves impostor distance multiplier (`1` when off, bit-for-bit identical). */
+  const uImpFar = uniform(1);
+  /** Far-leaves outer transition distance to impostors (`1e9` when off, bit-for-bit identical). */
+  const uLeavesTo = uniform(1e9);
+  /** Far-leaves backlit floor alignment (`1` when `farMode === "leaves"`, `0` when off). */
+  const uLeafMend = uniform(0);
   const uStochasticBark = uniform(DEFAULT_DETAIL.stochasticBark ? 1 : 0);
   /** The room round the picture before a twig is left out of it (`detail.twigTrim`): m, and m for each m from the eye. */
   const uTwigRoom = uniform(new THREE.Vector2(1e6, 0));
@@ -3852,7 +3884,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               select(uDetailMode.x.greaterThan(1.5).and(uDetailMode.x.lessThan(2.5)), imp, far),
             ),
           );
-          const cbScale = clamp(float(36.0).div(max(uDetailMode.z, float(8.0))), float(0.5), float(2.5));
+          const cbScale = clamp(float(36.0).div(max(uDetailMode.z, float(8.0))), float(0.5), float(2.5)).mul(
+            select(uShadowPass.greaterThan(0.5), float(1), uImpFar),
+          );
           const cbDistRaw = smoothstep(float(175.0).mul(cbScale), float(135.0).mul(cbScale), dist);
           const cbPxGuard = smoothstep(max(uDetailMode.z.mul(1.25), float(72.0)), max(uDetailMode.z.mul(1.85), float(108.0)), px);
           const cbDistImp = activeCambiumTwigs
@@ -3866,7 +3900,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 ),
               )
             : float(1);
-          const impEff = min(impRaw, cbDistImp);
+          const leavesDistFade = select(
+            uShadowPass.greaterThan(0.5).or(uLeavesTo.greaterThan(1e8)),
+            float(1),
+            smoothstep(uLeavesTo, uLeavesTo.mul(0.82), dist),
+          );
+          const impEff = min(min(impRaw, cbDistImp), leavesDistFade);
           const farEff = min(far, impEff);
           const cbNearScale = clamp(float(255.0).div(max(uDetail.x, float(60.0))), float(0.5), float(2.2));
           const cbDistNear = activeCambiumTwigs
@@ -5777,7 +5816,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const axis = toWorld(T, fit.point(vec3(0, yVar, 0).add(bwS.dispVar)));
       const toEye = normalize(cameraPosition.sub(axis));
       const side = normalize(cross(vec3(0, 1, 0), toEye).add(vec3(1e-4, 0, 0)));
-      position = axis.add(side.mul(aDab.x.mul(aNormal.x).mul(fit.wood)));
+      const strokeHalf = aNormal.x.mul(fit.wood);
+      const strokeFloor = t === 2 && activeCambiumTwigs
+        ? (() => {
+            const strokePx = strokeHalf.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(axis)), float(0.1)));
+            return select(
+              uLeafBand.x.greaterThan(0.5).and(uShadowPass.lessThan(0.5)),
+              clamp(float(1.25).div(max(strokePx, float(1e-4))), float(1.0), float(2.8)).mul(smoothstep(float(0.08), float(0.20), strokePx)),
+              float(1.0),
+            );
+          })()
+        : float(1.0);
+      position = axis.add(side.mul(aDab.x.mul(strokeHalf.mul(strokeFloor))));
       const n = normalize(side.mul(aDab.x).add(normalize(vec3(toEye.x, 0, toEye.z).add(vec3(0, 0, 1e-4))).mul(0.4)));
       const bark = T.srow(1), seed = aDab.y.mul(0.5).add(0.5);
       const flat = (C: Crown): Vec3 => intoAir(bark.xyz.mul(barkTone(T)).mul(mix(uShadeTint.mul(C.sky), uSunTint, sunOn(C, n, float(0.3)))), position);
@@ -6682,7 +6732,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const thinRibbons = real && ribbons && t === 1;
     const thick = thinRibbons ? rEff.mul(float(1).sub(aRadial.y.mul(ribbon))) : rEff;
     // (Default width fade. Near ribbons get a coverage filter below, where the colour pass has samples for it.)
-    const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
+    const distFromCam = length(cameraPosition.sub(atCentre));
+    const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(distFromCam, float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
     // is not drawn, which crossed over them as sticks; its limbs, the dark fan under its canopy, are.)
     // As a walker approaches, the physical fascicles reveal the wood they grow
@@ -6724,6 +6775,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       m.alphaToCoverage = true;
       m.opacityNode = clamp(min(profile.w, overlap), 0, 1);
     } else {
+      if (t > 0 && activeCambiumTwigs) {
+        // Keep Cambium trunks (and lower farWood scaffold boles) visible through the `farMode: "leaves"`
+        // distance band (150..420 m) where sub-pixel cylinders would otherwise shrink to 0 under `KEEP_THIN`
+        // and drop between pixel centers before far impostors take over. Gated on `uLeafBand.x > 0.5`,
+        // `!shadowPass`, distance past `uLeafBand.y`, and below the upper crown tip (`< 0.84 * height`) so
+        // near/mid trees, mid-distance Overlook branches, bare winter tips, shadow cascades, and
+        // non-`leaves` modes stay untouched.
+        const isFarTier = typeof tier === "number" ? float(tier === 2 ? 1 : 0) : select(tier.equal(uint(2)), float(1), float(0));
+        const farDistMask = smoothstep(uLeafBand.y, uLeafBand.z.mul(1.8), distFromCam);
+        const boleHeightMask = smoothstep(T.vrow0.x.mul(0.84), T.vrow0.x.mul(0.58), positionGeometry.y);
+        const trunkOrFarScaffold = max(isMainStem, isFarTier.mul(0.6)).mul(farDistMask).mul(boleHeightMask);
+        const farTrunkMask = select(
+          uLeafBand.x.greaterThan(0.5).and(uShadowPass.lessThan(0.5)).and(ribbon.lessThan(0.5)),
+          trunkOrFarScaffold,
+          float(0),
+        );
+        const farKeep = smoothstep(float(0.10), float(0.24), pxAcross);
+        const farFloor = clamp(float(1.35).div(max(pxAcross, float(1e-4))), float(1.0), float(3.2)).mul(farKeep);
+        keepThin = mix(thin, farFloor, farTrunkMask);
+      }
       vShares = varying(sharesFor(tier, T), "vWoodShares");
     }
     const surface = moved.add(radial.mul(rVar.mul(keepThin)));
@@ -7801,7 +7872,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     /** How far off (m) a tree stands that changes its twigs' form as if at `dist` (`twigDistance`), and how much of a full slice is for one there beside one at `ROOM_FROM`. */
     const roomDistance = (dist: Float): Float => max(dist.sub(12), 0).mul(uTwigReach).add(ROOM_FROM);
     const roomShare = (far: Float): Float => float(ROOM_FROM * ROOM_FROM).div(far.mul(far));
-
+    const wayOver = (d: Float): Float => clamp(d.sub(uLeafBand.y).div(uLeafBand.z.sub(uLeafBand.y)), 0, 1) as unknown as Float;
+    const isLeafy = (leafless: THREE.Node<"bool">): THREE.Node<"bool"> =>
+      setup.instanced ? float(0).greaterThan(1) : uLeafBand.x.greaterThan(0.5).and(uShadowPass.lessThan(0.5)).and(leafless.not());
     const twigStrideFor = (dist: Float) => setup.instanced ? uint(1) :
       select(
         uShadowPass.greaterThan(0.5),
@@ -7825,7 +7898,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         const f0 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)));
         const f1 = treeFrameR.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(1)));
         // (`detail.twigReach`. Without leaves there are no plain twigs to give way to: the fine wood would just stop.)
-        const dist = setup.instanced ? f0.w : twigDistance(f0.w, uShadowPass.greaterThan(0.5).or(gone ? leaflessHere.or(gone.greaterThan(0)) : leaflessHere)).toConst();
+        const distTrue = setup.instanced ? f0.w : twigDistance(f0.w, uShadowPass.greaterThan(0.5).or(gone ? leaflessHere.or(gone.greaterThan(0)) : leaflessHere)).toConst();
+        const leafy = isLeafy(leaflessHere);
+        const dist = (setup.instanced ? distTrue : select(leafy, min(distTrue, uLeafBand.w), distTrue)).toConst() as unknown as Float;
+        const over = (setup.instanced ? float(0) : select(leafy, wayOver(distTrue), float(0))).toConst() as unknown as Float;
         const stay = float(1).sub(f1.w);
         const extent = treesR.element(id.mul(TREE_ROWS).add(1));
         const reach = extent.x.mul(0.65).add(extent.z.mul(1.4));
@@ -7837,7 +7913,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           f1.z.mul(stay).greaterThan(0.005),
         );
         // (How far the tree has gone over to its far tier, whose twigs are the few. One without its leaves keeps the rest for their wood.)
-        const tiny = plainer ? select(uShadowPass.greaterThan(0.5).or(plainOnly()), float(0), float(1).sub(f1.y)).toConst() : float(0);
+        const tiny = plainer ? select(uShadowPass.greaterThan(0.5).or(plainOnly()).or(leafy), float(0), float(1).sub(f1.y)).toConst() : float(0);
         If(active.and(tc.greaterThan(uint(0))), () => {
           const stride = twigStrideFor(dist);
           const effTwigs = tc.add(stride.sub(uint(1))).div(stride);
@@ -7880,7 +7956,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const far = roomDistance(dist).toConst(), bin = clamp(floor(log2(far.div(ROOM_FROM))), 0, ROOM_BINS - 1).toConst();
             const weight = roomShare(far.div(exp2(bin))).toConst();
             asks.forEach((share, lod) => {
-              const row = askRow(uint(vw.z).mul(uint(TWIG_LODS)).add(uint(lod)), uint(bin)).toConst(), n = float(effTwigs).mul(share).ceil().toConst();
+              const row = askRow(uint(vw.z).mul(uint(TWIG_LODS)).add(uint(lod)), uint(bin)).toConst(), n = float(effTwigs).mul(share).mul(float(1).sub(over)).ceil().toConst();
               atomicAdd(expandStateStore.element(row), uint(n));
               atomicAdd(expandStateStore.element(row.add(uint(1))), uint(n.mul(weight).mul(ROOM_PARTS).ceil()));
             });
@@ -7915,17 +7991,17 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             namedUIntLoop("cn", chunksNeeded, (cn) => {
               const dst = baseSlot.add(cn);
               If(dst.lessThan(uint(nearMaxChunks)), () => {
-                twigChunksW.element(dst).assign(vec4(float(id), variantAndSway, dist, startsAt(cn)));
+                twigChunksW.element(dst).assign(vec4(float(id), variantAndSway, distTrue, startsAt(cn)));
               });
             });
           };
           if (setup.instanced) appendNear();
-          else If(dist.lessThan(56.0), appendNear).Else(() => {
+          else If(distTrue.lessThan(56.0).and(over.lessThan(1)), appendNear).ElseIf(over.lessThan(1), () => {
             const baseSlot = atomicAdd(expandStateStore.element(uint(1)), chunksNeeded);
             namedUIntLoop("cf", chunksNeeded, (cf) => {
               If(baseSlot.add(cf).lessThan(uint(farMaxChunks)), () => {
                 const dst = uint(nearMaxChunks).add(baseSlot).add(cf);
-                twigChunksW.element(dst).assign(vec4(float(id), variantAndSway, dist, startsAt(cf)));
+                twigChunksW.element(dst).assign(vec4(float(id), variantAndSway, distTrue, startsAt(cf)));
               });
             });
           });
@@ -7984,7 +8060,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const ch = twigChunksR.element(chunkIdx);
           const vIdx = uint(ch.y);
           const vw = cambiumVarTwigsR.element(vIdx);
-          const own = ch.z;
+          const spLeafy = uint(vw.w);
+          const leafyHere = isLeafy(uDrawLeaves.lessThan(0.5).or(speciesR.element(spLeafy.mul(SPECIES_ROWS).add(uint(9))).z.lessThan(0.001)));
+          const own = (setup.instanced ? ch.z : select(leafyHere, min(ch.z, uLeafBand.w), ch.z)).toConst() as unknown as Float;
           const stride = twigStrideFor(own);
           const localTwig = uint(ch.w).add(inChunk).mul(stride);
           If(localTwig.lessThan(uint(vw.y)), () => {
@@ -8002,6 +8080,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
             // A twig outside the picture being drawn is left out (`detail.twigTrim`): under a crown that is most of them. Its foot
             // stands where the drawing puts it, but for the wind, which is given room.
+            const stillTwig = (setup.instanced ? float(1).greaterThan(0) : leafyHere.not().or(fract(seedVar.mul(29.7)).greaterThanEqual(wayOver(ch.z as unknown as Float)))) as THREE.Node<"bool">;
             let inPicture = (_size: Float): THREE.Node<"bool"> => float(1).greaterThan(0);
             if (!setup.instanced) {
               const T = treeById(0, uint(ch.x)), fit = fitOf(T);
@@ -8029,7 +8108,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 stateOf(bucket.mul(uint(TWIG_LODS)).add(uint(2 + lod))).mul(roomShare(roomDistance(own))), 0, 1).toConst();
               const stays = clamp(keep.sub(fract(seedVar.mul(89.3))).mul(10), 0, 1).toConst();
               const kept = select(keep.lessThan(1), stays.div(sqrt(keep)), float(1));
-              If(cap.greaterThan(uint(0)).and(kept.greaterThan(0.01)).and(inPicture(scaleComp.mul(kept))), () => {
+              If(cap.greaterThan(uint(0)).and(stillTwig).and(kept.greaterThan(0.01)).and(inPicture(scaleComp.mul(kept))), () => {
                 const slot = atomicAdd(bucketCountsStore.element(mIdx), uint(1));
                 If(slot.lessThan(cap), () => {
                   const pBase = uint(protoOff).add(pv.mul(uint(meta.w)));
@@ -8355,7 +8434,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const transFactor = mix(trans, clamp(leafNrmSample.z.mul(1.15), 0.1, 1.0), float(0.72));
           const skyThrough = transmittedSky(skyAo, n.y, transFactor, snowHere, uStyle2.y).mul(mix(float(0.68), float(1.0), skyAo));
           col = col.add(albedo.mul(auxCol).mul(uShadeTint).mul(deepCool).mul(skyThrough).mul(brightDamp).mul(isLeaf));
-          col = col.add(richAlb.mul(auxCol).mul(uSunTint).mul(thru).mul(transFactor).mul(mix(float(0.15), float(1.0), sunVis)).mul(brightDamp).mul(isLeaf).mul(0.56));
+          col = col.add(richAlb.mul(auxCol).mul(uSunTint).mul(thru).mul(transFactor).mul(mix(float(0.15), float(1.0), sunVis)).mul(mix(float(1), sunCloud, uLeafMend)).mul(brightDamp).mul(isLeaf).mul(0.56));
 
           const halfV = normalize(uSun.add(toEye));
           const gloss = float(0.12).add(uWeather.x.mul(0.14)).mul(float(1).sub(snowHere.mul(0.85)));
@@ -8517,6 +8596,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       sliceLutByBucketLod,
       cambiumTwigsR,
       cambiumVarTwigsR,
+      twigsAttr,
+      varTwigsAttr,
+      twigVerts,
+      firstCorner,
+      cornersOf,
+      initLeafBytes: { alb: initAlbData, nrm: initNrmData, size: S, layers: L },
       /** The corners of one of a species' plainer shoots, if it has them: their bank, the first and how many. */
       plainerShoot: (si: number, lod: 3 | 4, shape: number): [Float32Array, number, number] | null =>
         plainer ? [twigVerts, firstCorner(si, lod) + shape * cornersOf(twigProtoBank.speciesBucket[si], lod), cornersOf(twigProtoBank.speciesBucket[si], lod)] : null,
@@ -10320,6 +10405,241 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   // ---- The photographs: fetched, then put in place of the drawn bark and cards. ----
 
   let disposed = false;
+  let farLeavesState: FarLeavesController | null = null;
+  let farLeavesGrade: FarLeavesGradeFn | null = world.gradeFarLeaves ?? null;
+  let scannedTwigLeavesLoaded = false;
+  let farLeavesReadbackDone = false;
+  let farLeavesReadbackInFlight = false;
+  const maybeReadbackScannedLeaves = (renderer: THREE.WebGPURenderer) => {
+    if (!scannedTwigLeavesLoaded || farLeavesReadbackDone || farLeavesReadbackInFlight || !cambiumTwigState || !farLeavesState) return;
+    farLeavesReadbackInFlight = true;
+    void Promise.all([
+      readTextureArrayLayers(renderer, cambiumTwigState.twigLeafAlbedo),
+      readTextureArrayLayers(renderer, cambiumTwigState.twigLeafNormal),
+    ]).then(([albR, nrmR]) => {
+      farLeavesReadbackInFlight = false;
+      if (disposed || !farLeavesState) return;
+      if (!albR || !nrmR) return; // Texture not yet uploaded to GPU; retry on next frame.
+      farLeavesReadbackDone = true;
+      farLeavesState.rebuildTable(buildCambiumLeafTable(albR.data, nrmR.data, albR.S, albR.L));
+    }).catch((err) => {
+      farLeavesReadbackInFlight = false;
+      farLeavesReadbackDone = true;
+      console.warn("[webgpu-trees] farLeaves scanned leaf readback failed:", err);
+    });
+  };
+  const buildCambiumLeafTable = (albData: Uint8Array, nrmData: Uint8Array, texSize: number, layers: number) =>
+    buildLeafTable({
+      species,
+      usedSpecies,
+      twigVerts: cambiumTwigState!.twigVerts,
+      speciesBucket: twigProtoBank!.speciesBucket,
+      leafLayerOfSpecies: twigProtoBank!.leafLayerOfSpecies,
+      firstCorner: (si, lod) => cambiumTwigState!.firstCorner(si, lod),
+      cornersOf: (b, lod) => cambiumTwigState!.cornersOf(b, lod),
+      albedoData: albData,
+      normalData: nrmData,
+      texSize,
+      layers,
+    });
+  const ensureFarLeaves = (renderer: THREE.WebGPURenderer): FarLeavesController => {
+    if (farLeavesState) return farLeavesState;
+    const variantSizes = plan.variants.map((v, i) => ({
+      height: grown[i]?.size.height ?? v.size.height,
+      crownRadius: grown[i]?.size.crownRadius ?? v.size.crownRadius,
+      isPalm: isPalm[i] ?? false,
+    }));
+    if (cambiumTwigState && twigProtoBank && cambiumReal) {
+      const { alb, nrm, size: texSize, layers: texLayers } = cambiumTwigState.initLeafBytes;
+      const table = buildCambiumLeafTable(alb, nrm, texSize, texLayers);
+      farLeavesState = createFarLeaves({
+        renderer,
+        group,
+        look,
+        cambiumMode: activeCambiumTwigs,
+        cap,
+        variantCount: V,
+        speciesCount: species.length,
+        treeRows: TREE_ROWS,
+        speciesRows: SPECIES_ROWS,
+        variantSizes,
+        world,
+        intoAir,
+        treesAttr: treeAttr,
+        treeFrameAttr,
+        speciesAttr,
+        treeFrameR,
+        cambiumTwigsR: cambiumTwigState.cambiumTwigsR,
+        twigsArray: cambiumTwigState.twigsAttr.array as Float32Array,
+        varTwigsArray: cambiumTwigState.varTwigsAttr.array as Float32Array,
+        volBoxArray: cambiumReal.volBox,
+        volSunTex: cambiumVolSunTex,
+        volMetaTex: cambiumVolMetaTex,
+        uCambiumVolPack,
+        treeById,
+        fitOf,
+        boneWindVariant,
+        toWorld,
+        dirToWorld,
+        dirToTree,
+        cbSunWeightsNode,
+        makeRotVec3Gpu,
+        uSun,
+        uSunTint,
+        uShadeTint,
+        uWeather,
+        uStyle,
+        uStyle2,
+        uStyle3,
+        uStyle4,
+        uStyle5,
+        uThrough,
+        uWind,
+        uTime,
+        uDrawLeaves,
+        table,
+        grade: farLeavesGrade,
+        letGoOfMaterial: letGoOfNodes,
+      });
+      // Late-toggle upgrade: if scanned textures already loaded before `farMode = "leaves"` was turned on,
+      // read back the uploaded 256x256 layers once asynchronously (retrying if texture hasn't uploaded yet).
+      maybeReadbackScannedLeaves(renderer);
+      return farLeavesState;
+    }
+
+    // Non-Cambium / clump-based forest (e.g. Golf painterly or shared-card real):
+    // synthesize shoots & 3D directional canopy volumes lazily from `grown.clumps` + `volumes`.
+    const clumpBank = buildTwigPrototypeBank(species, usedSpecies, looks, false, undefined, false);
+    const rebakedVols: LightVolume[] = [];
+    for (const vol of volumes) {
+      if (vol.sky.length === 0) {
+        vol.sky = new Float32Array(vol.nx * vol.ny * vol.nz);
+        bakeSky(vol);
+        rebakedVols.push(vol);
+      }
+    }
+    const clumpReal = packTwigAssets(grown, plan.variants, boneRigs, { volumes, buckets: clumpBank.speciesBucket });
+    for (const vol of rebakedVols) vol.sky = new Float32Array(0);
+    const L = clumpBank.leafIds.length;
+    const S = PROC_TWIG_LEAF_TEX_SIZE;
+    const albData = new Uint8Array(S * S * 4 * L);
+    const nrmData = new Uint8Array(S * S * 4 * L);
+    clumpBank.leafIds.forEach((lid, layer) => {
+      const repSp = clumpBank.leafIdRepSpecies[layer] ?? 0;
+      const synth = buildProceduralLeafSheet256(leafSet(lid), species[repSp]?.leafColor ?? "#4d6b2e");
+      albData.set(synth.albedo, layer * S * S * 4);
+      nrmData.set(synth.normal, layer * S * S * 4);
+    });
+    const table = buildLeafTable({
+      species,
+      usedSpecies,
+      twigVerts: clumpBank.protoVerts,
+      speciesBucket: clumpBank.speciesBucket,
+      leafLayerOfSpecies: clumpBank.leafLayerOfSpecies,
+      firstCorner: (si) => clumpBank.protoOffsets[si * 3],
+      cornersOf: (b) => clumpBank.bucketMaxVerts[b][0],
+      albedoData: albData,
+      normalData: nrmData,
+      texSize: S,
+      layers: L,
+      neutralColor: true,
+    });
+    // Calibrate per-variant leaf coverage conservatively against `grown.clumps` without expanding
+    // twig reach outside the crown silhouette (avoiding overlapping-clump shrub bloat on Golf).
+    const variantGrowBoost = new Float32Array(Math.max(1, V)).fill(1.0);
+    for (let v = 0; v < V; v++) {
+      const g = grown[v];
+      if (!g || g.palm || g.clumps.count === 0) continue;
+      const f = Math.round(clumpReal.varTwigs[v * 4] ?? 0);
+      const n = Math.round(clumpReal.varTwigs[v * 4 + 1] ?? 0);
+      const sp = Math.round(clumpReal.varTwigs[v * 4 + 3] ?? 0);
+      const protoArea = table.info[sp * 3]?.[3] ?? 0;
+      if (n <= 0 || protoArea <= 1e-6) continue;
+      let clumpArea = 0;
+      const rad = g.clumps.radius;
+      for (let c = 0; c < g.clumps.count; c++) {
+        const r = rad[c];
+        clumpArea += r * r * Math.PI * 0.55;
+      }
+      let twigArea = 0;
+      for (let i = 0; i < n; i++) {
+        const s = clumpReal.twigs[(f + i) * 20 + 3];
+        twigArea += s * s * protoArea * 0.5;
+      }
+      variantGrowBoost[v] = Math.min(1.85, Math.max(1.0, Math.sqrt(clumpArea / Math.max(twigArea, 1e-5))));
+    }
+    const clumpTwigsAttr = new THREE.StorageBufferAttribute(clumpReal.twigs, 4);
+    const clumpTwigsR = storage(clumpTwigsAttr, "vec4", clumpReal.twigs.length / 4).toReadOnly();
+    const clumpSunTex = freedOnceUploaded(new THREE.Data3DTexture(clumpReal.volSun, clumpReal.volDims[0], clumpReal.volDims[1], clumpReal.volDims[2]));
+    const clumpMetaTex = freedOnceUploaded(new THREE.Data3DTexture(clumpReal.volMeta, clumpReal.volDims[0], clumpReal.volDims[1], clumpReal.volDims[2]));
+    for (const vt of [clumpSunTex, clumpMetaTex]) {
+      vt.format = THREE.RGBAFormat;
+      vt.type = THREE.UnsignedByteType;
+      vt.colorSpace = THREE.NoColorSpace;
+      vt.magFilter = vt.minFilter = THREE.LinearFilter;
+      vt.generateMipmaps = false;
+      vt.wrapS = vt.wrapT = vt.wrapR = THREE.ClampToEdgeWrapping;
+      vt.unpackAlignment = 1;
+      vt.needsUpdate = true;
+    }
+    const uClumpVolPack = uniform(new THREE.Vector4(clumpReal.volPerColumn, clumpReal.volDims[0], clumpReal.volDims[1], clumpReal.volDims[2]));
+    farLeavesState = createFarLeaves({
+      renderer,
+      group,
+      look,
+      cambiumMode: false,
+      cap,
+      variantCount: V,
+      speciesCount: species.length,
+      treeRows: TREE_ROWS,
+      speciesRows: SPECIES_ROWS,
+      variantSizes,
+      world,
+      intoAir,
+      treesAttr: treeAttr,
+      treeFrameAttr,
+      speciesAttr,
+      treeFrameR,
+      cambiumTwigsR: clumpTwigsR,
+      twigsArray: clumpReal.twigs,
+      varTwigsArray: clumpReal.varTwigs,
+      volBoxArray: clumpReal.volBox,
+      volSunTex: clumpSunTex,
+      volMetaTex: clumpMetaTex,
+      uCambiumVolPack: uClumpVolPack,
+      treeById,
+      fitOf,
+      boneWindVariant,
+      toWorld,
+      dirToWorld,
+      dirToTree,
+      cbSunWeightsNode,
+      makeRotVec3Gpu,
+      uSun,
+      uSunTint,
+      uShadeTint,
+      uWeather,
+      uStyle,
+      uStyle2,
+      uStyle3,
+      uStyle4,
+      uStyle5,
+      uThrough,
+      uWind,
+      uTime,
+      uDrawLeaves,
+      table,
+      grade: farLeavesGrade,
+      variantGrowBoost,
+      letGoOfMaterial: letGoOfNodes,
+      disposeOwned() {
+        clumpTwigsAttr.dispose();
+        clumpSunTex.dispose();
+        clumpMetaTex.dispose();
+      },
+    });
+    return farLeavesState;
+  };
   // (The palms' pictures, in any look but with none asked for: the photographs for the realistic look, the
   // painted ones for the others.)
   const palmsReady: Promise<boolean> = !palmPictures
@@ -10432,6 +10752,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             const loadedNrm = makeLoadedArrayTex(nrmBuf);
             cambiumTwigState.swapLeafTextures(loadedAlb, loadedNrm);
             waitingMips = drawnMips.flatMap(({ layer, albedo, normal }) => [{ layer, levels: albedo, into: loadedAlb }, { layer, levels: normal, into: loadedNrm }]);
+            scannedTwigLeavesLoaded = true;
+            const liveLeaves = farLeavesState as FarLeavesController | null;
+            if (liveLeaves) {
+              farLeavesReadbackDone = true;
+              liveLeaves.rebuildTable(buildCambiumLeafTable(albBuf, nrmBuf, S, L));
+            }
             impDirty = true;
           }
           if (!hasAnyCardOrSheet) return true;
@@ -10920,7 +11246,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return true;
   };
   const reachPass: ReachPass = {
-    planes: slotPlaneBuf, camera: uCam.value, pxPerM: 1, nearPx: 1, farPx: 1, band: 0, range: 0, farMode: 0, impostorPx: 1, voxelStart: 0, voxelEnd: 1,
+    planes: slotPlaneBuf, camera: uCam.value, pxPerM: 1, nearPx: 1, farPx: 1, band: 0, range: 0, farMode: 0, impostorPx: 1, impFar: 1, leavesTo: 1e9, voxelStart: 0, voxelEnd: 1,
     shadow: false, shadowImpostors: false, leaves: true, close: true, footDetailDist: 0,
   };
   /** Leaves out of each mesh the draws of shapes with no tree on its list in the pass about to be culled: read from that pass's own uniforms. */
@@ -10941,6 +11267,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     p.range = uDetail.value.w;
     p.farMode = uDetailMode.value.x;
     p.impostorPx = uDetailMode.value.z;
+    p.impFar = uImpFar.value;
+    p.leavesTo = uLeavesTo.value;
     p.voxelStart = uVoxelHandoff.value.x;
     p.voxelEnd = uVoxelHandoff.value.y;
     p.shadow = uShadowPass.value > 0.5;
@@ -11097,6 +11425,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (activeN === 0) {
         for (const m of meshes) m.mesh.visible = false;
         impostorMesh.visible = false;
+        farLeavesState?.setVisible(false);
         syncCambiumTwigVisibility();
       }
     },
@@ -11119,6 +11448,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (closeMesh) closeMesh.visible = !active && show.near && show.leaves;
       if (bakedPines) bakedPines.object.visible = !active && show.leaves && (show.near || show.mid);
       syncCambiumTwigVisibility();
+      if (active) {
+        uLeafBand.value.x = 0;
+        uImpFar.value = 1;
+        uLeavesTo.value = 1e9;
+        uLeafMend.value = 0;
+        farLeavesState?.setVisible(false);
+      }
       uAlphaCut.value = active ? (shadowImpostorsActive ? 0.44 : 0.5) : lastSamples > 1 ? 0.02 : 0.5;
     },
     setForces(forces) {
@@ -11228,6 +11564,13 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     bakedPineStats() {
       return bakedPines ? bakedPines.stats() : null;
     },
+    async farLeavesStats() {
+      return farLeavesState ? farLeavesState.stats() : null;
+    },
+    setFarLeavesGrade(grade) {
+      farLeavesGrade = grade ?? null;
+      farLeavesState?.setGrade(farLeavesGrade);
+    },
     update(renderer, camera, timeS, auxiliaryPass = false, pictureHeight) {
       if (!warnedDepth && !renderer.reversedDepthBuffer) {
         warnedDepth = true;
@@ -11294,9 +11637,37 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       // In bare-wood inspection mode (`!show.leaves`), or during shadow passes (unless impostors explicitly enabled), fall back from `splat`/impostor.
       uDrawLeaves.value = show.leaves ? 1 : 0;
       const allowShadowImp = shadowPassActive && shadowImpostorsActive;
-      const effMode: FarMode = (!shadowPassActive || allowShadowImp) && show.leaves ? detail.farMode : "dabs";
-      const effImpPx = effMode === "hybrid" ? Math.min(detail.impostorPx, detail.farPx * 0.8) : detail.farPx;
-      const modeIdx = FAR_MODES.indexOf(effMode);
+      const rawMode: FarMode = (!shadowPassActive || allowShadowImp) && show.leaves ? detail.farMode : "dabs";
+      const leavesActive = !isAux && show.leaves && show.far && rawMode === "leaves" && activeN > 0 && V > 0;
+      const flDetail = leavesActive ? resolveFarLeavesDetail(detail.farLeaves) : null;
+      // Auxiliary passes (shadows, pond mirrors) never use compute far leaves; fall back to `hybrid` (Cambium) or `dabs`.
+      const effMode: FarMode = rawMode === "leaves" && !leavesActive ? (activeCambiumTwigs ? "hybrid" : "dabs") : rawMode;
+      const effImpPx = leavesActive && flDetail
+        ? (flDetail.impostorPx > 0 ? Math.min(flDetail.impostorPx, detail.farPx * 0.8) : 0.001)
+        : effMode === "hybrid"
+          ? Math.min(detail.impostorPx, detail.farPx * 0.8)
+          : detail.farPx;
+      const modeIdx = leavesActive ? FAR_MODES.indexOf("hybrid") : FAR_MODES.indexOf(effMode);
+      if (leavesActive && flDetail) {
+        uLeavesTo.value = flDetail.impostorPx > 0 ? flDetail.to : 1e9;
+        if (activeCambiumTwigs) {
+          const reach = Math.min(1, Math.max(0.05, detail.twigReach));
+          const stretched = (d: number) => d + Math.max(d - 12, 0) * (1 / reach - 1);
+          uLeafBand.value.set(1, stretched(flDetail.band[0]), stretched(flDetail.band[1]), flDetail.held);
+          const baseScale = Math.min(2.5, Math.max(0.5, 36 / Math.max(effImpPx, 8)));
+          uImpFar.value = Math.max(1, flDetail.to / (135 * baseScale));
+          uLeafMend.value = 1;
+        } else {
+          uLeafBand.value.set(0, 1e8, 1e9, 1e9);
+          uImpFar.value = 1;
+          uLeafMend.value = 0;
+        }
+      } else {
+        uLeafBand.value.set(0, 1e8, 1e9, 1e9);
+        uImpFar.value = 1;
+        uLeavesTo.value = 1e9;
+        uLeafMend.value = 0;
+      }
       const occMode: OcclusionMode = isAux || !isPersp || (detail.occlusion === "depth" && !extDepthTex) ? "off" : detail.occlusion;
       const occIdx = OCCLUSION_MODES.indexOf(occMode);
       const windIdx = WIND_MODES.indexOf(detail.windMode);
@@ -11357,13 +11728,14 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       uWeather.value.set(Math.min(1, Math.max(0, environment.wetness ?? 0)), Math.min(1, Math.max(0, environment.snow ?? 0)), 0, 0);
       // (Flowering & 365-day seasonal leaf phenology: updates bloom, leaf colour, winter leaf retention, and re-bakes impostors across seasons.)
       syncPhenology();
-      if (impDirty && V > 0 && activeN > 0 && (effMode === "impostor" || effMode === "hybrid" || effMode === "splat")) bakeImpostors(renderer);
+      if (impDirty && V > 0 && activeN > 0 && (effMode === "impostor" || effMode === "hybrid" || effMode === "splat" || (leavesActive && (flDetail?.impostorPx ?? 0) > 0))) bakeImpostors(renderer);
       lastSamples = renderer.samples ?? 0;
       uAlphaCut.value = shadowPassActive ? (shadowImpostorsActive ? 0.44 : 0.5) : lastSamples > 1 ? 0.02 : 0.5;
       for (const { mesh, tier, wood } of meshes) {
-        mesh.visible = activeN > 0 && (tier === 0 ? show.near : tier === 1 ? show.mid : show.far) && (wood ? show.wood : show.leaves) && (mesh !== closeMesh || !shadowPassActive);
+        const hideFarDabs = leavesActive && !activeCambiumTwigs && tier === 2 && !wood && !mesh.name.startsWith("trees-fronds-");
+        mesh.visible = !hideFarDabs && activeN > 0 && (tier === 0 ? show.near : tier === 1 ? show.mid : show.far) && (wood ? show.wood : show.leaves) && (mesh !== closeMesh || !shadowPassActive);
       }
-      impostorMesh.visible = (!shadowPassActive || allowShadowImp) && V > 0 && activeN > 0 && show.far && show.leaves && (effMode === "impostor" || effMode === "hybrid");
+      impostorMesh.visible = (!shadowPassActive || allowShadowImp) && V > 0 && activeN > 0 && show.far && show.leaves && (effMode === "impostor" || effMode === "hybrid" || (leavesActive && (flDetail?.impostorPx ?? 0) > 0));
       if (!shadowPassActive && V > 0 && activeN > 0 && show.far && show.leaves && effMode === "splat") {
         const vs = ensureVisSplat(size.x, size.y);
         vs.mesh.visible = true;
@@ -11428,6 +11800,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         }
         keepShapesInReach();
         renderer.compute(passes);
+        if (leavesActive && flDetail) {
+          const fl = ensureFarLeaves(renderer);
+          maybeReadbackScannedLeaves(renderer);
+          fl.setVisible(true);
+          fl.draw({
+            camera,
+            activeN,
+            width: Math.max(1, Math.round(size.x)),
+            height: Math.max(1, Math.round(size.y)),
+            pxPerM: uPxPerM.value,
+            reversedDepth: Boolean(renderer.reversedDepthBuffer),
+            detail: flDetail,
+            twigReach: detail.twigReach,
+            drawLeaves: show.leaves,
+          });
+        } else if (farLeavesState) {
+          farLeavesState.setVisible(false);
+        }
+      } else if (farLeavesState) {
+        farLeavesState.setVisible(false);
       }
     },
     bakeShade,
@@ -11549,6 +11941,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         visState.tileDrawArgs.dispose();
         visState.geom.dispose();
         visState.mat.dispose();
+      }
+      if (farLeavesState) {
+        farLeavesState.dispose();
+        farLeavesState = null;
       }
       if (clusterWindState) {
         clusterWindState.bridgePass.dispose();

@@ -388,11 +388,12 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     const tight = float(2).div(pow(rough, 4)).sub(1.9), shine = pow(max(dot(n, half), 0), tight).mul(tight.add(2)).mul(0.125).mul(mix(float(0.02), float(0.05), wet));
     const own = colour.mul(bright.mul(sunny).mul(laid.open.mul(0.4).add(0.6)).add(sky)).add(vec3(uSunTint).mul(shine).mul(sunny).mul(max(dot(n, uSun), 0))).toVar();
     // Where grass stands, the eye sees blades and not what they grow from: more of them the farther off, and the flatter it looks.
-    const meadow = grass.groundColor(xz).mul(mix(vec3(uShade), grass.light(up), sunny)).toVar();
+    // (`grass.groundColor(xz)` already includes `mix(inShade(), 1, sunReach)` via `world.sun`, so multiply by `grass.light(up)` once.)
+    const meadow = grass.groundColor(xz).mul(grass.light(up)).toVar();
     const wideN = texture(noise, xz.div(93)), drifts = texture(noise, turned.div(37)), far = smoothstep(22, 80, away);
     const straw = smoothstep(0.42, 0.68, wideN.r.mul(0.5).add(drifts.g.mul(0.5))), hollow = smoothstep(0.5, 0.72, wideN.b.mul(0.5).add(drifts.b.mul(0.5)));
-    meadow.assign(mix(meadow, meadow.mul(mix(vec3(1), vec3(1.55, 1.28, 0.95), straw)).mul(mix(vec3(1), vec3(0.62, 0.74, 0.66), hollow)), far));
-    const hides = smoothstep(0.05, 0.75, stand).mul(mix(float(0.35), float(1), smoothstep(5, 34, away)));
+    meadow.assign(mix(meadow, meadow.mul(mix(vec3(1), vec3(1.24, 1.14, 0.94), straw)).mul(mix(vec3(1), vec3(0.82, 0.88, 0.82), hollow)), far));
+    const hides = smoothstep(0.05, 0.75, stand).mul(mix(float(0.35), float(1), smoothstep(4, 18, away)));
     own.assign(mix(own, meadow, hides.mul(float(1).sub(under))));
     return vec4(air(own, at), 1);
   })();

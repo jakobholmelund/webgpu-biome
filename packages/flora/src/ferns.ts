@@ -431,7 +431,7 @@ function bracken(g: Weave, v: number, tier: number, q: number): void {
       const L = sp.len * len, path = branch(w, len, sp, dead, sOf(sp.t));
       const fine = tier === 0 && q > 1 && sp.len > blade[0].len * (q === 3 ? 0.16 : i ? 0.5 : 0.3), most = sp.len > blade[0].len * 0.3;
       g.tag = Math.floor(tag) + 0.9 * sp.luck;
-      if (!fine) { strip(g, pic(sheet, "pinna"), L, tier === 0 ? LEAF_CUTS.four : tier === 1 && most ? LEAF_CUTS.three : LEAF_CUTS.quad, tier < 2 && (tier === 0 || most), path, sp.wide * (tier === 2 ? 1.1 : 1), 0.16, 0.6); continue; }
+      if (!fine) { strip(g, pic(sheet, "pinna"), L, tier === 0 ? LEAF_CUTS.four : tier === 1 && most ? LEAF_CUTS.three : LEAF_CUTS.quad, tier < 2 && (tier === 0 || most), path, sp.wide * (tier === 2 ? 0.88 : 1), 0.16, 0.6); continue; }
       // Close by, the big side branches are branches: a thin stalk with leaflets of their own.
       const twig = (u: number) => { const h = path(u); return { p: h.p, n: h.n, b: h.l, t: unit(cross(h.l, h.n)) }; };
       stalk(g, twig, 0, 0.9, 3, 0.0022 * big, 0.0007, 2, () => sOf(sp.t));
@@ -444,7 +444,7 @@ function bracken(g: Weave, v: number, tier: number, q: number): void {
       strip(g, pic(sheet, LEAFLET_TIP.cell), LEAFLET_TIP.len * L, LEAF_CUTS.quad, false, (u) => (u ? { ...z } : e), LEAFLET_TIP.wide, 0.05, 0.7);
     }
     g.tag = tag;
-    if (tier === 2) { strip(g, pic(sheet, "pinna"), len * 0.52, LEAF_CUTS.quad, false, (u) => { const h = at(0.48 + 0.52 * u); return { p: h.p, n: h.n, l: h.b, s: sOf(0.48 + 0.52 * u), shade: 0.92 }; }, 1.1, 0.1, 0.5); return; }
+    if (tier === 2) { strip(g, pic(sheet, "pinna"), len * 0.52, LEAF_CUTS.quad, false, (u) => { const h = at(0.48 + 0.52 * u); return { p: h.p, n: h.n, l: h.b, s: sOf(0.48 + 0.52 * u), shade: 0.92 }; }, 0.84, 0.1, 0.5); return; }
     const from = at(BRACKEN_TIP.from), to = at(1);
     strip(g, pic(sheet, BRACKEN_TIP.cell), BRACKEN_TIP.len * len, LEAF_CUTS.quad, false, (u) => { const h = u ? to : from; return { p: h.p, n: h.n, l: h.b, s: sOf(u ? 1 : BRACKEN_TIP.from), shade: 1 }; }, BRACKEN_TIP.wide, 0.05, 0.7);
   });

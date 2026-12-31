@@ -2,10 +2,11 @@
 // Bit-exact gust phase and force semantics with `webgpu-flora` and `webgpu-trees`.
 
 import type * as THREE from "three/webgpu";
-import { Fn, If, Loop, clamp, float, int, length, max, select, sin, smoothstep, vec2, vec3 } from "three/tsl";
+import { Fn, If, Loop, clamp, float, int, length, max, select, sin, smoothstep, sqrt, vec2, vec3 } from "three/tsl";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
+type Vec3 = THREE.Node<"vec3">;
 type Vec4 = THREE.Node<"vec4">;
 
 export type WindForceKind = "radial" | "vortex" | "directional";
@@ -104,6 +105,87 @@ export function evalLocalForcesCpu(x: number, z: number, forces: readonly WindFo
   }
   return { fx, fz, weight: maxW };
 }
+
+export interface GustLightInput {
+  /** Local gust envelope in `0..1` (`0.45` is a middling lull/gust balance). */
+  gust: number;
+  /** Species wind susceptibility (`smoothstep(0.075, 0.17, height) * (1 - stiffness) * 1.4`). */
+  leanK: number;
+  windDirX: number;
+  windDirZ: number;
+  /** Effective wind speed (m/s). */
+  windSpeed: number;
+  sunX: number;
+  sunY: number;
+  sunZ: number;
+  viewX: number;
+  viewY: number;
+  viewZ: number;
+  /** Species waxy leaf sheen (`0..1`). */
+  sheen: number;
+  /** Overall multiplier (`0` disables, `1` default). */
+  strength?: number;
+}
+
+/**
+ * Pure-arithmetic CPU twin of `evalGustLightGpu`: zero-mean light modulation (`-0.5..+0.9`)
+ * as a wind gust bends a stand of tall grass relative to a middling gust (`0.45`), combining
+ * sunward tilt, waxy specular sheen, and isotropic canopy compression so gusts read under
+ * both low sun and high sun (and stay `0` at calm wind or on mown short turf where `leanK = 0`).
+ */
+export function evalGustLightCpu(p: GustLightInput): number {
+  const strength = p.strength ?? 1;
+  if (!(strength > 0) || !(p.leanK > 0) || !(p.windSpeed > 0)) return 0;
+  const wl = Math.hypot(p.windDirX, p.windDirZ) || 1;
+  const wx = p.windDirX / wl;
+  const wz = p.windDirZ / wl;
+  const windy = Math.min(1.7, Math.max(0, p.windSpeed / 8));
+  const sl = Math.hypot(p.sunX, p.sunY, p.sunZ) || 1;
+  const sx = p.sunX / sl, sy = p.sunY / sl, sz = p.sunZ / sl;
+  const vl = Math.hypot(p.viewX, p.viewY, p.viewZ) || 1;
+  const vx = p.viewX / vl, vy = p.viewY / vl, vz = p.viewZ / vl;
+  const hx0 = sx + vx, hy0 = sy + vy, hz0 = sz + vz;
+  const hl = Math.hypot(hx0, hy0, hz0) || 1;
+  const hx = hx0 / hl, hy = hy0 / hl, hz = hz0 / hl;
+  const of = (g: number): [number, number] => {
+    const t = windy * (0.1 + g * 0.42) * p.leanK;
+    const lx = wx * t, lz = wz * t;
+    const nl = Math.hypot(lx, 1, lz) || 1;
+    const nx = -lx / nl, ny = 1 / nl, nz = -lz / nl;
+    const ndl = nx * sx + ny * sy + nz * sz;
+    const ndh = Math.max(0, nx * hx + ny * hy + nz * hz);
+    return [ndl, Math.pow(ndh, 10)];
+  };
+  const [a0, a1] = of(p.gust);
+  const [b0, b1] = of(0.45);
+  const raw = (a0 - b0) * 1.0 + (a1 - b1) * p.sheen * 0.1 + (p.gust - 0.45) * p.leanK * windy * 0.35;
+  return Math.min(0.9, Math.max(-0.5, raw)) * strength;
+}
+
+/**
+ * Shared GPU gust-light modulation (`-0.5..+0.9`, zero-mean at `gust = 0.45`) applied in lockstep
+ * across near leaves, far tufts, horizon ring, and ground so wind gusts travel cleanly across open
+ * meadows and rough/fescue without a transition seam.
+ */
+export const evalGustLightGpu = Fn(([gust, leanK, wDir, windy, uSun, viewDir, sheen, strength]: [Float, Float, Vec2, Float, Vec3, Vec3, Float, Float]) => {
+  const kW = windy.mul(leanK);
+  const s0 = kW.mul(float(0.1).add(gust.mul(0.42)));
+  const s1 = kW.mul(0.289);
+  const inv0 = float(1).div(sqrt(s0.mul(s0).add(1)));
+  const inv1 = float(1).div(sqrt(s1.mul(s1).add(1)));
+  const wDotSun = wDir.x.mul(uSun.x).add(wDir.y.mul(uSun.z));
+  const dFace = uSun.y.sub(s0.mul(wDotSun)).mul(inv0).sub(uSun.y.sub(s1.mul(wDotSun)).mul(inv1));
+  const hRaw = uSun.add(viewDir);
+  const H = hRaw.div(max(length(hRaw), float(1e-4)));
+  const wDotH = wDir.x.mul(H.x).add(wDir.y.mul(H.z));
+  const h0 = max(H.y.sub(s0.mul(wDotH)).mul(inv0), float(0));
+  const h1 = max(H.y.sub(s1.mul(wDotH)).mul(inv1), float(0));
+  const h0_2 = h0.mul(h0), h0_4 = h0_2.mul(h0_2), p0 = h0_4.mul(h0_4).mul(h0_2);
+  const h1_2 = h1.mul(h1), h1_4 = h1_2.mul(h1_2), p1 = h1_4.mul(h1_4).mul(h1_2);
+  const dShine = p0.sub(p1);
+  const raw = dFace.add(dShine.mul(sheen).mul(0.1)).add(gust.sub(0.45).mul(kW).mul(0.35));
+  return clamp(raw, float(-0.5), float(0.9)).mul(strength);
+});
 
 export const evalGustEnvelopeGpu = Fn(([phaseRad, seed01]: [Float, Float]) => {
   const p = phaseRad.sub(seed01.mul(0.45));

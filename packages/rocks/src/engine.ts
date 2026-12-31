@@ -3,6 +3,7 @@
 
 import * as THREE from "three/webgpu";
 import {
+  Discard,
   Fn,
   If,
   abs,
@@ -10,6 +11,7 @@ import {
   atomicLoad,
   atomicStore,
   attribute,
+  bitXor,
   clamp,
   cos,
   dot,
@@ -26,7 +28,9 @@ import {
   positionGeometry,
   positionWorld,
   pow,
+  screenCoordinate,
   select,
+  shiftRight,
   sin,
   smoothstep,
   step,
@@ -530,7 +534,8 @@ export function createRocks(options: RockOptions): Rocks {
   const buildTransformNodes = (instRead: THREE.StorageBufferNode<"vec4">) => {
     const row0 = instRead.element(instanceIndex.mul(uint(2))).toConst();
     const row1 = instRead.element(instanceIndex.mul(uint(2)).add(uint(1))).toConst();
-    const spIdx = int(row0.w.add(0.5)).toConst();
+    const isTier1 = row0.w.greaterThan(32).toConst();
+    const spIdx = int(select(isTier1, row0.w.sub(64), row0.w).add(0.5)).toConst();
     const baseNode = (uBase.element(spIdx) as unknown as Vec4).toConst();
 
     const localP = positionGeometry as unknown as Vec3;
@@ -558,11 +563,11 @@ export function createRocks(options: RockOptions): Rocks {
     const worldNorm = normalize(vec3(nrx, localN.y.mul(rEff).div(max(hEff, float(0.1))), nrz));
 
     const hoistedPos = Fn(() => {
-      for (const n of [row0, row1, spIdx, baseNode, yaw, cy, sy, hEff, rEff, seed01, ax, az]) n.toStack();
+      for (const n of [row0, row1, isTier1, spIdx, baseNode, yaw, cy, sy, hEff, rEff, seed01, ax, az]) n.toStack();
       return worldPos;
     })() as unknown as Vec3;
 
-    return { row0, row1, aPart, spIdx, baseNode, worldPos: hoistedPos, worldNorm };
+    return { row0, row1, aPart, isTier1, spIdx, baseNode, worldPos: hoistedPos, worldNorm };
   };
 
   const buildBuffersAndMeshes = (cap: number) => {
@@ -622,13 +627,17 @@ export function createRocks(options: RockOptions): Rocks {
             const formIdx = uint(scSpec.w.add(0.5));
             const localVar = uint(floor(abs(p1.w).add(0.5))).mod(uint(variantsPerForm));
             const variantIdx = formIdx.mul(uint(variantsPerForm)).add(localVar);
-            const tierIdx = select(away.greaterThanEqual(uLodWater.x), uint(1), uint(0));
-            const drawIdx = tierIdx.mul(uint(V)).add(variantIdx);
-            const firstInst = atomicLoad(drawStore.element(drawIdx.mul(uint(5)).add(uint(4))));
-            const slot = atomicAdd(drawStore.element(drawIdx.mul(uint(5)).add(uint(1))), uint(1));
-            const outIdx = firstInst.add(slot);
-            outInstStore.element(outIdx.mul(uint(2))).assign(vec4(pos, p0.w));
-            outInstStore.element(outIdx.mul(uint(2)).add(uint(1))).assign(vec4(hEff, rEff, p1.z, seed01));
+            const emitTier = (tier: number) => {
+              const drawIdx = uint(tier * V).add(variantIdx);
+              const firstInst = atomicLoad(drawStore.element(drawIdx.mul(uint(5)).add(uint(4))));
+              const slot = atomicAdd(drawStore.element(drawIdx.mul(uint(5)).add(uint(1))), uint(1));
+              const outIdx = firstInst.add(slot);
+              outInstStore.element(outIdx.mul(uint(2))).assign(vec4(pos, p0.w.add(tier * 64)));
+              outInstStore.element(outIdx.mul(uint(2)).add(uint(1))).assign(vec4(hEff, rEff, p1.z, seed01));
+            };
+            // Smooth crossfade band `[0.84, 1.16] * lodDistance` avoids single-frame geometry pop at 55 m.
+            If(away.lessThan(uLodWater.x.mul(1.16)), () => emitTier(0));
+            If(away.greaterThan(uLodWater.x.mul(0.84)), () => emitTier(1));
           });
         });
       });
@@ -642,7 +651,7 @@ export function createRocks(options: RockOptions): Rocks {
     });
     visMat.name = "rocks-mesh";
 
-    const { row1, aPart, spIdx, baseNode, worldPos, worldNorm } = buildTransformNodes(outInstR);
+    const { row0, row1, aPart, isTier1, spIdx, baseNode, worldPos, worldNorm } = buildTransformNodes(outInstR);
     const veinNode = (uVein.element(spIdx) as unknown as Vec4).toConst();
     const lichNode = (uLichen.element(spIdx) as unknown as Vec4).toConst();
     const trNode = (uTraits.element(spIdx) as unknown as Vec4).toConst();
@@ -650,21 +659,34 @@ export function createRocks(options: RockOptions): Rocks {
 
     visMat.positionNode = worldPos;
 
-    // Keep varyings compact (`6` vectors).
+    // Pack tier flag into `vPart.z` alongside `seed01` (`0..1`, +2 for tier 1) and pass tier crossfade in `vRockLod`.
+    const instDist = length(vec3(row0.x, row0.y, row0.z).sub(uCamPos));
+    const lodBlendV = smoothstep(uLodWater.x.mul(0.84), uLodWater.x.mul(1.16), instDist);
     const vNorm = varying(vec4(worldNorm, row1.x), "vRockNorm") as unknown as Vec4;
-    const vPart = varying(vec4(aPart.x, aPart.y, row1.w, trNode.x), "vRockPart") as unknown as Vec4;
+    const vPart = varying(vec4(aPart.x, aPart.y, select(isTier1, row1.w.add(2), row1.w), trNode.x), "vRockPart") as unknown as Vec4;
     const vBase = varying(vec4(baseNode.x, baseNode.y, baseNode.z, trNode.y), "vRockBase") as unknown as Vec4;
     const vVein = varying(vec4(veinNode.x, veinNode.y, veinNode.z, veinNode.w), "vRockVein") as unknown as Vec4;
     const vLichen = varying(vec4(lichNode.x, lichNode.y, lichNode.z, trNode.z), "vRockLich") as unknown as Vec4;
     const vScan = varying(vec4(lichNode.w, scNode.z, scNode.x, scNode.y), "vRockScan") as unknown as Vec4;
+    const vLod = varying(lodBlendV, "vRockLod") as unknown as Float;
 
     visMat.colorNode = Fn(() => {
+      const isTier1F = vPart.z.greaterThan(1.5);
+      const seedF = select(isTier1F, vPart.z.sub(2), vPart.z);
+      const lodF = clamp(vLod, float(0), float(1));
+      If(lodF.greaterThan(0.001).and(lodF.lessThan(0.999)), () => {
+        const sx = uint(screenCoordinate.x), sy = uint(screenCoordinate.y);
+        const h0 = bitXor(sx.mul(uint(0x27d4eb2d)), sy.mul(uint(0x165667b1)));
+        const h1 = bitXor(h0, shiftRight(h0, uint(15))).mul(uint(0x2c1b3c6d));
+        const h2 = bitXor(h1, shiftRight(h1, uint(12)));
+        const dither = float(h2.bitAnd(uint(0xffff))).div(65536);
+        Discard(select(isTier1F, dither.greaterThanEqual(lodF), dither.lessThan(lodF)));
+      });
       const posW = positionWorld;
       const gNorm = normalize(vNorm.xyz);
       const stoneHeight = vNorm.w;
       const ao = vPart.x;
       const edgeCrease = vPart.y;
-      const seedF = vPart.z;
       const roughSpec = vPart.w;
       const mossAff = vBase.w;
       const strataFreq = vVein.w;
@@ -901,8 +923,7 @@ export function createRocks(options: RockOptions): Rocks {
         .mul(pow(fres, float(2.5)))
         .mul(float(1).sub(effRough.mul(0.58)))
         .mul(float(1).sub(mossWeight.mul(0.85)))
-        .mul(0.11)
-        .mul(microFade);
+        .mul(0.11);
       const rimGlow = rockAlb
         .mul(warmSunTint.add(rockShadeTint).mul(0.5))
         .mul(pow(fres, float(2.2)))
