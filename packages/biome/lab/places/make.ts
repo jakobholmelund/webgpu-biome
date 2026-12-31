@@ -370,9 +370,10 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     const tight = float(2).div(pow(rough, 4)).sub(1.9), shine = pow(max(dot(n, half), 0), tight).mul(tight.add(2)).mul(0.125).mul(mix(float(0.02), float(0.05), wet));
     const own = colour.mul(bright.mul(sunny).mul(laid.open.mul(0.4).add(0.6)).add(open)).add(vec3(uSunTint).mul(shine).mul(sunny).mul(max(dot(n, uSun), 0))).toVar();
     if (grass) {
-      // (Where grass stands the eye sees blades and not what they grow from: more of them the farther off.)
-      const stand = much(xz).x, meadow = grass.groundColor(xz).mul(mix(vec3(uShade), grass.light(up), sunny));
-      own.assign(mix(own, meadow, smoothstep(0.05, 0.75, stand).mul(mix(float(0.3), float(1), smoothstep(5, 34, away))).mul(float(1).sub(outside))));
+      // (Where grass stands the eye sees blades and not what they grow from: more of them the farther off.
+      // `grass.groundColor(xz)` already includes `world.sun` shadow attenuation, so multiply by `grass.light(up)` once.)
+      const stand = much(xz).x, meadow = grass.groundColor(xz).mul(grass.light(up));
+      own.assign(mix(own, meadow, smoothstep(0.05, 0.75, stand).mul(mix(float(0.3), float(1), smoothstep(4, 18, away))).mul(float(1).sub(outside))));
     }
     return vec4(air(own, at), 1);
   })();
