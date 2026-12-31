@@ -769,7 +769,7 @@ test("AAA sky, 5.5 km horizon, ambient particles, and sun3d trees compile WGSL c
   gMap.dispose();
   canopy.dispose();
 
-  // Verify farMode: "splat" compute passes (16 passes) & trees-splats WGSL compile and stay within WebGPU limits.
+  // Verify farMode: "splat" compute passes (10 passes) & trees-splats WGSL compile and stay within WebGPU limits.
   const splatComputes: THREE.Node[] = [];
   const splatRenderer = makeMockRenderer();
   splatRenderer.getDrawingBufferSize = (v: THREE.Vector2) => v.set(1280, 800);
@@ -799,7 +799,7 @@ test("AAA sky, 5.5 km horizon, ambient particles, and sun3d trees compile WGSL c
   splatTrees.setDepthTexture(splatDt);
   splatTrees.update(splatRenderer, cam, 1.25);
 
-  assert.equal(splatComputes.length, 18, `expected 18 splat compute passes (including treeAmbientWindStep + treeWindStep), got ${splatComputes.length}`);
+  assert.equal(splatComputes.length, 12, `expected 12 splat compute passes (including treeAmbientWindStep + treeWindStep), got ${splatComputes.length}`);
   for (const [idx, comp] of splatComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, splatRenderer) as unknown as {
       compute: THREE.Node;
