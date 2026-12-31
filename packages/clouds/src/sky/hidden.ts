@@ -47,6 +47,7 @@ export class Hidden {
   private readonly none: GPUTexture;
   private readonly ask: GPUBuffer;
   private readonly pipes = new Map<boolean, GPUComputePipeline[]>();
+  private readonly building = new Map<boolean, Promise<void>>();
   private map: GPUTexture | null = null;
   private seen: GPUBuffer | null = null;
   private groups: { of: GPUTexture; two: GPUBindGroup[] } | null = null;
@@ -76,6 +77,35 @@ export class Hidden {
     this.frame = 0;
   }
 
+  private descriptors(many: boolean) {
+    const module = this.device.createShaderModule({ label: "clouds, hidden", code: hiddenWgsl(many) });
+    const entries = [
+      { binding: 0, visibility: 4, buffer: { type: "uniform" as const } },
+      { binding: 1, visibility: 4, buffer: { type: "storage" as const } },
+      { binding: 2, visibility: 4, texture: { sampleType: "depth" as const, multisampled: many } },
+      { binding: 3, visibility: 4, storageTexture: { access: "write-only" as const, format: "rgba8unorm" as const } },
+    ];
+    const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.device.createBindGroupLayout({ entries })] });
+    return (["look", "mark"] as const).map((entryPoint) => ({ label: `clouds, hidden ${entryPoint}`, layout, compute: { module, entryPoint } }));
+  }
+
+  /** Builds both single-sample and multisampled pipelines asynchronously so depth hiding never stalls a frame. */
+  async prepare(): Promise<void> {
+    await Promise.all([false, true].map((many) => this.prepareKind(many)));
+  }
+
+  private prepareKind(many: boolean): Promise<void> {
+    if (this.pipes.has(many)) return Promise.resolve();
+    const existing = this.building.get(many);
+    if (existing) return existing;
+    const descs = this.descriptors(many);
+    const job = typeof this.device.createComputePipelineAsync === "function"
+      ? Promise.all(descs.map((d) => this.device.createComputePipelineAsync(d))).then((built) => { this.pipes.set(many, built); }, () => {})
+      : Promise.resolve().then(() => { this.pipes.set(many, descs.map((d) => this.device.createComputePipeline(d))); });
+    this.building.set(many, job);
+    return job;
+  }
+
   /** Looks where the sky is. Says whether the map may be gone by: not before it has looked for long enough. */
   update(renderer: THREE.WebGPURenderer, enc: GPUCommandEncoder, timed: (pass: string) => object | undefined, depth: THREE.Texture | undefined): boolean {
     const has = renderer.backend as unknown as { has(t: object): boolean; get(t: object): { texture?: GPUTexture } };
@@ -83,12 +113,11 @@ export class Hidden {
     if (!drawn || !this.map || !this.seen) { this.frame = 0; return false; }
     const many = drawn.sampleCount > 1;
     if (!this.pipes.has(many)) {
-      const module = this.device.createShaderModule({ label: "clouds, hidden", code: hiddenWgsl(many) }), entries = [
-        { binding: 0, visibility: 4, buffer: { type: "uniform" as const } }, { binding: 1, visibility: 4, buffer: { type: "storage" as const } },
-        { binding: 2, visibility: 4, texture: { sampleType: "depth" as const, multisampled: many } }, { binding: 3, visibility: 4, storageTexture: { access: "write-only" as const, format: "rgba8unorm" as const } },
-      ];
-      const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.device.createBindGroupLayout({ entries })] });
-      this.pipes.set(many, ["look", "mark"].map((entryPoint) => this.device.createComputePipeline({ label: `clouds, hidden ${entryPoint}`, layout, compute: { module, entryPoint } })));
+      if (typeof this.device.createComputePipelineAsync === "function") {
+        void this.prepareKind(many);
+        return false;
+      }
+      this.pipes.set(many, this.descriptors(many).map((d) => this.device.createComputePipeline(d)));
     }
     const pipes = this.pipes.get(many)!;
     if (this.groups?.of !== drawn) {

@@ -14,6 +14,7 @@ import { DOMES_ANYWHERE, DOMES_FORM } from "../src/forms/domes.ts";
 import { TOWERS_FORM } from "../src/forms/towers.ts";
 import { HAZE_WGSL } from "../src/sky/anywhere.ts";
 import { rayHeadWgsl } from "../src/sky/march.ts";
+import { HAZE_TAU_WGSL, NUM, SUN_WIDE } from "../src/sky/numbers.ts";
 import type { SkyInsides } from "../src/sky/sky.ts";
 
 /** A map of where there may be cloud at all: squares of 125 m, 64 km to every side of the eye. */
@@ -173,12 +174,74 @@ fn turnedBy(w: vec3f, c: f32) -> vec3f {
 }
 
 // ------------------------------------------------------------------ the light that comes in
+${kind === "towers" ? HAZE_TAU_WGSL : ""}
+struct RefMedium { scatR: vec3f, scatM: vec3f, ext: vec3f };
+fn refSampleMedium(altKm: f32) -> RefMedium {
+  let h = max(0.0, altKm);
+  let dR = exp(-h / 8.0) * extra.e[7].x;
+  let dM = exp(-h / 1.2) * extra.e[7].y;
+  let dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0) * extra.e[6].w;
+  var m: RefMedium;
+  m.scatR = vec3f(5.802e-3, 13.558e-3, 33.1e-3) * dR;
+  m.scatM = vec3f(3.996e-3 * dM);
+  let absM = vec3f(4.40e-3 * dM);
+  let absO = vec3f(0.650e-3, 1.881e-3, 0.085e-3) * dO;
+  let hz = ${NUM.haze};
+  if (hz > 0.0) {
+    let thick = hz * exp(-h / 1.2);
+    m.scatM += vec3f(thick * 0.9);
+    m.ext = m.scatR + m.scatM + absM + absO + vec3f(thick * 0.1);
+  } else {
+    m.ext = m.scatR + m.scatM + absM + absO;
+  }
+  return m;
+}
+fn refRayleighPhase(cosTheta: f32) -> f32 { return (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta); }
+fn refMiePhase(cosTheta: f32, g: f32) -> f32 {
+  let g2 = g * g;
+  let num = (1.0 - g2) * (1.0 + cosTheta * cosTheta);
+  let denom = max(1e-5, (2.0 + g2) * pow(max(1e-5, 1.0 + g2 - 2.0 * g * cosTheta), 1.5));
+  return (3.0 / (8.0 * PI)) * (num / denom);
+}
+fn outOfAir(o: vec3f, w: vec3f) -> f32 {
+  let ro = vec3f(o.x, R_EARTH + o.y, o.z) * 0.001;
+  let b = dot(ro, w);
+  let c = dot(ro, ro) - RT_KM * RT_KM;
+  let disc = b * b - c;
+  if (disc < 0.0) { return NONE; }
+  return max(-b + sqrt(max(disc, 0.0)), 0.0) * 1000.0;
+}
+fn throughAir(o0: vec3f, p: vec3f) -> vec3f {
+  let seg = p - o0;
+  let distKm = length(seg) * 0.001;
+  if (distKm <= 1e-5) { return vec3f(1.0); }
+  let dt = distKm / 16.0;
+  var tau = vec3f(0.0);
+  for (var i = 0; i < 16; i++) {
+    let q = o0 + seg * ((f32(i) + 0.5) / 16.0);
+    let altKm = max(q.y + dot(q.xz, q.xz) / (2.0 * R_EARTH), 0.0) * 0.001;
+    tau += refSampleMedium(altKm).ext * dt;
+  }
+  return exp(-tau);
+}
+fn thrownIso() -> vec3f {
+  let z = 1.0 - 2.0 * roll();
+  let r = sqrt(max(1.0 - z * z, 0.0));
+  let phi = roll() * 2.0 * PI;
+  return vec3f(r * cos(phi), z, r * sin(phi));
+}
 fn sunColour() -> vec3f { return sunSpectrum(vec3f(0.68, 0.82, 1.0)); }
 fn sunAt(l: vec3f) -> vec3f {
   if (ask.trial == 3u) { return vec3f(1.0); }
   let up = normalize(vec3f(l.x, R_EARTH + l.y, l.z));
   let km = RG_KM + max(l.y + dot(l.xz, l.xz) / (2.0 * R_EARTH), 0.0) * 0.001;
-  return textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(km, dot(up, uni.u[7].xyz)), 0.0).rgb * sunColour() * extra.e[7].z * (1.0 - uni.u[15].z);
+  let mu = dot(up, uni.u[7].xyz);
+  let s = RG_KM / max(km, RG_KM);
+  let edge = -sqrt(max(1.0 - s * s, 0.0));
+  let seen = smoothstep(-s * ${SUN_WIDE}, s * ${SUN_WIDE}, mu - edge);
+  let eyeGain = select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0);
+  let keyMult = ${kind === "towers" ? "vec3f(1.0)" : `select(vec3f(1.0), ${NUM.keyOver}, ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0)`};
+  return textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(km, max(mu, edge)), 0.0).rgb * seen * sunColour() * extra.e[7].z * (1.0 - uni.u[15].z) * keyMult * eyeGain;
 }
 fn skyAt(w: vec3f) -> vec3f {
   if (ask.trial == 1u) { return vec3f(1.0); }
@@ -211,7 +274,10 @@ fn follow(o0: vec3f, w0: vec3f) -> vec4f {
       if (first < 0.0 && i == 0u) { first = t; if (ask.trial == 2u) { return vec4f(0.0); } }
       o += w * t;
       throws++;
-      if (sunOn > 0.0 && fly(o, sun, toGround(o, sun)) >= NONE) { light += keeps * sunAt(o) * droplet(dot(w, sun), array<f32, 4>(${PEAKS.join(", ")})[min(throws, 4u) - 1u]); }
+      if (sunOn > 0.0) {
+        let sunGround = toGround(o, sun);
+        if (sunGround >= NONE && fly(o, sun, NONE) >= NONE) { light += keeps * sunAt(o) * droplet(dot(w, sun), array<f32, 4>(${PEAKS.join(", ")})[min(throws, 4u) - 1u]); }
+      }
       w = thrown(w);
       continue;
     }
@@ -232,8 +298,11 @@ ${kind === "anywhere" ? "    if (i == 0u && ask.trial == 0u) { return vec4f(behi
   if (first < 0.0) { return vec4f(light, 1.0); }
   if (ask.trial != 0u) { return vec4f(light, 0.0); }
 ${kind === "anywhere" ? `  let there = o0 + w0 * first;
-  let seen = clear(o0.y, first, over(there) + ${BASE});
-  return vec4f(light * seen + airBefore(w0, seen, toGround(o0, w0)), 0.0);` : `  return vec4f(mix(skyAt(w0), light, exp(-first * ${form(kind).haze})), 0.0);`}
+  let thereHigh = over(there) + ${BASE};
+  let seen = clear(o0.y, first, thereHigh) * exp(-hazeTau(o0.y * 0.001, thereHigh * 0.001, first * 0.001));
+  return vec4f(light * seen + airBefore(w0, seen, toGround(o0, w0)), 0.0);` : `  let there = o0 + w0 * first;
+  let hTau = hazeTau(o0.y * 0.001, (over(there) + ${base}) * 0.001, first * 0.001);
+  return vec4f(mix(skyAt(w0), light, exp(-first * ${form(kind).haze} - hTau)), 0.0);`}
 }
 
 fn wayOf(uv: vec2f) -> vec3f {
@@ -249,8 +318,32 @@ fn paths(@builtin(global_invocation_id) id: vec3u) {
   dice = (px.y * ask.size.x + px.x) * 1664525u + ask.turn * 22695477u + ask.seed * 1103515245u + 12345u;
   for (var i = 0; i < 3; i++) { _ = roll(); }
   let rd = wayOf((vec2f(px) + vec2f(roll(), roll())) / vec2f(ask.size));
-  let got = follow(vec3f(0.0, extra.e[13].w, 0.0), rd);
-  var out = got;
+  let o0 = vec3f(0.0, extra.e[13].w, 0.0);
+  var out = vec4f(0.0);
+  if (ask.trial >= 4u) {
+    let sun = uni.u[7].xyz;
+    let far = min(toGround(o0, rd), outOfAir(o0, rd));
+    let u = roll();
+    let t = far * u * u;
+    let per = 2.0 * sqrt(t * far) * 0.001;
+    let p = o0 + rd * t;
+    let altKm = max(p.y + dot(p.xz, p.xz) / (2.0 * R_EARTH), 0.0) * 0.001;
+    let med = refSampleMedium(altKm);
+    let cosT = dot(rd, sun);
+    let scatPhased = med.scatR * refRayleighPhase(cosT) + med.scatM * min(refMiePhase(cosT, 0.78), 3.4);
+    let sunGround = toGround(p, sun);
+    let lit = select(0.0, 1.0, ask.trial == 5u || (sunGround >= NONE && fly(p, sun, NONE) >= NONE));
+    let tr = throughAir(o0, p);
+    let share = select(0.54, 0.18, uni.u[15].x > 0.5);
+    var got = tr * per * scatPhased * sunAt(p) * share * lit;
+    if (ask.trial == 6u) {
+      let thatWay = thrownIso();
+      got += tr * per * (med.scatR + med.scatM) * (follow(p, thatWay).rgb - skyAt(thatWay)) / (4.0 * PI);
+    }
+    out = vec4f(max(got, vec3f(0.0)), 1.0);
+  } else {
+  let got = follow(o0, rd);
+  out = got;
   if (ask.trial == 0u) {
     let ro = vec3f(0.0, R_EARTH + extra.e[13].w, 0.0);
     var effTrans = got.a;
@@ -271,9 +364,10 @@ fn paths(@builtin(global_invocation_id) id: vec3u) {
     let skyCol = skyAt(rd);
     let zenithSkyCol = skyAt(vec3f(0.0, 1.0, 0.0));
     let horizSkyCol = textureSampleLevel(${kind === "anywhere" ? "groundViewTex" : "skyViewLutTex"}, skyViewSampler, skyViewUV(normalize(vec3<f32>(uni.u[7].x * 0.35, 0.055, uni.u[7].z * 0.35))), 0.0).rgb;
-    let sunDisc = (sunFace(rd, 0.0) + sunGlow(rd)) * select(0.0, 1.0, toGround(vec3f(0.0, extra.e[13].w, 0.0), rd) >= NONE);
+    let sunDisc = (sunFace(rd, 0.0) + sunGlow(rd)) * select(0.0, 1.0, toGround(vec3f(0.0, extra.e[13].w, 0.0), rd) >= NONE && ${NUM.moonShare} < 0.5);
 ${kind === "anywhere" ? "    let cut = Cut(toGround(vec3f(0.0, eyeHigh, 0.0), rd));\n" : ""}${form(kind).veil}
     out = vec4f((cloudLit + sunDisc * effTrans) * cirrusTrans + cirrusHdr, effTrans * cirrusTrans);
+  }
   }
   // Two halves, so that the picture's own grain can be told.
   sums[(px.y * ask.size.x + px.x) * 2u + (ask.turn & 1u)] += out;
@@ -309,7 +403,7 @@ fn take(@builtin(global_invocation_id) id: vec3u) {
 ${kind === "anywhere" ? `  // (Of such a sky the picture has the clouds alone.)
   rise();
   let w = wayOf((vec2f(id.xy) + 0.5) / vec2f(ask.size));
-  let sun = (sunFace(w, 0.0) + sunGlow(w)) * select(0.0, 1.0, toGround(vec3f(0.0, extra.e[13].w, 0.0), w) >= NONE);
+  let sun = (sunFace(w, 0.0) + sunGlow(w)) * select(0.0, 1.0, toGround(vec3f(0.0, extra.e[13].w, 0.0), w) >= NONE && ${NUM.moonShare} < 0.5);
   out = vec4f(out.rgb + (behind(w) + sun) * out.a, out.a);` : ""}
   sums[(id.y * ask.size.x + id.x) * 2u] = out;
 }
@@ -325,8 +419,8 @@ export interface Reference {
   paths: number;
   seconds: number;
 }
-/** 1: a white sky and white land, where every dot must be 1. 2: how much comes straight through. 3: a plain slab of cloud 300 m thick under a sun of 1. */
-export type Trial = 0 | 1 | 2 | 3;
+/** 1: a white sky and white land, where every dot must be 1. 2: how much comes straight through. 3: a plain slab of cloud 300 m thick under a sun of 1. 4: air with clouds shading the sun. 5: air without clouds. 6: air with clouds shading and throwing light. */
+export type Trial = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 /** Follows light through the clouds of a sky that has just drawn a frame of `width` by `height`. */
 export async function createReference(inside: SkyInsides, width: number, height: number) {

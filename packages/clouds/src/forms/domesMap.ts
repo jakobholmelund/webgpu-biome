@@ -40,3 +40,68 @@ export function bakeDomesMap(device: GPUDevice, enc: GPUCommandEncoder): { map: 
   keep();
   return { map, scratch };
 }
+
+/** Async version of `bakeDomesMap`: non-blocking pipeline compiles and 8-turn submits so the page never stalls. */
+export async function bakeDomesMapAsync(device: GPUDevice, cancelled: () => boolean): Promise<GPUTexture | null> {
+  const image = (label: string, more: number) => device.createTexture({ label, size: [SIDE, SIDE], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING | more });
+  const map = image("cloud hills", GPU_TEX.COPY_DST), scratch = [0, 1].map((i) => image(`cloud hills, turn ${i}`, GPU_TEX.COPY_SRC));
+  const cleanup = () => { for (const t of scratch) t.destroy(); };
+  try {
+    const land = map.createView(), views = scratch.map((t) => t.createView());
+    const makePipe = async (module: GPUShaderModule, entryPoint: string) => {
+      const desc = { label: entryPoint, layout: "auto" as const, compute: { module, entryPoint } };
+      const pipeline = device.createComputePipelineAsync ? await device.createComputePipelineAsync(desc) : device.createComputePipeline(desc);
+      const layout = pipeline.getBindGroupLayout(0);
+      return (pass: GPUComputePassEncoder, ...to: GPUTextureView[]) => {
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, device.createBindGroup({ layout, entries: to.map((resource, binding) => ({ binding, resource })) }));
+        pass.dispatchWorkgroups(GROUPS, GROUPS, 1);
+      };
+    };
+    const mBake = device.createShaderModule({ code: BAKE_DOMES_2D_WGSL });
+    const mRound = device.createShaderModule({ code: ROUND_DOMES_2D_WGSL });
+    const mFill = device.createShaderModule({ code: FILL_DOMES_2D_WGSL });
+    const [bake, lower, widen, cap, raise, settle] = await Promise.all([
+      makePipe(mBake, "bakeDomes2D"),
+      makePipe(mRound, "lower"),
+      makePipe(mRound, "widen"),
+      makePipe(mRound, "cap"),
+      makePipe(mFill, "raise"),
+      makePipe(mFill, "settle"),
+    ]);
+    if (cancelled()) { map.destroy(); return null; }
+
+    const flush = async (fn: (enc: GPUCommandEncoder) => void) => {
+      const enc = device.createCommandEncoder({ label: "cloud hills" });
+      fn(enc);
+      device.queue.submit([enc.finish()]);
+      if (device.queue.onSubmittedWorkDone) await device.queue.onSubmittedWorkDone();
+    };
+    await flush((enc) => {
+      const pass = enc.beginComputePass();
+      bake(pass, land);
+      for (let turn = 0; turn < REACH * 2; turn++) (turn < REACH ? lower : widen)(pass, views[turn % 2], turn ? views[1 - (turn % 2)] : land);
+      cap(pass, views[0], views[1], land);
+      pass.end();
+      enc.copyTextureToTexture({ texture: scratch[0] }, { texture: map }, [SIDE, SIDE]);
+      const p2 = enc.beginComputePass();
+      raise(p2, views[0], land);
+      p2.end();
+    });
+    if (cancelled()) { map.destroy(); return null; }
+    const CHUNK = 8;
+    for (let start = 0; start < TURNS; start += CHUNK) {
+      const end = Math.min(TURNS, start + CHUNK);
+      await flush((enc) => {
+        const pass = enc.beginComputePass();
+        for (let turn = start; turn < end; turn++) settle(pass, views[1 - (turn % 2)], land, views[turn % 2]);
+        pass.end();
+        if (end === TURNS) enc.copyTextureToTexture({ texture: scratch[0] }, { texture: map }, [SIDE, SIDE]);
+      });
+      if (cancelled()) { map.destroy(); return null; }
+    }
+    return map;
+  } finally {
+    cleanup();
+  }
+}

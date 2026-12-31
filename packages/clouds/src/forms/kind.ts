@@ -67,8 +67,11 @@ export const CLOUDS = Object.freeze({
 });
 export const FAIR = CLOUDS.heaps;
 
+import { EXTRA_LONG } from "../sky/numbers.ts";
+export { EXTRA_LONG };
+
 /** The sky's numbers for a kind in a frame: `extra.e[20]` on. `EXTRA_LONG`: how many vec4 all of them are, with those every sky has. */
-export const KIND_AT = 80, EXTRA_LONG = 44;
+export const KIND_AT = 80;
 export const BASE = "extra.e[20].x", DEEP = "extra.e[20].y";
 /** The thin sheets: cover, optical depth, how far in flocks, height; and of the ice its height, fibres, veil, and what all of them leave of the sun. */
 export const MIDDLE = "extra.e[32]", ROWS = "extra.e[35].z", SWELLS = "extra.e[35].w", ICE = "extra.e[33]";

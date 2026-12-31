@@ -3,9 +3,10 @@
 import { TILE } from "./hidden.ts";
 import { DOMES_FORM } from "../forms/domes.ts";
 import { CLOUD_LIGHT_WGSL, type CloudForm } from "../forms/form.ts";
-import { EXTRA_LONG } from "../forms/kind.ts";
+import { EXTRA_LONG, KIND_WGSL } from "../forms/kind.ts";
 import { TOWERS_FORM } from "../forms/towers.ts";
 import { clamp01, clampRange } from "../num.ts";
+import { HAZE_TAU_WGSL, NUM, SUN_AT_PLACE_WGSL, SUN_WIDE } from "./numbers.ts";
 import { RAIN_AND_FLASH_WGSL } from "./rain.ts";
 
 /** The sun itself: its face, and the glow close round it. Needs the sky's numbers, transLutTex and linClampSampler. */
@@ -45,6 +46,110 @@ fn sunFace(rd: vec3<f32>, dotWide: f32) -> vec3<f32> {
 fn sunGlow(rd: vec3<f32>) -> vec3<f32> { return sunGlare(rd, 0.0, pow(clamp(dot(rd, uni.u[7].xyz), 1e-4, 1.0), 480.0) * 0.18); }
 `;
 
+/** Domes sun glare + moon face: reads trueSun (never follows key light onto the moon), applies eyeGain*sunOver, and draws the procedural lunar disc. */
+const DOMES_SUN_WGSL = /* wgsl */ `const RG_KM: f32 = 6371.0;
+const RT_KM: f32 = 6471.0;
+const SUN_R_RAD: f32 = ${SUN_WIDE};
+
+fn transmittanceUV(rKm: f32, mu: f32) -> vec2<f32> {
+  let r = clamp(rKm, RG_KM, RT_KM);
+  let m = clamp(mu, -1.0, 1.0);
+  let H = sqrt(max(0.0, RT_KM * RT_KM - RG_KM * RG_KM));
+  let rho = sqrt(max(0.0, r * r - RG_KM * RG_KM));
+  let disc = r * r * (m * m - 1.0) + RT_KM * RT_KM;
+  let d = max(0.0, -r * m + sqrt(max(0.0, disc)));
+  return vec2<f32>(clamp((d - (RT_KM - r)) / max(rho + H - (RT_KM - r), 1e-5), 0.0, 1.0), clamp(rho / max(H, 1e-5), 0.0, 1.0));
+}
+
+fn trueSunDir() -> vec3<f32> {
+  let s = ${NUM.trueSun};
+  return select(uni.u[7].xyz, s, dot(s, s) > 0.25);
+}
+
+fn sunSpectrum(night: vec3<f32>) -> vec3<f32> {
+  let isNight = uni.u[15].x;
+  let ts = trueSunDir();
+  let presetWarmth = clamp((uni.u[10].x - uni.u[10].z) * 0.65, 0.0, 1.0);
+  let lowSun = (1.0 - smoothstep(0.16, 0.46, ts.y)) * (1.0 - step(0.5, isNight)) * presetWarmth;
+  let sunMean = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
+  let day = mix(vec3<f32>(1.0, 0.995, 0.985), mix(vec3<f32>(1.0), uni.u[8].xyz / sunMean, 0.62), lowSun);
+  return select(day, night, isNight > 0.5);
+}
+
+fn sunGlare(rd: vec3<f32>, face: f32, glow: f32) -> vec3<f32> {
+  let ts = trueSunDir();
+  let upGate = select(1.0, smoothstep(-0.025, -0.004, ts.y), ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0);
+  let much = (face * 3.8 + glow * 0.6) * extra.e[7].z * extra.e[9].x * smoothstep(-0.012, 0.015, rd.y) * upGate;
+  if (much <= 0.0) { return vec3<f32>(0.0); }
+  let eyeGain = select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0);
+  let over = select(vec3<f32>(1.0), ${NUM.sunOver}, ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0);
+  return sunSpectrum(vec3<f32>(0.72, 0.84, 1.0)) * over * (much * eyeGain) * textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(6371.12, max(ts.y, -0.01)), 0.0).rgb;
+}
+
+fn sunFace(rd: vec3<f32>, dotWide: f32) -> vec3<f32> {
+  let soft = max(0.00036, dotWide * 0.6);
+  return sunGlare(rd, 1.0 - smoothstep(0.00515 - soft, 0.00515 + soft, length(rd - trueSunDir())), 0.0);
+}
+fn sunGlow(rd: vec3<f32>) -> vec3<f32> { return sunGlare(rd, 0.0, pow(clamp(dot(rd, trueSunDir()), 1e-4, 1.0), 480.0) * 0.18); }
+`;
+
+const MOON_FACE_WGSL = /* wgsl */ `
+fn moonAlbedo(n: vec3<f32>) -> f32 {
+  // Ten procedural lunar maria spots in lunar-disc coordinates (x right, y up on the facing hemisphere).
+  let p = n.xy;
+  var dark = 0.0;
+  dark += 0.34 * exp(-dot(p - vec2<f32>(-0.28,  0.18), p - vec2<f32>(-0.28,  0.18)) / 0.095);
+  dark += 0.30 * exp(-dot(p - vec2<f32>(-0.42, -0.08), p - vec2<f32>(-0.42, -0.08)) / 0.080);
+  dark += 0.28 * exp(-dot(p - vec2<f32>( 0.14,  0.22), p - vec2<f32>( 0.14,  0.22)) / 0.055);
+  dark += 0.32 * exp(-dot(p - vec2<f32>( 0.36,  0.06), p - vec2<f32>( 0.36,  0.06)) / 0.050);
+  dark += 0.26 * exp(-dot(p - vec2<f32>( 0.22, -0.14), p - vec2<f32>( 0.22, -0.14)) / 0.048);
+  dark += 0.22 * exp(-dot(p - vec2<f32>( 0.56, -0.10), p - vec2<f32>( 0.56, -0.10)) / 0.025);
+  dark += 0.25 * exp(-dot(p - vec2<f32>(-0.10, -0.26), p - vec2<f32>(-0.10, -0.26)) / 0.040);
+  dark += 0.20 * exp(-dot(p - vec2<f32>(-0.18,  0.46), p - vec2<f32>(-0.18,  0.46)) / 0.032);
+  dark += 0.18 * exp(-dot(p - vec2<f32>( 0.02,  0.02), p - vec2<f32>( 0.02,  0.02)) / 0.030);
+  dark += 0.22 * exp(-dot(p - vec2<f32>(-0.52, -0.30), p - vec2<f32>(-0.52, -0.30)) / 0.035);
+  let grain = 0.06 * sin(p.x * 17.0 + p.y * 11.0) * cos(p.x * 13.0 - p.y * 19.0);
+  return clamp(1.0 - dark * 0.85 + grain, 0.42, 1.0);
+}
+
+fn moonFace(rd: vec3<f32>, eyeHigh: f32, dotWide: f32) -> vec3<f32> {
+  let mSize = ${NUM.moonSize};
+  if (mSize <= 0.0) { return vec3<f32>(0.0); }
+  let moonDir = ${NUM.moonDir};
+  if (dot(moonDir, moonDir) < 0.25 || moonDir.y < -0.04) { return vec3<f32>(0.0); }
+  let rMoon = 0.00452 * mSize;
+  let eyeGain = select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0);
+  let rKm = RG_KM + max(0.05, eyeHigh * 0.001);
+  let sHoriz = RG_KM / rKm;
+  let horizEdge = -sqrt(max(1.0 - sHoriz * sHoriz, 0.0));
+  let mSeen = smoothstep(-sHoriz * SUN_R_RAD, sHoriz * SUN_R_RAD, moonDir.y - horizEdge) * smoothstep(-0.012, 0.015, rd.y);
+  if (mSeen <= 0.0) { return vec3<f32>(0.0); }
+  let tMoon = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(rKm, max(moonDir.y, horizEdge)), 0.0).rgb * mSeen;
+  let cosA = dot(rd, moonDir);
+  var out = ${NUM.moonOver} * extra.e[7].z * eyeGain * tMoon * (pow(clamp(cosA, 0.0, 1.0), 320.0) * 1.4 + pow(clamp(cosA, 0.0, 1.0), 40.0) * 0.04);
+  let dist = length(rd - moonDir);
+  let aa = max(dotWide * 0.65, 0.00025);
+  if (dist >= rMoon + aa * 2.0) { return out; }
+  let refUp = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(moonDir.y) > 0.96);
+  let mRight = normalize(cross(refUp, moonDir));
+  let mUp = cross(moonDir, mRight);
+  let off = vec2<f32>(dot(rd - moonDir, mRight), dot(rd - moonDir, mUp)) / rMoon;
+  let r2 = dot(off, off);
+  let edge = 1.0 - smoothstep(1.0 - aa / rMoon, 1.0 + aa / rMoon, sqrt(r2));
+  if (edge <= 0.0) { return out; }
+  let nz = sqrt(max(1.0 - r2, 0.0));
+  let nWorld = normalize(-moonDir * nz + mRight * off.x + mUp * off.y);
+  let ts = trueSunDir();
+  let lit = smoothstep(-0.02, 0.15, dot(nWorld, ts));
+  let albedo = moonAlbedo(vec3<f32>(off.x, off.y, nz));
+  let eSun = extra.e[7].z;
+  let tint = select(vec3<f32>(1.0), ${NUM.sunOver}, ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0);
+  let face = (0.039 * eSun * albedo * lit + 0.0001 * 0.039 * eSun) * vec3<f32>(1.03, 1.0, 0.94) * tint * tMoon;
+  let shown = (eyeGain * face) / (1.0 + eyeGain * 0.039 * eSun / 2.2);
+  return out + shown * edge;
+}
+`;
+
 /** What of the sun's face is seen through so much open sky: droplets spread it long before they hold its light back. extra.e[9].y: 1 where sheets of them lie before it, 0 on a fair day. */
 export const SUN_THROUGH_WGSL = /* wgsl */ `fn sunThrough(open: f32) -> f32 { return open * mix(1.0, smoothstep(0.22, 0.94, open), extra.e[9].y); }
 `;
@@ -62,7 +167,7 @@ struct ExtraUniforms { e: array<vec4<f32>, ${form.base ? EXTRA_LONG : 20}>, };
 @group(0) @binding(5) var weatherTex: texture_2d<f32>;
 @group(0) @binding(6) var transLutTex: texture_2d<f32>;
 @group(0) @binding(7) var skyViewLutTex: texture_2d<f32>;
-@group(0) @binding(8) var beerShadowTex: texture_2d<f32>;
+@group(0) @binding(8) var ${form.base ? "lowWayTex: texture_3d<f32>" : "beerShadowTex: texture_2d<f32>"};
 @group(0) @binding(9) var linWrapSampler: sampler;
 @group(0) @binding(10) var linClampSampler: sampler;
 @group(0) @binding(11) var skyViewSampler: sampler;${form.spans ? `
@@ -126,7 +231,7 @@ fn intersectShell(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
 
 ${form.body}
 
-${SUN_WGSL}`;
+${form.base ? DOMES_SUN_WGSL : SUN_WGSL}${form.base ? `\n${SUN_AT_PLACE_WGSL}\n${HAZE_TAU_WGSL}` : ""}`;
 
 /** What is not looked at anew, for something stands before it: `far` says so (hidden.ts). */
 const LEFT = "-3.0";
@@ -171,7 +276,7 @@ fn fsMain(in: VSOut) -> Found {
 
   let rd = normalize(forward + right * (ndc.x * aspect * tanHalfFov) + up * (ndc.y * tanHalfFov));
   let skyRd = normalize(vec3<f32>(rd.x, max(rd.y, 0.004), rd.z));
-  let skyCol = max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(skyRd), 0.0).rgb, vec3<f32>(0.0));
+  let skyCol = max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(skyRd), 0.0).rgb, vec3<f32>(0.0))${form.base ? ` * mix(1.0, mix(0.04, 1.0, exp(min(rd.y, 0.0) * 55.0)), max(${NUM.duskW}, ${NUM.moonShare}))` : ""};
   let sunDisc = sunGlow(rd);
 
 ${form.grey ? `  let shadedAir = airUnder(skyCol, textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(vec3<f32>(0.0, 1.0, 0.0)), 0.0).rgb,
@@ -224,7 +329,7 @@ ${form.grey ? "  accumLight = slate(accumLight, shutOff, sunDir.y);\n" : ""}  le
 ${form.grey ? `  // (Nor does one see through it far off: what the walk has left open there is the same air.)
   let leaks = transmittance * shutOff * smoothstep(6000.0, 18000.0, tStart);
 ` : ""}  ${form.sheets ? "var" : "let"} effTrans = mix(${form.grey ? "1.0 - shutOff" : "1.0"}, transmittance${form.grey ? " - leaks" : ""}, horizVis);
-  let aerialTrans = exp(-avgDist * ${form.haze}${form.grey ? ` * (1.0 + 1.5 * ${form.grey})` : ""});
+  let aerialTrans = exp(-avgDist * ${form.haze}${form.grey ? ` * select(1.0 + 1.5 * ${form.grey}, 1.0, ${NUM.hazeGiven} > 0.5)` : ""}${form.base ? ` - hazeTau(obsAltM * 0.001, (obsAltM + rd.y * avgDist + (1.0 - rd.y * rd.y) * avgDist * avgDist / (2.0 * R_EARTH)) * 0.001, avgDist * 0.001)` : ""});
   ${form.sheets ? "var" : "let"} cloudLit = mix(${form.grey ? "shadedAir" : "skyCol"} * (1.0 - effTrans), accumLight * horizVis${form.grey ? " + shadedAir * (shutOff * (1.0 - horizVis) + leaks * horizVis)" : ""}, aerialTrans);
 
 ${form.veil}
@@ -239,6 +344,59 @@ export const CLOUD_RAYMARCH_WGSL = cloudRaymarchWgsl(TOWERS_FORM);
 /** The same for `clouds: "domes"`. */
 export const DOMES_RAYMARCH_WGSL = cloudRaymarchWgsl(DOMES_FORM, true);
 
+/** Bilateral 4-tap upsample of quarter-res shaftA (rhoA.rgb, dA km) guided by smooth full-res distance dKm. */
+export const SHAFTS_UPSAMPLE_WGSL = /* wgsl */ `
+fn smoothFarKm(scrUv: vec2<f32>, fallbackKm: f32) -> f32 {
+  let dims = vec2<f32>(textureDimensions(farTex));
+  let pos = scrUv * dims - 0.5;
+  let base = vec2<i32>(floor(pos));
+  let f = clamp(pos - vec2<f32>(base), vec2<f32>(0.0), vec2<f32>(1.0));
+  let last = vec2<i32>(dims) - 1;
+  let wantCloud = fallbackKm < 90.0;
+  var sum = 0.0;
+  var wSum = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let ox = i & 1;
+    let oy = i >> 1;
+    let q = clamp(base + vec2<i32>(ox, oy), vec2<i32>(0), last);
+    let d = textureLoad(farTex, q, 0);
+    if (d.x <= 0.0) { continue; }
+    let bw = select(1.0 - f.x, f.x, ox == 1) * select(1.0 - f.y, f.y, oy == 1);
+    let matchW = select(1.0, select(0.05, 1.0, d.x < 90.0), wantCloud);
+    let w = bw * matchW;
+    sum += d.x * w;
+    wSum += w;
+  }
+  return max(select(fallbackKm, sum / wSum, wSum > 1e-4), 0.05);
+}
+
+fn sampleRhoA(uv: vec2<f32>, dKm: f32, fallbackB: vec3<f32>) -> vec3<f32> {
+  let dims = vec2<f32>(textureDimensions(shaftATex));
+  let pos = uv * dims - 0.5;
+  let base = vec2<i32>(floor(pos));
+  let f = clamp(pos - vec2<f32>(base), vec2<f32>(0.0), vec2<f32>(1.0));
+  let last = vec2<i32>(dims) - 1;
+  let dSafe = max(dKm, 0.05);
+  var sum = vec3<f32>(0.0);
+  var wSum = 0.0;
+  var best = fallbackB;
+  var bestDiff = 1e9;
+  for (var i = 0; i < 4; i++) {
+    let ox = i & 1;
+    let oy = i >> 1;
+    let q = clamp(base + vec2<i32>(ox, oy), vec2<i32>(0), last);
+    let s = textureLoad(shaftATex, q, 0);
+    let bw = select(1.0 - f.x, f.x, ox == 1) * select(1.0 - f.y, f.y, oy == 1);
+    let diff = abs(log(max(s.a, 0.05) / dSafe));
+    if (diff < bestDiff) { bestDiff = diff; best = s.rgb; }
+    let w = bw / (0.02 + diff);
+    sum += s.rgb * w;
+    wSum += w;
+  }
+  return select(best, sum / wSum, wSum > 0.25);
+}
+`;
+
 const resolveWgsl = (hides: boolean) => /* wgsl */ `
 struct Uniforms { u: array<vec4<f32>, 16>, };
 struct ExtraUniforms { e: array<vec4<f32>, ${hides ? EXTRA_LONG : 20}>, };
@@ -252,9 +410,11 @@ struct ExtraUniforms { e: array<vec4<f32>, ${hides ? EXTRA_LONG : 20}>, };
 @group(0) @binding(6) var farTex: texture_2d<f32>;
 @group(0) @binding(7) var ageTex: texture_2d<f32>;${hides ? `
 @group(0) @binding(8) var skyViewLutTex: texture_2d<f32>;
-@group(0) @binding(9) var skyViewSampler: sampler;` : ""}
+@group(0) @binding(9) var skyViewSampler: sampler;
+@group(0) @binding(10) var shaftATex: texture_2d<f32>;
+@group(0) @binding(11) var shaftBTex: texture_2d<f32>;` : ""}
 
-${SUN_WGSL}${hides ? `
+${hides ? DOMES_SUN_WGSL : SUN_WGSL}${hides ? MOON_FACE_WGSL : ""}${hides ? `
 fn skyViewUV(rd: vec3<f32>) -> vec2<f32> {
   let elev = asin(clamp(rd.y, -1.0, 1.0));
   let azim = atan2(rd.x, rd.z);
@@ -265,7 +425,7 @@ fn skyViewUV(rd: vec3<f32>) -> vec2<f32> {
   let v = clamp((vRaw * (skyH - 1.0) + 0.5) / skyH, 0.5 / skyH, (skyH - 0.5) / skyH);
   return vec2<f32>(u, v);
 }
-${RAIN_AND_FLASH_WGSL}` : ""}
+${HAZE_TAU_WGSL}${SHAFTS_UPSAMPLE_WGSL}${RAIN_AND_FLASH_WGSL}` : ""}
 struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
 
 @vertex
@@ -288,7 +448,7 @@ fn ycocgToRgb(yc: vec3<f32>) -> vec3<f32> {
 
 ${hides ? "// (A ray ends where 0.025 of what is behind still comes through: that is as good as nothing, but not of the sun's face.)\n" : ""}${hides ? SUN_THROUGH_WGSL : ""}/** history: what the next frame builds on, and age: of how many rays of its own a dot is made. picture: what is seen, with the sun's face put in where the clouds leave it. */
 struct Out { @location(0) history: vec4<f32>, @location(1) picture: vec4<f32>, @location(2) age: f32, };
-struct Gathered { sky: vec4<f32>, age: f32 };
+struct Gathered { sky: vec4<f32>, age: f32${hides ? ", far: f32" : ""} };
 
 @fragment
 fn fsMain(in: VSOut) -> Out {
@@ -299,8 +459,32 @@ fn fsMain(in: VSOut) -> Out {
   let grain = fract(52.9829189 * fract(dot(uv + 5.588238 * f32(u32(extra.e[1].z) % 64u), vec2<f32>(0.06711056, 0.00583715))));
   let held = vec4<f32>(half(got.sky.r, grain), half(got.sky.g, grain), half(got.sky.b, grain), half(got.sky.a, grain));
   ${hides ? `let dotWide = 2.0 * uni.u[1].w / extra.e[0].y;
-  let pic = vec4<f32>(got.sky.rgb + sunFace(rd, dotWide) * sunThrough(max(got.sky.a - 0.025, 0.0) / 0.975), got.sky.a);
-  return Out(held, applyRainAndFlash(pic, rd, extra.e[13].w, 60000.0, dotWide, false), got.age);` : `return Out(held, vec4<f32>(got.sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * got.sky.a, got.sky.a), got.age);`}
+  var baseRgb = got.sky.rgb;
+  let shaftOn = ${NUM.shafts};
+  var rainLit = 0.0;
+  if (shaftOn > 0.0) {
+    let gloom = ${KIND_WGSL.gloom};
+    if (gloom < 0.999) {
+      let scrUv = uv / extra.e[0].xy;
+      let shaftB = textureSampleLevel(shaftBTex, linClampSampler, scrUv, 0.0);
+      let rhoB = shaftB.rgb;
+      rainLit = shaftB.a * shaftOn;
+      let dKm = smoothFarKm(scrUv, max(got.far, 0.05));
+      let rhoA = sampleRhoA(scrUv, dKm, rhoB);
+      let skyRd = normalize(vec3<f32>(rd.x, max(rd.y, 0.004), rd.z));
+      let underFade = mix(1.0, mix(0.04, 1.0, exp(min(rd.y, 0.0) * 55.0)), max(${NUM.duskW}, ${NUM.moonShare}));
+      let openAir = max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(skyRd), 0.0).rgb, vec3<f32>(0.0)) * (1.0 - gloom) * underFade;
+      let dM = dKm * 1000.0;
+      let eyeHigh = extra.e[13].w;
+      let thereHigh = eyeHigh + rd.y * dM + (1.0 - rd.y * rd.y) * dM * dM / (2.0 * 6371000.0);
+      let greyHaze = select(1.0 + 1.5 * gloom, 1.0, ${NUM.hazeGiven} > 0.5);
+      let Ta = exp(-dM * 0.00002 * greyHaze - hazeTau(eyeHigh * 0.001, thereHigh * 0.001, dKm));
+      let less = got.sky.a * (vec3<f32>(1.0) - rhoB) + (1.0 - got.sky.a) * (1.0 - Ta) * (vec3<f32>(1.0) - rhoA);
+      baseRgb = max(baseRgb - openAir * less * shaftOn, vec3<f32>(0.0));
+    }
+  }
+  let pic = vec4<f32>(baseRgb + sunFace(rd, dotWide) * sunThrough(max(got.sky.a - 0.025, 0.0) / 0.975) + moonFace(rd, extra.e[13].w, dotWide) * got.sky.a, got.sky.a);
+  return Out(held, applyRainAndFlash(pic, rd, extra.e[13].w, 60000.0, dotWide, false, rainLit), got.age);` : `return Out(held, vec4<f32>(got.sky.rgb + sunFace(rd, 2.0 * uni.u[1].w / extra.e[0].y) * got.sky.a, got.sky.a), got.age);`}
 }
 
 /**
@@ -343,7 +527,9 @@ fn kept(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
   let ndc = vec2<f32>(dot(was, uni.u[5].xyz) / (ahead * uni.u[5].w * uni.u[4].w), dot(was, uni.u[6].xyz) / (ahead * uni.u[4].w));
   let at = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
   let age = textureLoad(ageTex, clamp(vec2<i32>(at * size), vec2<i32>(0, 0), vec2<i32>(size) - 1), 0).r;
-  return Gathered(textureSampleLevel(historyTex, linClampSampler, at, 0.0), min(age, 2.0));
+  let eyeScale = select(1.0, ${NUM.eyeRatio}, ${NUM.eyeRatio} > 0.0);
+  let histK = textureSampleLevel(historyTex, linClampSampler, at, 0.0);
+  return Gathered(vec4<f32>(histK.rgb * eyeScale, histK.a), min(age, 2.0), 200.0);
 }
 
 /** What a dot begins with: its own ray, or of those round about it what was looked at (one that was left out is black). */
@@ -376,7 +562,7 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>) -> Gathered {
   let turn = vec2<i32>(extra.e[1].xy);
   let own = all((px & vec2<i32>(1, 1)) == turn);
   let tile = clamp(px / 2, vec2<i32>(0, 0), most);
-${hides ? `  let begun = Gathered(start(px, tile, most, turn, own), select(0.25, 1.0, own));
+${hides ? `  let begun = Gathered(start(px, tile, most, turn, own), select(0.25, 1.0, own), max(textureLoad(farTex, tile, 0).x, 0.05));
 ` : `  var fresh = textureLoad(currTex, tile, 0);
   if (!own) {
     fresh = textureSampleLevel(currTex, linClampSampler, clamp((vec2<f32>(px - turn) * 0.5 + 0.5) / extra.e[0].zw, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
@@ -425,23 +611,40 @@ ${hides ? `      // (What was not looked at counts for nothing.)
   if (any(at < vec2<f32>(0.0)) || any(at > size)) { return begun; }
   let moved = length(at - (vec2<f32>(px) + 0.5));
   // (What moves is worn by it: the faster, the sooner new rays have to take its place.)
-  var age = min(textureLoad(ageTex, clamp(vec2<i32>(at), vec2<i32>(0, 0), vec2<i32>(size) - 1), 0).r, min(extra.e[15].w, mix(8.0, 4.0, smoothstep(0.1, 1.0, moved))));
+  ${hides ? `let follow = ${NUM.lightFollow};
+  var age = min(textureLoad(ageTex, clamp(vec2<i32>(at), vec2<i32>(0, 0), vec2<i32>(size) - 1), 0).r, min(mix(extra.e[15].w, 2.0, follow), mix(8.0, 4.0, smoothstep(0.1, 1.0, moved))));` : "var age = min(textureLoad(ageTex, clamp(vec2<i32>(at), vec2<i32>(0, 0), vec2<i32>(size) - 1), 0).r, min(extra.e[15].w, mix(8.0, 4.0, smoothstep(0.1, 1.0, moved))));"}
 
   let mean = m1 / ${hides ? "many" : "9.0"};
   let spread = sqrt(max(vec3<f32>(0.0), m2 / ${hides ? "many" : "9.0"} - mean * mean));
   // What is far from all there is round about now cannot be right any more. (Standing still there is little to go wrong, and what is finer than the rays lie apart may stand out.)
   let room = mix(uni.u[6].w, 1.0, smoothstep(0.5, 6.0, moved));
   let past = before(at);
-  let old = rgbToYcocg(max(past.rgb, vec3<f32>(0.0)));
-  let kept = clamp(old, min(least.xyz, mean - spread * 1.5) - spread * room, max(greatest.xyz, mean + spread * 1.5) + spread * room);
+  let old = rgbToYcocg(max(past.rgb${hides ? ` * select(1.0, ${NUM.eyeRatio}, ${NUM.eyeRatio} > 0.0)` : ""}, vec3<f32>(0.0)));
+  ${hides ? `let loTile = min(least.xyz, mean - spread * 1.5) - spread * room;
+  let hiTile = max(greatest.xyz, mean + spread * 1.5) + spread * room;
+  var lo = loTile;
+  var hi = hiTile;
+  if (follow > 0.0) {
+    let yBegun = rgbToYcocg(begun.sky.rgb);
+    let rad = max(max(greatest.xyz - mean, mean - least.xyz), spread * 1.5) + spread * room;
+    lo = mix(loTile, yBegun - rad, follow);
+    hi = mix(hiTile, yBegun + rad, follow);
+  }
+  let kept = clamp(old, lo, hi);` : "let kept = clamp(old, min(least.xyz, mean - spread * 1.5) - spread * room, max(greatest.xyz, mean + spread * 1.5) + spread * room);"}
   let open = greatest.w - least.w;
   let through = clamp(past.a, max(least.w - open * room * 0.5, 0.0), min(greatest.w + open * room * 0.5, 1.0));
   let off = length(old - kept) / max(mean.x, 1e-3);
   age *= 1.0 - 0.75 * smoothstep(0.02, 0.25, off);
   let hist = vec4<f32>(ycocgToRgb(kept), through);
-  if (age < 0.5) { return Gathered(mix(hist, ${hides ? "begun.sky" : "fresh"}, select(0.5, 0.9, own)), select(0.25, 1.0, own)); }
+  ${hides ? `let followW = follow * 0.65;
+  if (age < 0.5) { return Gathered(mix(hist, begun.sky, select(mix(0.5, 0.9, follow), 0.9, own)), select(0.25, 1.0, own), far.x); }
+  if (!own) {
+    let outCol = select(hist, mix(hist, begun.sky, followW), follow > 0.0);
+    return Gathered(outCol, age * mix(1.0, 0.97, smoothstep(0.1, 1.0, moved)), far.x);
+  }
+  return Gathered(mix(hist, begun.sky, max(1.0 / (age + 1.0), followW)), age + 1.0, far.x);` : `if (age < 0.5) { return Gathered(mix(hist, fresh, select(0.5, 0.9, own)), select(0.25, 1.0, own)); }
   if (!own) { return Gathered(hist, age * mix(1.0, 0.97, smoothstep(0.1, 1.0, moved))); }
-  return Gathered(mix(hist, ${hides ? "begun.sky" : "fresh"}, 1.0 / (age + 1.0)), age + 1.0);
+  return Gathered(mix(hist, fresh, 1.0 / (age + 1.0)), age + 1.0);`}
 }
 `;
 

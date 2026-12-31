@@ -5,6 +5,7 @@ import * as THREE from "three/webgpu";
 import { clamp, dot, exp, float, max, renderGroup, smoothstep, uniform, vec2 } from "three/tsl";
 import { FACES_AT } from "../forms/solids.ts";
 import { STORM_SHAFTS } from "../weather/flashes.ts";
+import { NUM } from "./numbers.ts";
 
 /** First float index of lightning flash uniforms in `extra`: `extra.e[36..37]` (8 floats). */
 export const FLASH_AT = 144;
@@ -82,7 +83,7 @@ fn boltZig(u: f32, fSeed: f32) -> f32 {
   return (k1 * 420.0 + k2 * 210.0 + k3 * 95.0 + k4 * 45.0) * taper;
 }
 
-fn applyRainAndFlash(skyIn: vec4<f32>, rd: vec3<f32>, eyeHigh: f32, maxDist: f32, dotWide: f32, isScene: bool) -> vec4<f32> {
+fn applyRainAndFlash(skyIn: vec4<f32>, rd: vec3<f32>, eyeHigh: f32, maxDist: f32, dotWide: f32, isScene: bool, rainLit: f32) -> vec4<f32> {
   let stormCount = i32(extra.e[26].z);
   let falls = extra.e[35].y;
   let flashBright = extra.e[36].w;
@@ -170,9 +171,33 @@ fn applyRainAndFlash(skyIn: vec4<f32>, rd: vec3<f32>, eyeHigh: f32, maxDist: f32
       let sunBack = pow(clamp(dot(rd, uni.u[7].xyz), 0.0, 1.0), 6.0) * (1.0 - uni.u[15].z) * 0.22;
       let rainTrans = exp(-rainTau);
       let stormShare = stormTau / max(rainTau, 1.0e-5);
-      let stormCol = zenithGrey * 0.36 + horizGrey * (0.22 + sunBack) + vec3<f32>(0.65, 0.80, 1.15) * flashBright * min(stormFlash * 0.14, 0.45);
-      let steadyCol = mix(horizGrey * 0.72, zenithGrey * 0.58, 0.35);
-      let rainCol = mix(steadyCol, stormCol, stormShare);
+      let shaftOn = ${NUM.shafts};
+      let rainShade = mix(1.0, mix(0.26, 0.62, rainLit), shaftOn);
+      let sunBackShaded = sunBack * mix(1.0, rainLit * 0.35, shaftOn);
+      let stormCol = zenithGrey * 0.36 + horizGrey * (0.22 * rainShade + sunBackShaded) + vec3<f32>(0.65, 0.80, 1.15) * flashBright * min(stormFlash * 0.14, 0.45);
+      let steadyCol = mix(horizGrey * 0.72 * rainShade, zenithGrey * 0.58, 0.35);
+      var rainCol = mix(steadyCol, stormCol, stormShare);
+      if (rainLit > 0.001) {
+        let sunDirR = uni.u[7].xyz;
+        let cosR = dot(rd, sunDirR);
+        let gR = 0.8;
+        let g2R = gR * gR;
+        let hgR = (1.0 - g2R) / max(pow(max(1.0 + g2R - 2.0 * gR * cosR, 1e-4), 1.5), 1e-4);
+        let pRain = 0.5 * min(hgR, 5.0) + 0.5;
+        let eyeGainR = select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0);
+        let keyOverR = select(vec3<f32>(1.0), ${NUM.keyOver}, ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0);
+        // Physical solar transmittance at ~1 km rain altitude (Chapman airmass, matches transLutTex without extra bindings).
+        let sinSun = max(sunDirR.y, 0.0);
+        let airmass = 1.0 / (sinSun + 0.15 * pow(max(sinSun * 57.29578 + 3.885, 0.5), -1.253));
+        let tauR = vec3<f32>(5.802e-3, 13.558e-3, 33.1e-3) * (8.0 * exp(-1.0 / 8.0) * extra.e[7].x)
+          + vec3<f32>((3.996e-3 + 4.40e-3) * 1.2 * exp(-1.0 / 1.2) * extra.e[7].y + max(${NUM.haze}, 0.0) * 1.2 * exp(-1.0 / 1.2))
+          + vec3<f32>(0.650e-3, 1.881e-3, 0.085e-3) * (15.0 * extra.e[6].w);
+        let tSunRain = exp(-tauR * airmass) * smoothstep(-0.02, 0.02, sunDirR.y);
+        let sunMeanR = max(0.35, (uni.u[8].x + uni.u[8].y + uni.u[8].z) * 0.333333);
+        let sunTintR = mix(vec3<f32>(1.0, 0.995, 0.985), uni.u[8].xyz / sunMeanR, 0.45);
+        let sunHeldR = sunTintR * extra.e[7].z * 0.54 * extra.e[10].w * extra.e[33].w * (1.0 - uni.u[15].z) * keyOverR * eyeGainR;
+        rainCol += sunHeldR * tSunRain * rainLit * pRain * (0.14 / 12.5663706);
+      }
       rgb = rgb * rainTrans + rainCol * (1.0 - rainTrans);
       alpha = alpha * rainTrans;
     }

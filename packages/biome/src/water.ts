@@ -20,6 +20,7 @@ import {
   normalize,
   positionWorld,
   pow,
+  reflect,
   sin,
   smoothstep,
   texture,
@@ -78,6 +79,8 @@ export function createBiomeWater(opts: {
   sunAt?: (xz: Vec2) => Float;
   obstacleAt?: (xz: Vec2) => Float;
   inlandBasin?: boolean;
+  /** Optional sky color provider (e.g. `webgpu-clouds` sky) for wave-reflected fallback when planar reflection is off or at edges. */
+  sky?: { color(dir: Vec3, roughness?: number | Float): Vec3 };
 }): BiomeWater {
   const { grid, substrate, canopy, atmosphere, config, inlandBasin = false } = opts;
   const { nx, nz, x0, z0, cell, width } = grid;
@@ -226,7 +229,9 @@ export function createBiomeWater(opts: {
       .add(uShallow.mul(scatterGlow.add(swashRefract.mul(0.14))));
 
     // Planar reflection lookup distorted by wave normals, fading cleanly only in outermost 2% border.
-    const skyFallback = mix(uDeep.mul(0.85), uShadeTint.mul(0.68).add(uSunTint.mul(0.12)), fresnel.mul(0.75)).mul(skyVis);
+    const skyFallback = opts.sky
+      ? opts.sky.color(reflect(viewDir.negate(), nWater) as unknown as Vec3, 0.05).mul(skyVis)
+      : mix(uDeep.mul(0.85), uShadeTint.mul(0.68).add(uSunTint.mul(0.12)), fresnel.mul(0.75)).mul(skyVis);
     const clipR = uReflVP.mul(vec4(posW, 1));
     const ndcX = clipR.x.div(max(abs(clipR.w), float(1e-4)));
     const ndcY = clipR.y.div(max(abs(clipR.w), float(1e-4)));

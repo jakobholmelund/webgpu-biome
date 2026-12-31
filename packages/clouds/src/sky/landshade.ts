@@ -134,7 +134,7 @@ fn show(@builtin(global_invocation_id) id: vec3<u32>) {
 /** What it needs of the sky it belongs to. */
 interface Clouds { device: GPUDevice; heap: GPUTextureView; stormWay: GPUTextureView; shape: GPUTextureView; detail: GPUTextureView; weather: GPUTextureView; sampler: GPUSampler; textures: GPUTexture[]; buffers: GPUBuffer[]; timed(pass: string): object | undefined }
 /** The clouds and the sun of a frame. sky: the numbers the shaders have. blown: how far the wind has carried them. */
-interface Now { uni: Float32Array; extra: Float32Array; sun: readonly [number, number, number]; eye: readonly [number, number, number]; blown: readonly [number, number]; seed: number; cover: number }
+interface Now { uni: Float32Array; extra: Float32Array; sun: readonly [number, number, number]; eye: readonly [number, number, number]; blown: readonly [number, number]; seed: number; cover: number; keySwitched?: boolean }
 
 const modulo = (a: number, b: number) => ((a % b) + b) % b;
 
@@ -152,6 +152,7 @@ export function createLandShade() {
   let made: { make: GPUComputePipeline; show: GPUComputePipeline; groups: { make: GPUBindGroup; show: GPUBindGroup[] }; buffers: GPUBuffer[] } | null = null;
   let turn = 0, since = 0, flip = 0, last: [number, number] | null = null;
   let held: { ask: ArrayBuffer; middle: [number, number]; slope: [number, number]; seed: number } | null = null, on: [number, number] = [0, 0], cover = NaN;
+  let shownGpu: GPUTexture | null = null;
 
   const place = (at: Vec3) => at.xz.add(uSlide.xy).add(uSlide.zw.mul(float(PLANE_M).sub(at.y))) as unknown as THREE.Node<"vec2">;
   // (From the eye, which goes on evenly, where the map's middle goes in leaps of a dot; and yet never past the map's own edge.)
@@ -169,7 +170,8 @@ export function createLandShade() {
     start(renderer: THREE.WebGPURenderer, clouds: Clouds) {
       const { device } = clouds;
       renderer.initTexture(shown);
-      const own = (renderer.backend as unknown as { get(t: THREE.Texture): { texture: GPUTexture } }).get(shown).texture.createView();
+      shownGpu = (renderer.backend as unknown as { get(t: THREE.Texture): { texture: GPUTexture } }).get(shown).texture;
+      const own = shownGpu.createView();
       const image = (label: string) => { const t = device.createTexture({ label, size: [DOTS, DOTS], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING }); clouds.textures.push(t); return t.createView(); };
       const raw = image("clouds, shadow raw"), kept = [image("clouds, shadow 0"), image("clouds, shadow 1")];
       const buffers = [["sky", 256], ["more", EXTRA_LONG * 16], ["ask", 64]].map(([label, size]) => device.createBuffer({ label: `clouds, shadow ${label}`, size: size as number, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST }));
@@ -184,16 +186,40 @@ export function createLandShade() {
         show: [0, 1].map((i) => group(show, [ask, raw, kept[i], kept[1 - i], own, clouds.sampler])),
       } };
     },
+    /** Async startup with non-blocking compute pipeline compilation. */
+    async startAsync(renderer: THREE.WebGPURenderer, clouds: Clouds, cancelled?: () => boolean) {
+      const { device } = clouds;
+      const makePipe = async (label: string, code: string, entryPoint: string) => {
+        const desc = { label, layout: "auto" as const, compute: { module: device.createShaderModule({ label, code }), entryPoint } };
+        return device.createComputePipelineAsync ? await device.createComputePipelineAsync(desc) : device.createComputePipeline(desc);
+      };
+      const [make, show] = await Promise.all([makePipe("clouds, shadow", LAND_SHADE_WGSL, "make"), makePipe("clouds, shadow shown", LAND_SHADE_SHOW_WGSL, "show")]);
+      if (cancelled?.()) return;
+      renderer.initTexture(shown);
+      shownGpu = (renderer.backend as unknown as { get(t: THREE.Texture): { texture: GPUTexture } }).get(shown).texture;
+      const own = shownGpu.createView();
+      const image = (label: string) => { const t = device.createTexture({ label, size: [DOTS, DOTS], format: "rgba16float", usage: GPU_TEX.STORAGE_BINDING | GPU_TEX.TEXTURE_BINDING }); clouds.textures.push(t); return t.createView(); };
+      const raw = image("clouds, shadow raw"), kept = [image("clouds, shadow 0"), image("clouds, shadow 1")];
+      const buffers = [["sky", 256], ["more", EXTRA_LONG * 16], ["ask", 64]].map(([label, size]) => device.createBuffer({ label: `clouds, shadow ${label}`, size: size as number, usage: GPU_BUF.UNIFORM | GPU_BUF.COPY_DST }));
+      clouds.buffers.push(...buffers);
+      const group = (p: GPUComputePipeline, all: GPUBindingResource[]) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: all.map((resource, binding) => ({ binding, resource })) });
+      const [uni, extra, ask] = buffers.map((buffer) => ({ buffer }));
+      remake = (heap, stormWay) => group(make, [uni, extra, clouds.shape, clouds.detail, clouds.weather, clouds.sampler, ask, raw, heap, stormWay]);
+      made = { make, show, buffers, groups: {
+        make: remake(clouds.heap, clouds.stormWay),
+        show: [0, 1].map((i) => group(show, [ask, raw, kept[i], kept[1 - i], own, clouds.sampler])),
+      } };
+    },
     /** The shapes of the towers and storms have come (heaps.ts): from now on it reads those, and begins anew. */
     heaps(heap: GPUTextureView, stormWay: GPUTextureView) { if (made && remake) made.groups.make = remake(heap, stormWay); held = null; },
-    /** This frame's sixteenth, and where the map is read from now on. */
-    update(device: GPUDevice, enc: GPUCommandEncoder, timed: Clouds["timed"], now: Now) {
-      if (!made) return;
+    /** This frame's sixteenth, and where the map is read from now on. Returns true when `shown` was freshly updated. */
+    update(device: GPUDevice, enc: GPUCommandEncoder, timed: Clouds["timed"], now: Now): boolean {
+      if (!made) return false;
       const up = Math.max(now.sun[1], LOWEST), slope: [number, number] = [now.sun[0] / up, now.sun[2] / up];
       // (For the land that the eye sees: near the ground that is as high as the eye, but not for one that flies.)
       const t = clampRange((now.eye[1] - 600) / 1200, 0, 1), land = now.eye[1] * (1 - t * t * (3 - 2 * t));
       const under = [0, 1].map((i) => now.eye[i * 2] + now.blown[i] + slope[i] * (PLANE_M - land)), middle = under.map((m) => Math.round(m / FAR_M) * FAR_M) as [number, number];
-      const leapt = !held || held.seed !== now.seed || Math.abs(now.cover - cover) > 0.05 || Math.hypot(slope[0] - held.slope[0], slope[1] - held.slope[1]) > 0.15 || Math.hypot(middle[0] - held.middle[0], middle[1] - held.middle[1]) > 1500;
+      const leapt = Boolean(now.keySwitched) || !held || held.seed !== now.seed || Math.abs(now.cover - cover) > 0.05 || Math.hypot(slope[0] - held.slope[0], slope[1] - held.slope[1]) > 0.15 || Math.hypot(middle[0] - held.middle[0], middle[1] - held.middle[1]) > 1500;
       cover = now.cover;
       if (leapt) turn = 0;
       if (turn === 0) {
@@ -212,18 +238,30 @@ export function createLandShade() {
       const pass = (name: string, pipe: GPUComputePipeline, group: GPUBindGroup, high: number) => { const p = enc.beginComputePass(timed(name)); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(DOTS / 8, high / 8, 1); p.end(); };
       pass("shadow", made.make, made.groups.make, leapt ? DOTS : rows);
       since++;
+      let refreshed = false;
       if (leapt || turn === TURNS - 1) {
         pass("shadow, shown", made.show, made.groups.show[flip], DOTS);
         flip = 1 - flip;
         last = on = held!.middle;
         since = 0;
         turn = 0;
+        refreshed = true;
       } else turn++;
       uSlide.value.set(now.blown[0] - on[0], now.blown[1] - on[1], slope[0], slope[1]);
       uPhase.value.set(modulo(on[0], DOTS * NEAR_M), modulo(on[1], DOTS * NEAR_M), modulo(on[0], DOTS * FAR_M), modulo(on[1], DOTS * FAR_M));
       uHow.value.set(Math.min(since / TURNS, 1), 1, under[0] - on[0], under[1] - on[1]);
+      return refreshed;
+    },
+    /** Raw shadow texture and mapping parameters for crepuscular shafts. */
+    params() {
+      return {
+        gpuTex: shownGpu,
+        slide: [uSlide.value.x, uSlide.value.y, uSlide.value.z, uSlide.value.w] as const,
+        phase: [uPhase.value.x, uPhase.value.y, uPhase.value.z, uPhase.value.w] as const,
+        how: [uHow.value.x, uHow.value.y, uHow.value.z, uHow.value.w] as const,
+      };
     },
     /** Full sun from now on. `keep`: something may still be drawn with the map. */
-    dispose(keep: boolean) { made = null; uHow.value.y = 0; if (!keep) shown.dispose(); },
+    dispose(keep: boolean) { made = null; shownGpu = null; uHow.value.y = 0; if (!keep) shown.dispose(); },
   };
 }

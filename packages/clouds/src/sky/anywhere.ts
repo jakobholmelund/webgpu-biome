@@ -8,7 +8,8 @@ import { DOMES_ANYWHERE } from "../forms/domes.ts";
 import { STORM_SPAN_WGSL } from "../forms/solids.ts";
 import type { CloudForm } from "../forms/form.ts";
 import { EXTRA_LONG, ICE, KIND_WGSL, MIDDLE } from "../forms/kind.ts";
-import { SUN_THROUGH_WGSL, rayHeadWgsl } from "./march.ts";
+import { SHAFTS_UPSAMPLE_WGSL, SUN_THROUGH_WGSL, rayHeadWgsl } from "./march.ts";
+import { HAZE_TAU_WGSL, NUM } from "./numbers.ts";
 import { RAIN_AND_FLASH_WGSL } from "./rain.ts";
 
 const VIEW_WGSL = /* wgsl */ `
@@ -91,10 +92,11 @@ fn standsAt(px: vec2<i32>) -> f32 {
   return far;
 }
 
-/** The air's own light in a direction. (From the ground nothing is seen of it below the horizon.) */
+/** The air's own light in a direction. (From the ground nothing is seen of it below the horizon; matches dusk/night rolloff in march.ts and background.ts.) */
 fn airLight(rd: vec3<f32>) -> vec3<f32> {
   let d = normalize(vec3<f32>(rd.x, mix(max(rd.y, 0.004), rd.y, view.gone.w), rd.z));
-  return max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(d), 0.0).rgb, vec3<f32>(0.0));
+  let underFade = mix(1.0, mix(0.06, 1.0, exp(min(rd.y, 0.0) * 24.0)), max(${NUM.duskW}, ${NUM.moonShare}) * (1.0 - view.gone.w));
+  return max(textureSampleLevel(skyViewLutTex, skyViewSampler, skyViewUV(d), 0.0).rgb, vec3<f32>(0.0)) * underFade;
 }
 `;
 
@@ -136,14 +138,19 @@ fn clear(eyeHigh: f32, far: f32, high: f32) -> vec3<f32> {
 }
 `;
 
+function replaceExact(src: string, target: string, replacement: string): string {
+  if (!src.includes(target)) throw new Error(`webgpu-clouds: anywhere shader anchor missing: ${target}`);
+  return src.replace(target, replacement);
+}
+
 const anywhereWgsl = (form: CloudForm, samples: number) => /* wgsl */ `${rayHeadWgsl(form)}
 @group(0) @binding(13) var groundViewTex: texture_2d<f32>;
 ${depthWgsl(14, samples)}
-${viewWgsl(form)}${HAZE_WGSL.replace("HAZE", form.haze)}${TRIANGLE_WGSL}
+${viewWgsl(form)}${replaceExact(HAZE_WGSL, "HAZE", form.haze)}${TRIANGLE_WGSL}
 
 /**
  * light: the clouds' own, and how much comes through them. far: how many km off what is seen there is; what it is, a cloud (1), the ice or
- * open sky (0), or something in the scene (-1); and how many km off the first cloud begins: at least so far, where there is none.
+ * open sky (0), or something in the scene (-1); how many km off the first cloud begins; and w: min(sceneLim, far.x) in km for shafts dA.
  */
 struct Found { @location(0) light: vec4<f32>, @location(1) far: vec4<f32>, };
 
@@ -156,7 +163,8 @@ fn fsMain(@builtin(position) pos: vec4<f32>) -> Found {
   let rd = normalize(wayAt(fullPix));
   let eyeHigh = extra.e[13].w;
   let cut = cutOf(eyeHigh, rd);
-  var lim = standsAt(px);
+  let sceneLim = standsAt(px);
+  var lim = sceneLim;
   if (lim <= entryOf(eyeHigh, rd, cut.start)) { lim = FAR; }
 
   let sunDir = uni.u[7].xyz;
@@ -204,7 +212,9 @@ ${form.walk}
     + transmittance * horizVis * min(1.6 * ${form.grey}, 1.0) * smoothstep(0.2, 0.14, ${KIND_WGSL.level}) * sunk(eyeHigh) * aloft * select(0.0, 1.0, cut.ground >= FAR);
   if (${form.grey} > 0.0 && leaks > 0.01) { front = min(front, cut.start); }
   var effTrans = mix(1.0, transmittance, horizVis) - shutOff - leaks;
-  let aerial = clear(eyeHigh, avgDist, eyeHigh + rd.y * avgDist + (1.0 - rd.y * rd.y) * avgDist * avgDist / (2.0 * R_EARTH)) * exp(-avgDist * 0.00003 * ${form.grey} * (1.0 - aloft));
+  let thereHigh = eyeHigh + rd.y * avgDist + (1.0 - rd.y * rd.y) * avgDist * avgDist / (2.0 * R_EARTH);
+  let greyHaze = select(exp(-avgDist * 0.00003 * ${form.grey} * (1.0 - aloft)), 1.0, ${NUM.hazeGiven} > 0.5);
+  let aerial = clear(eyeHigh, avgDist, thereHigh) * greyHaze * exp(-hazeTau(eyeHigh * 0.001, thereHigh * 0.001, avgDist * 0.001));
   // The air's light before the cloud: of all there is that way, up to the open sky or to the land, the share that has come so far.
   var share = vec3<f32>(1.0) - aerial;
   if (cut.ground < FAR && aloft > 0.0) { share = mix(share, min(vec3<f32>(1.0), share / max(vec3<f32>(1.0) - clear(eyeHigh, cut.ground, 0.0), vec3<f32>(1e-4))), aloft); }
@@ -222,7 +232,8 @@ ${form.veil}
   if (cirrusTrans < 0.999) { front = min(front, select(FAR, iceFar, iceFar > 0.0)); }
   if (midSeen > 0.001) { front = min(front, midFar); }
   front = min(front, lim);
-  return Found(vec4<f32>(max(cloudLit * cirrusTrans + cirrusHdr, vec3<f32>(0.0)), effTrans * cirrusTrans), vec4<f32>(far, min(front * 0.001, 1000.0), 1.0));
+  let shaftFarKm = clamp(select(far.x, min(sceneLim * 0.001, far.x), sceneLim < FAR), 0.01, 1000.0);
+  return Found(vec4<f32>(max(cloudLit * cirrusTrans + cirrusHdr, vec3<f32>(0.0)), effTrans * cirrusTrans), vec4<f32>(far, min(front * 0.001, 1000.0), shaftFarKm));
 }
 `;
 
@@ -243,7 +254,9 @@ struct ExtraUniforms { e: array<vec4<f32>, ${EXTRA_LONG}>, };
 @group(0) @binding(7) var ageTex: texture_2d<f32>;
 ${depthWgsl(8, samples)}
 @group(0) @binding(9) var skyViewSampler: sampler;
-${SKY_UV_WGSL}${RAIN_AND_FLASH_WGSL}${STORM_SPAN_WGSL}${viewWgsl(form)}${TRIANGLE_WGSL}
+@group(0) @binding(10) var shaftATex: texture_2d<f32>;
+@group(0) @binding(11) var shaftBTex: texture_2d<f32>;
+${SKY_UV_WGSL}${HAZE_TAU_WGSL}${SHAFTS_UPSAMPLE_WGSL}${RAIN_AND_FLASH_WGSL}${STORM_SPAN_WGSL}${viewWgsl(form)}${TRIANGLE_WGSL}
 fn rgbToYcocg(c: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
 }
@@ -254,7 +267,17 @@ fn ycocgToRgb(yc: vec3<f32>) -> vec3<f32> {
 
 /** history: what the next frame builds on. picture: what is seen, with 1 for what comes through where the scene stands before all clouds. age: of how many rays of its own a dot is made, and how many km off they ended. */
 struct Out { @location(0) history: vec4<f32>, @location(1) picture: vec4<f32>, @location(2) age: vec2<f32>, };
-struct Gathered { sky: vec4<f32>, age: f32, front: f32 };
+struct Gathered { sky: vec4<f32>, age: f32, front: f32, far: f32 };
+
+fn gDense(a: f32, b: f32) -> f32 {
+  if (abs(a - b) < 0.05) { return exp(-(a + b) / 16.0); }
+  return 8.0 * (exp(-a / 8.0) - exp(-b / 8.0)) / (b - a);
+}
+fn gClear(eyeHigh: f32, farM: f32, highM: f32, aloft: f32) -> vec3<f32> {
+  let there = max(highM, 0.0) * 0.001;
+  let much = farM * 0.00002 * gDense(eyeHigh * 0.001, there) / max(gDense(0.0, there), 1e-4);
+  return exp(-much * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.93, 2.19), aloft));
+}
 
 @fragment
 fn fsMain(@builtin(position) pos: vec4<f32>) -> Out {
@@ -269,17 +292,38 @@ fn fsMain(@builtin(position) pos: vec4<f32>) -> Out {
   var lim = standsAt(px);
   if (lim <= entry) { lim = FAR; }
   let got = gathered(px, rd, lim, entry);
+  // In anywhere mode the cloud picture holds clouds only (sky behind is in background.ts, scene haze in over.ts):
+  // apply shafts to the clouds' own aerial in-scattering share post-history using smooth 3x3 distance got.far.
+  var cloudOut = got.sky;
+  let shaftOn = ${NUM.shafts};
+  var rainLit = 0.0;
+  if (shaftOn > 0.0 && ${KIND_WGSL.gloom} < 0.999) {
+    let scrUv = pos.xy / extra.e[0].xy;
+    let shaftB = textureSampleLevel(shaftBTex, linClampSampler, scrUv, 0.0);
+    let rhoB = shaftB.rgb;
+    rainLit = shaftB.a * shaftOn;
+    let dKm = smoothFarKm(scrUv, max(got.far, 0.05));
+    let rhoA = sampleRhoA(scrUv, dKm, rhoB);
+    let openAir = airLight(rd) * (1.0 - ${KIND_WGSL.gloom});
+    let dM = dKm * 1000.0;
+    let thereHigh = eyeHigh + rd.y * dM + (1.0 - rd.y * rd.y) * dM * dM / (2.0 * 6371000.0);
+    let greyHaze = select(exp(-dM * 0.00003 * ${KIND_WGSL.gloom} * (1.0 - view.gone.w)), 1.0, ${NUM.hazeGiven} > 0.5);
+    let Ta = gClear(eyeHigh, dM, thereHigh, view.gone.w) * greyHaze * exp(-hazeTau(eyeHigh * 0.001, thereHigh * 0.001, dKm));
+    let less = (1.0 - cloudOut.a) * (vec3<f32>(1.0) - Ta) * (vec3<f32>(1.0) - rhoA);
+    cloudOut = vec4<f32>(max(cloudOut.rgb - openAir * less * shaftOn, vec3<f32>(0.0)), cloudOut.a);
+  }
   // (Along an edge every sample of the scene's says for itself whether it stands before the clouds.)
   var seen = vec4<f32>(0.0);
   for (var i = 0; i < SAMPLES; i++) {
     let there = reach(textureLoad(depthTex, px, i), long);
-    let baseSample = select(got.sky, vec4<f32>(0.0, 0.0, 0.0, 1.0), there <= max(entry, got.front));
-    seen += applyRainAndFlash(baseSample, rd, eyeHigh, min(there, cut.ground), dotWide, there < FAR);
+    let baseSample = select(cloudOut, vec4<f32>(0.0, 0.0, 0.0, 1.0), there <= max(entry, got.front));
+    seen += applyRainAndFlash(baseSample, rd, eyeHigh, min(there, cut.ground), dotWide, there < FAR, rainLit);
   }
   let grain = fract(52.9829189 * fract(dot(pos.xy + 5.588238 * f32(u32(extra.e[1].z) % 64u), vec2<f32>(0.06711056, 0.00583715))));
   let held = vec4<f32>(half(got.sky.r, grain), half(got.sky.g, grain), half(got.sky.b, grain), half(got.sky.a, grain));
   // (A ray ends where 0.025 of what is behind still comes through: that is as good as nothing, but not of the sun's face.)
-  if (length(rd - uni.u[7].xyz) < 0.0065) { seen.a = sunThrough(max(seen.a / f32(SAMPLES) - 0.025, 0.0) / 0.975) * f32(SAMPLES); }
+  let ts = select(uni.u[7].xyz, ${NUM.trueSun}, dot(${NUM.trueSun}, ${NUM.trueSun}) > 0.25);
+  if (length(rd - ts) < 0.0065) { seen.a = sunThrough(max(seen.a / f32(SAMPLES) - 0.025, 0.0) / 0.975) * f32(SAMPLES); }
   return Out(held, seen / f32(SAMPLES), vec2<f32>(got.age, min(lim * 0.001, 1000.0)));
 }
 
@@ -371,10 +415,10 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>, lim: f32, entry: f32) -> Gathered {
     }
   }
   // Nothing round about has a cloud as near as this stands: then there is none before it.
-  if (lim <= front) { return Gathered(vec4<f32>(0.0, 0.0, 0.0, 1.0), 1.0, front); }
+  if (lim <= front) { return Gathered(vec4<f32>(0.0, 0.0, 0.0, 1.0), 1.0, front, far.x); }
   var fresh = likest;
   if (own) { fresh = textureLoad(currTex, tile, 0); } else if (weight > 0.0) { fresh = sum / weight; }
-  let begun = Gathered(fresh, select(0.25, 1.0, own), front);
+  let begun = Gathered(fresh, select(0.25, 1.0, own), front, far.x);
   if (uni.u[3].w > 0.5) { return begun; }
 
   // Where that was a frame ago: the eye has gone on, and the wind has carried the cloud (and the ice above it farther).
@@ -412,7 +456,10 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>, lim: f32, entry: f32) -> Gathered {
   if (kin < 0.05) { return begun; }
   var past = held / kin;
   if (kin > 0.999) { past = max(before(at), vec4<f32>(0.0)); }
-  var age = min(aged, min(extra.e[15].w, mix(8.0, 4.0, smoothstep(0.1, 1.0, moved))));
+  let eyeScale = select(1.0, ${NUM.eyeRatio}, ${NUM.eyeRatio} > 0.0);
+  past = vec4<f32>(past.rgb * eyeScale, past.a);
+  let follow = ${NUM.lightFollow};
+  var age = min(aged, min(mix(extra.e[15].w, 2.0, follow), mix(8.0, 4.0, smoothstep(0.1, 1.0, moved))));
 
   var hist = past;
   if (count > 0.0) {
@@ -421,16 +468,30 @@ fn gathered(px: vec2<i32>, rd: vec3<f32>, lim: f32, entry: f32) -> Gathered {
     let spread = sqrt(max(vec3<f32>(0.0), m2 / count - mean * mean));
     let room = mix(uni.u[6].w, 1.0, smoothstep(0.5, 6.0, moved)) + select(0.0, 1.0, count < 4.0);
     let old = rgbToYcocg(past.rgb + air * past.a);
-    let kept = clamp(old, min(least.xyz, mean - spread * 1.5) - spread * room, max(greatest.xyz, mean + spread * 1.5) + spread * room);
+    let loTile = min(least.xyz, mean - spread * 1.5) - spread * room;
+    let hiTile = max(greatest.xyz, mean + spread * 1.5) + spread * room;
+    var lo = loTile;
+    var hi = hiTile;
+    if (follow > 0.0) {
+      let yFresh = rgbToYcocg(fresh.rgb + air * fresh.a);
+      let rad = max(max(greatest.xyz - mean, mean - least.xyz), spread * 1.5) + spread * room;
+      lo = mix(loTile, yFresh - rad, follow);
+      hi = mix(hiTile, yFresh + rad, follow);
+    }
+    let kept = clamp(old, lo, hi);
     let open = greatest.w - least.w;
     let comes = clamp(past.a, max(least.w - open * room * 0.5, 0.0), min(greatest.w + open * room * 0.5, 1.0));
     let off = length(old - kept) / max(mean.x, 1e-3);
     age *= 1.0 - 0.75 * smoothstep(0.02, 0.25, off);
     hist = vec4<f32>(max(ycocgToRgb(kept) - air * comes, vec3<f32>(0.0)), comes);
   }
-  if (age < 0.5) { return Gathered(mix(hist, fresh, select(0.5, 0.9, own)), select(0.25, 1.0, own), front); }
-  if (!own) { return Gathered(hist, age * mix(1.0, 0.97, smoothstep(0.1, 1.0, moved)), front); }
-  return Gathered(mix(hist, fresh, 1.0 / (age + 1.0)), age + 1.0, front);
+  let followW = follow * 0.65;
+  if (age < 0.5) { return Gathered(mix(hist, fresh, select(mix(0.5, 0.9, follow), 0.9, own)), select(0.25, 1.0, own), front, far.x); }
+  if (!own) {
+    let outCol = select(hist, mix(hist, fresh, followW), follow > 0.0);
+    return Gathered(outCol, age * mix(1.0, 0.97, smoothstep(0.1, 1.0, moved)), front, far.x);
+  }
+  return Gathered(mix(hist, fresh, max(1.0 / (age + 1.0), followW)), age + 1.0, front, far.x);
 }
 fn dot2(a: vec2<f32>, b: vec2<f32>) -> f32 { return a.x * b.x + a.y * b.y; }
 `;

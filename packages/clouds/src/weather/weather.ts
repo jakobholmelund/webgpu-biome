@@ -3,6 +3,7 @@
 
 import { type CloudKind, type IceSheet, type MiddleSheet, greyNumbers } from "../forms/kind.ts";
 import { type StormPlace, MOST_STORMS } from "../forms/solids.ts";
+import { says } from "../says.ts";
 import { rainAt as sampleRainAt } from "./flashes.ts";
 import { between, resting, sameStorm } from "./mix.ts";
 import { type WeatherName, WEATHERS } from "./named.ts";
@@ -95,7 +96,10 @@ const same = (a: unknown, b: unknown): boolean =>
 
 /** What a name, or a change of one, comes to: a copy of its own, looked through once. */
 export function weatherOf(next: NextWeather, before: CloudWeather = WEATHERS.fair): CloudWeather {
-  const named = (name: string): CloudWeather => (Object.hasOwn(WEATHERS, name) ? WEATHERS[name as WeatherName] : wrong(`there is no weather "${name}". There are: ${Object.keys(WEATHERS).join(", ")}.`));
+  const named = (name: string): CloudWeather => {
+    if (Object.hasOwn(WEATHERS, name)) return WEATHERS[name as WeatherName];
+    throw says.weather(name, Object.keys(WEATHERS));
+  };
   if (typeof next === "string") return named(next);
   if (!isRecord(next)) wrong(`a weather is a name or an object, not ${String(next)}.`);
   const { like, ...more } = next, all = laid((like === undefined ? before : named(like)) as unknown as Record<string, unknown>, more, "") as unknown as CloudWeather;

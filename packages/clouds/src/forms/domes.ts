@@ -1,6 +1,7 @@
 // Fair-weather clouds with a flat base and a round top, large and small, that change slowly.
 
 import { SUN_SHARE_WGSL } from "../air/constants.ts";
+import { NUM } from "../sky/numbers.ts";
 import { type CloudForm, DOMES_LEAN, MOST_LEAN } from "./form.ts";
 import { BASE, DEEP, ICE, KIND_WGSL, MIDDLE, ROWS, SWELLS } from "./kind.ts";
 import { HASH_2D_WGSL } from "./noise.ts";
@@ -362,7 +363,7 @@ fn airUnder(open: vec3<f32>, zenith: vec3<f32>, sunHere: vec3<f32>, eyeHigh: f32
   let tone = mix(1.45, 0.7, smoothstep(0.25, 0.72, thick));
   let shut = ${KIND_WGSL.shut};
   let isNight = uni.u[15].x;
-  let down = (sunHere * ${SUN_SHARE_WGSL} * extra.e[10].w * ${ICE}.w * (1.0 - uni.u[15].z) * max(uni.u[7].y, 0.0) / PI + zenith * uni.u[9].w / 1.16) * (1.0 - shut) / (1.0 - extra.e[10].xyz * shut);
+  let down = (sunHere * ${SUN_SHARE_WGSL} * extra.e[10].w * ${ICE}.w * (1.0 - uni.u[15].z) * select(vec3<f32>(1.0), ${NUM.keyOver}, ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0) * select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0) * max(uni.u[7].y, 0.0) / PI + zenith * uni.u[9].w / 1.16) * (1.0 - shut) / (1.0 - extra.e[10].xyz * shut);
   return mix(open, greyed(down) * tone * mix(0.62, 0.42, ${KIND_WGSL.falls}), ${KIND_WGSL.gloom}${raised ? ` * sunk(eyeHigh)` : ""});
 }
 `;
@@ -386,18 +387,42 @@ const CLOSE_WGSL = /* wgsl */ `
  * heading, and how far the eye, with the air that has gone by, is from the map's middle; [19]: how wide and high it is, by half, its middle, and how far to go by it.
  */
 const FAR_WAY_WGSL = /* wgsl */ `
+fn farWayLow(xz: vec2<f32>, tall: f32, aheadM: f32) -> vec2<f32> {
+  if (${NUM.lowWayOn} <= 0.5) { return vec2<f32>(0.0); }
+  let heading = ${NUM.lowHeading};
+  let at = xz + ${NUM.lowOffset};
+  let reach = ${NUM.lowReach};
+  let a = dot(at, vec2<f32>(-heading.y, heading.x));
+  let s = dot(at, heading);
+  let alt = tall + dot(xz, xz) / (2.0 * R_EARTH);
+  let h0 = alt - s * ${NUM.lowSunTan} - (s * s) / (2.0 * R_EARTH);
+  let sSample = s + aheadM * max(length(${NUM.lowSun}.xz), 0.1);
+  let u = a / reach * 0.5 + 0.5;
+  let v = (h0 - ${NUM.lowRowMin}) / max(${NUM.lowRowSpan}, 1.0);
+  let w = sSample / reach * 0.5 + 0.5;
+  let edge = max(max(abs(u * 2.0 - 1.0), abs(v * 2.0 - 1.0)), abs(w * 2.0 - 1.0));
+  if (edge >= 1.0) { return vec2<f32>(0.0); }
+  return textureSampleLevel(lowWayTex, linClampSampler, vec3<f32>(u, v, w), 0.0).rg * (1.0 - smoothstep(0.9, 0.99, edge));
+}
 fn farWay(xz: vec2<f32>, tall: f32) -> vec2<f32> {
-  if (extra.e[19].w <= 0.0) { return vec2<f32>(0.0); }
-  let sun = extra.e[17];
-  let heading = extra.e[18].xy;
-  let at = xz + extra.e[18].zw;
-  let along = dot(at, heading);
-  let place = vec2<f32>(dot(at, vec2<f32>(-heading.y, heading.x)) / extra.e[19].x, (tall * length(sun.xz) - along * sun.y - extra.e[19].z) / extra.e[19].y);
-  let out = at + sun.xz * sun.w;
-  let high = (tall + sun.y * sun.w + dot(out, out) / (2.0 * R_EARTH) - ${BASE}) / ${DEEP};
-  let way = textureSampleLevel(sunWayTex, linClampSampler, vec3<f32>(place * 0.5 + 0.5, high), 0.0).rg * clamp((1.0 - high) * ${WAY_SLICES}.0, 0.0, 1.0);
-  let edge = max(abs(place.x), abs(place.y));
-  return way * extra.e[19].w * (1.0 - smoothstep(0.9, 0.99, edge));
+  let lowMix = ${NUM.lowWayMix};
+  var highWay = vec2<f32>(0.0);
+  if (extra.e[19].w > 0.0 && lowMix < 1.0) {
+    let sun = extra.e[17];
+    let heading = extra.e[18].xy;
+    let at = xz + extra.e[18].zw;
+    let along = dot(at, heading);
+    let place = vec2<f32>(dot(at, vec2<f32>(-heading.y, heading.x)) / extra.e[19].x, (tall * length(sun.xz) - along * sun.y - extra.e[19].z) / extra.e[19].y);
+    let out = at + sun.xz * sun.w;
+    let high = (tall + sun.y * sun.w + dot(out, out) / (2.0 * R_EARTH) - ${BASE}) / ${DEEP};
+    let way = textureSampleLevel(sunWayTex, linClampSampler, vec3<f32>(place * 0.5 + 0.5, high), 0.0).rg * clamp((1.0 - high) * ${WAY_SLICES}.0, 0.0, 1.0);
+    let edge = max(abs(place.x), abs(place.y));
+    highWay = way * extra.e[19].w * (1.0 - smoothstep(0.9, 0.99, edge));
+  }
+  if (lowMix > 0.0) {
+    return mix(highWay, farWayLow(xz, tall, extra.e[17].w), lowMix);
+  }
+  return highWay;
 }`;
 
 const RAISED_WGSL = /* wgsl */ `
@@ -575,7 +600,7 @@ fn domeShade(p: vec3<f32>, sunDir: vec3<f32>) -> f32 {${raised ? "\n  outside = 
     deep = domeDepth(high, here);
     way += 1875.0 * smoothstep(-500.0, 1400.0, deep) * domeThere(here) * smoothstep(-100.0, 200.0, high);
     // (Through a deep one, or a thick sheet, there is more of it still.)
-    if (${KIND_WGSL.far} > 0.0 && deep > 0.0) { way += ${KIND_WGSL.far} * max((min(domeTop(here.x, here.y), ${KIND_WGSL.lid}) - high) / max(sunDir.y, 0.1) - 2555.0, 0.0) * domeThere(here); }
+    if (${KIND_WGSL.far} > 0.0 && deep > 0.0 && ${NUM.lowWayMix} < 1.0) { way += (1.0 - ${NUM.lowWayMix}) * ${KIND_WGSL.far} * max((min(domeTop(here.x, here.y), ${KIND_WGSL.lid}) - high) / max(sunDir.y, 0.1) - 2555.0, 0.0) * domeThere(here); }
   }
   // (Where this cloud has ended by then, all of it is other clouds.)
   others = mix(far.x, far.y, smoothstep(-200.0, 0.0, deep));
@@ -601,16 +626,33 @@ fn cloudExact(pos: vec3<f32>, high: f32) -> f32 {
 `;
 
 /** The lights that come to the clouds, before the walk: all but how the sky's own is read. */
-const lightsWgsl = (skyLight: string) => /* wgsl */ `    let sunLeft = 1.0 - uni.u[15].z;
+const lightsWgsl = (skyLight: string, skyLut: string) => /* wgsl */ `    let sunLeft = 1.0 - uni.u[15].z;
+    let duskW = ${NUM.duskW};
+    let eyeGain = select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0);
+    let keyOver = select(vec3<f32>(1.0), ${NUM.keyOver}, duskW > 0.0 || ${NUM.moonShare} > 0.0);
     // (The sun as it is at the clouds' own height: a low one is far less red there than at sea.)
     let tSunHere = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + 2.4, sunDir.y), 0.0).rgb;
-    let sunHeld = solarSpectrum * sunIllum * sunLeft * ${SUN_SHARE_WGSL} * extra.e[10].w * ${ICE}.w;
+    let sunHeld = solarSpectrum * sunIllum * sunLeft * ${SUN_SHARE_WGSL} * extra.e[10].w * ${ICE}.w * keyOver * eyeGain;
     let sunIn = sunHeld * tSunHere / (4.0 * PI);
-${skyLight}    skyMean *= uni.u[9].w / 1.16;
+${skyLight}    if (duskW > 0.0) {
+      let sunAz = atan2(sunDir.x, sunDir.z);
+      var sky9 = vec3<f32>(0.0);
+      for (var i = 0; i < 6; i++) {
+        let a = sunAz + f32(i) * 1.04719755;
+        sky9 += textureSampleLevel(${skyLut}, skyViewSampler, skyViewUV(vec3<f32>(0.97742 * sin(a), 0.21132, 0.97742 * cos(a))), 0.0).rgb * (1.0 / 12.0);
+      }
+      for (var i = 0; i < 3; i++) {
+        let a = sunAz + (f32(i) * 2.0943951 + 0.52359878);
+        sky9 += textureSampleLevel(${skyLut}, skyViewSampler, skyViewUV(vec3<f32>(0.61482 * sin(a), 0.78868, 0.61482 * cos(a))), 0.0).rgb * (1.0 / 6.0);
+      }
+      skyMean = mix(skyMean, sky9, duskW);
+    }
+    let skyFactor = mix(1.24, 0.82, duskW);
+    skyMean *= uni.u[9].w / 1.16;
     // The land under them: lit by what comes down between the clouds, and by what they throw back to it.
     let shut = ${KIND_WGSL.shut};
     let comes = (sunHeld * tSunGround * max(sunDir.y, 0.0) / PI + skyMean) * (1.0 - shut) / (1.0 - extra.e[10].xyz * shut);
-    let landMean = extra.e[10].xyz * comes;
+    let landMean = extra.e[10].xyz * comes + ${NUM.townGlow} * eyeGain;
 `;
 
 /** The same places' sky, from the table that is made for the eye's height. */
@@ -623,7 +665,7 @@ const SKY_LIGHT_WGSL = /* wgsl */ `    // The sky from above, all of it: overhea
 `;
 
 /** How bright a point of the cloud is: `rad`. faces: how far its skin is turned to the sun, as a factor. (The ground's views were fitted without: seen from there, what is lit by a low sun does face it.) */
-const litWgsl = (faces = "") => /* wgsl */ `        // Light that has been thrown about many times soaks through a cloud as warmth does through a wall: how much of it is at a point is
+const litWgsl = (raised: boolean, faces = "") => /* wgsl */ `        // Light that has been thrown about many times soaks through a cloud as warmth does through a wall: how much of it is at a point is
         // how much cloud lies on the way to the side it can leave by, against how much there is on both sides. Three lights soak in: the
         // sun's, the sky's from above and the land's from below. The numbers are fitted to lab/reference.ts (fifteen views at once; two
         // more, never shown to the fit, came out as near).
@@ -656,13 +698,24 @@ const litWgsl = (faces = "") => /* wgsl */ `        // Light that has been throw
         let both = up + down + 2.0 * LEAVES;
         // (Of a tower it is known how open each place is: less light finds its way out of a fold between two heads, and less into it.)
         let folded = select(1.0, mix(0.42, 1.3, smoothstep(0.1, 0.78, opened)) * mix(0.78, 1.17, smoothstep(0.1, 0.9, mix(folds, c.lumps, 0.35))), ${STORMS} + ${KIND_WGSL.towers} > 0.0 && heaped > 0);
-        let rad = sunIn * exp(-others * OTHERS) * (first + soaked * holds * folded * relief)
-          + skyMean * folded * mix(1.0, leaves, 0.6 * smoothstep(6000.0, 3000.0, high)) * 1.24 * (down + LEAVES) / both
+        var sunLocal = sunIn;
+        if (duskW > 0.0) { sunLocal = sunHeld * sunAtPlace(${raised ? "p" : "vec3<f32>(p.x, p.y - R_EARTH, p.z)"}, 2.4, duskW) / (4.0 * PI); }
+        let rad = sunLocal * exp(-others * OTHERS) * (first + soaked * holds * folded * relief)
+          + skyMean * folded * mix(1.0, leaves, 0.6 * smoothstep(6000.0, 3000.0, high)) * skyFactor * (down + LEAVES) / both
           + landMean * leaves * 1.1 * (up + LEAVES) / both * mix(0.6, 1.0, smoothstep(0.1, 0.85, folds)) * under;
 `;
 
+function replaceExact(src: string, target: string, replacement: string): string {
+  if (!src.includes(target)) throw new Error(`webgpu-clouds: shader anchor missing: ${target}`);
+  return src.replace(target, replacement);
+}
+
 /** For an eye among them: with how far the skin is turned to the sun. */
-const facedWgsl = litWgsl(" * faces").replace("        let tau = way * SIGMA;", "        let tau = way * SIGMA;\n        let faces = mix(1.0, clamp((depth - outside) / 115.0, 0.0, 1.2) * mix(0.74, 1.12, smoothstep(0.1, 0.8, folds)), aloft);");
+const facedWgsl = replaceExact(
+  litWgsl(true, " * faces"),
+  "        let tau = way * SIGMA;",
+  "        let tau = way * SIGMA;\n        let faces = mix(1.0, clamp((depth - outside) / 115.0, 0.0, 1.2) * mix(0.74, 1.12, smoothstep(0.1, 0.8, folds)), aloft);",
+);
 /**
  * The light of towers and storms, after the walk. What a ray sees of a cloud lies close together, so two places stand for all of it: one for what is
  * seen first and one for what is seen through that. In the walk each ray would ask for light at a step of its own, and all the others beside it would wait.
@@ -691,7 +744,7 @@ const afterWgsl = (raised: boolean) => /* wgsl */ `    if (${STORMS} + ${KIND_WG
         if (i == 0 && icy < 0.5) { c = domeFine(c, at, high, air, depth, dist); }
         // (A sheet is all folds: they are those that were seen.)
         let folds = mix(c.folds, select(seenFolds.x, seenFolds.y, i == 1) / part.x, asSheet());
-${raised ? facedWgsl : litWgsl()}        accumLight += rad * part.x;
+${raised ? facedWgsl : litWgsl(false)}        accumLight += rad * part.x;
       }
     }`;
 
@@ -723,15 +776,19 @@ const veilWgsl = (raised: boolean) => /* wgsl */ `  var cirrusHdr = vec3<f32>(0.
       midSeen = (1.0 - exp(-mid.deep)) * fades;
       let deep = mid.broad;
       let up = 1.0 / (1.0 + 0.11 * deep);
-      let tMid = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + ${MIDDLE}.w * 0.001, sunDir.y), 0.0).rgb;
-      let sunHere = solarSpectrum * sunIllum * (1.0 - uni.u[15].z) * ${SUN_SHARE_WGSL} * extra.e[10].w * tMid / (4.0 * PI);
+      var tMid = textureSampleLevel(transLutTex, linClampSampler, transmittanceUV(RG_KM + ${MIDDLE}.w * 0.001, sunDir.y), 0.0).rgb;
+      if (${NUM.duskW} > 0.0) {
+        tMid = sunAtPlace(vec3<f32>(midXZ.x, ${MIDDLE}.w - dot(midXZ, midXZ) / (2.0 * R_EARTH), midXZ.y), ${MIDDLE}.w * 0.001, ${NUM.duskW});
+      }
+      let midKey = select(vec3<f32>(1.0), ${NUM.keyOver}, ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0) * select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0);
+      let sunHere = solarSpectrum * sunIllum * (1.0 - uni.u[15].z) * ${SUN_SHARE_WGSL} * extra.e[10].w * midKey * tMid / (4.0 * PI);
       // (From below it is what comes through, from above what is thrown back.)
       let over = select(up, 1.0 - 0.6 * up, rd.y < 0.0);
       // (Close to the sun what is thin burns out in its light.)
       let burns = min(hgPhaseNorm(cosTheta, 0.965), 90.0) * 0.32 * exp(-midSun * 0.6);
       let lit = (0.8 * p0 * exp(-midSun * 0.35) + burns + 0.246 * p1 * exp(-midSun * 0.07) + (2.75 * max(sunDir.y, 0.0) + 1.2) * over * 1.25 * deep / (deep + 2.0)) * mid.side;
       midHdr = (sunHere * lit + (zenithSkyCol * 0.65 + horizSkyCol * 0.35) * uni.u[9].w / 1.16 * mix(0.75, 1.0, over) * midAmb) * midSeen;
-      ${raised ? "let clearHere = clear(eyeHigh, midFar, ${MIDDLE}.w);\n      midHdr = midHdr * clearHere + skyCol * (vec3<f32>(1.0) - clearHere) * midSeen;".replace("${MIDDLE}", MIDDLE) : "midHdr = mix(skyCol * midSeen, midHdr, exp(-midFar * 0.00002));"}
+      ${raised ? replaceExact("let clearHere = clear(eyeHigh, midFar, ${MIDDLE}.w);\n      midHdr = midHdr * clearHere + skyCol * (vec3<f32>(1.0) - clearHere) * midSeen;", "${MIDDLE}", MIDDLE) : "midHdr = mix(skyCol * midSeen, midHdr, exp(-midFar * 0.00002));"}
       // (What lies before it is not dimmed by it, and what lies behind it is.)
       cloudLit *= 1.0 - midSeen * smoothstep(0.9, 1.1, avgDist / midFar);
       effTrans *= 1.0 - midSeen;
@@ -757,7 +814,14 @@ ${raised ? `  let iceFar = select(-1.0, (${ICE}.x - eyeHigh) / rd.y, abs(rd.y) >
     // (Light bent by small prisms of ice: a ring 22 degrees from the sun, sharp and reddish within.)
     let ring = (acos(clamp(cosTheta, -1.0, 1.0)) - vec3<f32>(0.3785, 0.3835, 0.389)) * 57.3;
     let halo = ${ICE}.z * smoothstep(vec3<f32>(-0.35), vec3<f32>(0.35), ring) * exp(-max(ring, vec3<f32>(0.0)) * 0.6) * 2.6;
-    cirrusHdr = (solarSpectrum * tSunGround * (1.0 - uni.u[15].z) * (0.42 + 0.58 * p0 * 1.4 + halo) + horizSkyCol * 1.5) * thin * 0.2;
+    var iceSun = tSunGround;
+    if (${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0) {
+      let iceXZ = ${raised ? "" : "ro.xz + "}rd.xz * far;
+      let iceY = ${ICE}.x - dot(iceXZ, iceXZ) / (2.0 * R_EARTH);
+      let iceHere = sunAtPlace(vec3<f32>(iceXZ.x, iceY, iceXZ.y), ${ICE}.x * 0.001, ${NUM.duskW});
+      iceSun = mix(tSunGround, iceHere, ${NUM.duskW}) * select(vec3<f32>(1.0), ${NUM.keyOver}, ${NUM.duskW} > 0.0 || ${NUM.moonShare} > 0.0) * select(1.0, ${NUM.eye}, ${NUM.eye} > 0.0);
+    }
+    cirrusHdr = (solarSpectrum * iceSun * (1.0 - uni.u[15].z) * (0.42 + 0.58 * p0 * 1.4 + halo) + horizSkyCol * 1.5) * thin * 0.2;
     cirrusTrans = 1.0 - thin * 0.62;
   }
   // (Together, for they lie over each other and not over the clouds.)
@@ -945,7 +1009,7 @@ export const DOMES_FORM: CloudForm = {
   spans: true, sheets: true, grey: KIND_WGSL.gloom,
   haze: "0.00002",
   body: domesBody(false),
-  walk: /* wgsl */ `${lightsWgsl(SKY_LIGHT_WGSL)}    if (${STORMS} + ${KIND_WGSL.towers} > 0.0) { going = rd; }
+  walk: /* wgsl */ `${lightsWgsl(SKY_LIGHT_WGSL, "skyViewLutTex")}    if (${STORMS} + ${KIND_WGSL.towers} > 0.0) { going = rd; }
     if (${STORMS} > 0.0) { stormy = storms; }
     var lastSkin = -1000.0;
     var lastDist = dist;
@@ -1040,7 +1104,7 @@ export const DOMES_FORM: CloudForm = {
           if (firstAt.x <= 0.0) { firstAt = vec2<f32>(dist, select(0.0, 1.0, heaped == 0)); }
           inCloud = select(inCloud, dist, seenAt.z <= 0.0 || !gap);
         } else {
-${litWgsl()}          accumLight += transmittance * rad * (1.0 - stepTrans);
+${litWgsl(false)}          accumLight += transmittance * rad * (1.0 - stepTrans);
         }
         weightedDist += dist * w;
         weightSum += w;
@@ -1064,7 +1128,7 @@ export const DOMES_ANYWHERE: CloudForm = {
   spans: true,
   haze: DOMES_FORM.haze,
   body: domesBody(true),
-  walk: /* wgsl */ `${lightsWgsl(GROUND_LIGHT_WGSL)}    // (An eye in a cloud has not come in through its skin just now.)
+  walk: /* wgsl */ `${lightsWgsl(GROUND_LIGHT_WGSL, "groundViewTex")}    // (An eye in a cloud has not come in through its skin just now.)
     if (${STORMS} + ${KIND_WGSL.towers} > 0.0) { going = rd; }
     if (${STORMS} > 0.0) { stormy = stormSpan(eyeHigh, rd); }
     var lastSkin = select(-1000.0, 1.0, tStart == 0.0);

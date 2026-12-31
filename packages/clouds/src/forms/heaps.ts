@@ -433,6 +433,9 @@ export class Heaps {
   private anvilKeys: string[] = []; private wayKeys: string[] = [];
   /** The sun the towers' ways were last made for, and how many of them have it. */
   private towersKey = ""; private towersDone = 0;
+  private preparing: Promise<boolean> | null = null;
+  private disposed = false;
+  private needsBind = false;
   private readonly bound: { uni: GPUBuffer; extra: GPUBuffer; buffers: GPUBuffer[] };
 
   constructor(device: GPUDevice, sampler: GPUSampler, textures: GPUTexture[], bound: { uni: GPUBuffer; extra: GPUBuffer; buffers: GPUBuffer[] }) {
@@ -447,13 +450,13 @@ export class Heaps {
   private group(p: GPUComputePipeline, all: readonly (readonly [number, GPUBindingResource])[]) { return this.device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: all.map(([binding, resource]) => ({ binding, resource })) }); }
 
   /** The balls and the pipelines; then so many slices of the volume, each of which is one job. */
-  private begin(storms: number) {
+  private begin(storms: number, prebuilt?: { heaped: GPUComputePipeline; opened: GPUComputePipeline; anvil: GPUComputePipeline; storm: GPUComputePipeline; tower: GPUComputePipeline }) {
     const { device } = this, made: ((enc: GPUCommandEncoder) => void)[] = [], [X, Y, Z] = HEAPS.size, SLICE = 16;
     const heap = this.image("clouds, heaps", [X, Y, Z], "3d", "rg16float", GPU_TEX.COPY_DST);
     const pipe = (code: string, entryPoint: string) => device.createComputePipeline({ label: `clouds, ${entryPoint}`, layout: "auto", compute: { module: device.createShaderModule({ label: `clouds, ${entryPoint}`, code }), entryPoint } });
     const run = (enc: GPUCommandEncoder, p: GPUComputePipeline, g: GPUBindGroup, size: readonly [number, number, number]) => { const pass = enc.beginComputePass(); pass.setPipeline(p); pass.setBindGroup(0, g); pass.dispatchWorkgroups(...size); pass.end(); };
 
-    const heaped = pipe(HEAPS_WGSL, "heap"), opened = pipe(HEAPS_WGSL, "opened"), buffer = (label: string, size: number, usage: number) => { const b = device.createBuffer({ label, size, usage: GPU_BUF.STORAGE | usage }); this.spent.push(b); return b; };
+    const heaped = prebuilt?.heaped ?? pipe(HEAPS_WGSL, "heap"), opened = prebuilt?.opened ?? pipe(HEAPS_WGSL, "opened"), buffer = (label: string, size: number, usage: number) => { const b = device.createBuffer({ label, size, usage: GPU_BUF.STORAGE | usage }); this.spent.push(b); return b; };
     const depths = buffer("clouds, how deep in the heaps", X * Y * 128 * 4, 0), out = buffer("clouds, a slice of heaps", X * Y * SLICE * 4, GPU_BUF.COPY_SRC);
     for (const place of PLACES) {
       let balls: GPUBuffer | null = null, count = 0;
@@ -475,10 +478,56 @@ export class Heaps {
       this.heap = heap.createView();
       const kept: GPUBuffer[] = [], which = Array.from({ length: 16 }, (_, i) => this.filled("clouds, which way", new Uint32Array([i, 0, 0, 0]).buffer, GPU_BUF.UNIFORM, kept)), faces = [0, 1, 2, 3].map(() => this.filled("clouds, which anvil", new ArrayBuffer(16), GPU_BUF.UNIFORM, kept));
       this.bound.buffers.push(...kept);
-      this.pipes = { anvil: pipe(ANVIL_WGSL, "anvil"), storm: pipe(WAY_WGSL, "wayOfStorm"), tower: pipe(WAY_WGSL, "wayOfTower"), which, faces };
+      this.pipes = { anvil: prebuilt?.anvil ?? pipe(ANVIL_WGSL, "anvil"), storm: prebuilt?.storm ?? pipe(WAY_WGSL, "wayOfStorm"), tower: prebuilt?.tower ?? pipe(WAY_WGSL, "wayOfTower"), which, faces };
       this.makeRoom(storms);
     });
     return made;
+  }
+
+  /** Builds all heap pipelines asynchronously and bakes slices in short submits so the page never stalls. */
+  async prepare(storms = 1): Promise<boolean> {
+    if (this.disposed) return false;
+    if (this.ready) {
+      if (Math.min(storms, 4) <= this.room) return false;
+      this.makeRoom(storms);
+      this.tidy();
+      return true;
+    }
+    if (this.preparing) {
+      await this.preparing;
+      if (this.disposed) return false;
+      if (Math.min(storms, 4) > this.room) { this.makeRoom(storms); this.tidy(); return true; }
+      return false;
+    }
+    const run = async (): Promise<boolean> => {
+      const { device } = this;
+      const makePipe = async (code: string, entryPoint: string) => {
+        const desc = { label: `clouds, ${entryPoint}`, layout: "auto" as const, compute: { module: device.createShaderModule({ label: `clouds, ${entryPoint}`, code }), entryPoint } };
+        return device.createComputePipelineAsync ? await device.createComputePipelineAsync(desc) : device.createComputePipeline(desc);
+      };
+      const [heaped, opened, anvil, storm, tower] = await Promise.all([
+        makePipe(HEAPS_WGSL, "heap"), makePipe(HEAPS_WGSL, "opened"), makePipe(ANVIL_WGSL, "anvil"), makePipe(WAY_WGSL, "wayOfStorm"), makePipe(WAY_WGSL, "wayOfTower"),
+      ]);
+      if (this.disposed) return false;
+      if (!this.ready && !this.jobs) this.jobs = this.begin(storms, { heaped, opened, anvil, storm, tower });
+      const BATCH = 4;
+      while (this.jobs && this.jobs.length > 0) {
+        if (this.disposed) return false;
+        const enc = device.createCommandEncoder({ label: "clouds, heaps prepare" });
+        for (let i = 0; i < BATCH && this.jobs.length > 0; i++) this.jobs.shift()!(enc);
+        device.queue.submit([enc.finish()]);
+        if (device.queue.onSubmittedWorkDone) await device.queue.onSubmittedWorkDone();
+      }
+      if (this.disposed) return false;
+      this.jobs = null;
+      if (Math.min(storms, 4) > this.room) this.makeRoom(storms);
+      this.ready = true;
+      this.needsBind = true;
+      this.tidy();
+      return true;
+    };
+    this.preparing = run();
+    try { return await this.preparing; } finally { this.preparing = null; }
   }
 
   /** Room for so many storms: an anvil's map and a way to the sun for each. What was there before is drawn anew. */
@@ -500,12 +549,23 @@ export class Heaps {
    * True where they have just come to be there, or moved to where there is more room: then whatever reads them needs new groups.
    */
   make(enc: GPUCommandEncoder, now: boolean, storms: number): boolean {
-    if (this.ready) { if (Math.min(storms, 4) <= this.room) return false; this.makeRoom(storms); return true; }
+    if (this.ready) {
+      const grow = Math.min(storms, 4) > this.room;
+      if (grow) this.makeRoom(storms);
+      if (grow || this.needsBind) { this.needsBind = false; return true; }
+      return false;
+    }
+    if (this.preparing) return false;
+    if (!this.pipes && !now && typeof this.device.createComputePipelineAsync === "function") {
+      void this.prepare(storms);
+      return false;
+    }
     this.jobs ??= this.begin(storms);
-    if (now) for (const job of this.jobs.splice(0)) job(enc); else this.jobs.shift()!(enc);
+    if (now) for (const job of this.jobs.splice(0)) job(enc); else this.jobs.shift()?.(enc);
     if (this.jobs.length) return false;
     this.jobs = null;
     if (Math.min(storms, 4) > this.room) this.makeRoom(storms);
+    this.needsBind = false;
     return (this.ready = true);
   }
   /** After the frame's work is handed in: what was only needed to make them. */
@@ -543,5 +603,5 @@ export class Heaps {
     }
     (pass as GPUComputePassEncoder | null)?.end();
   }
-  dispose() { for (const b of this.spent) b.destroy(); this.spent = []; this.jobs = null; this.anvilOf = this.wayOf = this.towersOf = null; }
+  dispose() { this.disposed = true; for (const b of this.spent) b.destroy(); this.spent = []; this.jobs = null; this.anvilOf = this.wayOf = this.towersOf = null; }
 }
