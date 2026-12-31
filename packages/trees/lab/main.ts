@@ -197,6 +197,7 @@ const FAR_MODE_INFO: Record<FarMode, string> = {
   splat: "Tile-culled deferred visibility buffer (8×8 compute patches + 16×16 active-tile hardware resolve, 1× shading).",
   dabs: "Classic coarse foliage dabs and upright trunk strokes without billboard impostors.",
   voxels: "Hands off mid/far crowns beyond the handoff band to external webgpu-clusters 4x4x4 SGGX voxel assemblies.",
+  leaves: "Visibility-buffer compute far leaves (64-bit atomic-vec2u-min-max with portable 32-bit 2-pass fallback) and deferred shading.",
 };
 
 function fail(text: string): never {

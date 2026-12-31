@@ -62,7 +62,7 @@ export interface HeroGorgeWorldShadowCasters {
     object: THREE.Object3D;
     detail: {
       occlusion: "off" | "canopy" | "depth";
-      farMode: "dabs" | "impostor" | "hybrid" | "splat" | "voxels";
+      farMode: "dabs" | "impostor" | "hybrid" | "splat" | "voxels" | "leaves";
       range: number;
     };
     setShadowPass(active: boolean, lodOrigin?: THREE.Vector3 | null, allowImpostors?: boolean): void;
@@ -660,7 +660,7 @@ export function createHeroGorgeWorldShadows(opts: {
     const prevRocks = casters.rocks;
 
     let savedTreeOcc: "off" | "canopy" | "depth" = "off";
-    let savedTreeFar: "dabs" | "impostor" | "hybrid" | "splat" | "voxels" = "impostor";
+    let savedTreeFar: "dabs" | "impostor" | "hybrid" | "splat" | "voxels" | "leaves" = "impostor";
     let savedTreeRange = 2600;
     let savedTreeVis = true;
     let savedRockRange = 1;
