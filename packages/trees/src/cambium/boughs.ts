@@ -11,31 +11,77 @@ type Openings = Pick<SkyGrid, "sampleColonizationInto">;
  * No new buds, random draws or post-growth displacement are involved.
  */
 export class BoughGrowth {
-  readonly coordination: number;
+  coordination: number;
   readonly share: Float32Array;
-  private readonly response: number;
+  private response: number;
   private readonly exposure = new Uint32Array(64);
-  private readonly shadeLimit: number;
+  private shadeLimit: number;
   private compensation = 0;
-  private readonly patience: number;
-  private readonly reach: number;
-  private readonly family: Int32Array;
+  private patience: number;
+  private reach: number;
+  private family: Int32Array;
   private readonly leaf: Float64Array;
   private readonly light: Float32Array;
   private readonly peak: Float32Array;
-  private readonly debt: Float32Array;
-  private readonly leanYears: Uint8Array;
-  private readonly x: Float64Array;
-  private readonly y: Float64Array;
-  private readonly z: Float64Array;
-  private readonly dx: Float32Array;
-  private readonly dy: Float32Array;
-  private readonly dz: Float32Array;
+  private debt: Float32Array;
+  private leanYears: Uint8Array;
+  private x: Float64Array;
+  private y: Float64Array;
+  private z: Float64Array;
+  private dx: Float32Array;
+  private dy: Float32Array;
+  private dz: Float32Array;
   private readonly tmp = new Float64Array(4);
 
   static create(capacity: number, dna: CambiumDna): BoughGrowth | undefined {
     if (!(dna.boughCoordination || dna.shadeResponse)) return;
     return new BoughGrowth(capacity, dna);
+  }
+
+  /** Zero `[0..used)` so a pooled instance starts bit-identical to a freshly constructed one. */
+  clearRange(used: number): void {
+    this.exposure.fill(0);
+    this.compensation = 0;
+    if (used <= 0) return;
+    this.share.fill(0, 0, used);
+    this.leaf.fill(0, 0, used);
+    this.light.fill(0, 0, used);
+    this.peak.fill(0, 0, used);
+    if (this.debt.length) {
+      this.debt.fill(0, 0, used);
+      this.leanYears.fill(0, 0, used);
+    }
+    if (this.family.length) {
+      this.family.fill(0, 0, used);
+      this.x.fill(0, 0, used);
+      this.y.fill(0, 0, used);
+      this.z.fill(0, 0, used);
+      this.dx.fill(0, 0, used);
+      this.dy.fill(0, 0, used);
+      this.dz.fill(0, 0, used);
+    }
+  }
+
+  /** Reconfigure a cleared pooled instance for `dna`. */
+  reconfigure(capacity: number, dna: CambiumDna): void {
+    this.coordination = dna.boughCoordination ?? 0;
+    this.response = dna.shadeResponse ?? 0;
+    this.shadeLimit = (0.70 - 0.28 * dna.shadeTolerance) * (0.60 + 0.40 * this.response);
+    this.patience = 2.1 + 1.8 * dna.shadeTolerance + 1.5 * (1 - this.response);
+    this.reach = Math.max(2.5 * dna.internodeLen, 0.06 * dna.matureHeight);
+    if (this.response && this.debt.length < capacity) {
+      this.debt = new Float32Array(capacity);
+      this.leanYears = new Uint8Array(capacity);
+    }
+    if (this.coordination && this.family.length < capacity) {
+      this.family = new Int32Array(capacity);
+      this.x = new Float64Array(capacity);
+      this.y = new Float64Array(capacity);
+      this.z = new Float64Array(capacity);
+      this.dx = new Float32Array(capacity);
+      this.dy = new Float32Array(capacity);
+      this.dz = new Float32Array(capacity);
+    }
   }
 
   private constructor(n: number, dna: CambiumDna) {

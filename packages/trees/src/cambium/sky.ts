@@ -16,6 +16,19 @@ export interface EnvironmentObstacle {
   strength?: number;
 }
 
+export interface SkyLightingSnapshot {
+  nx: number;
+  ny: number;
+  nz: number;
+  minX: number;
+  minY: number;
+  minZ: number;
+  cell: number;
+  maxDirtyJ: number;
+  sigma: Float32Array;
+  sky: Float32Array;
+}
+
 export interface CambiumLightVolume {
   /** RGBA8 2D tiled 3D volume atlas (`atlasWidth * atlasHeight * 4` bytes).
    * Top half (`v in [0, 0.5]`): 8x2 tiles of 32x32 XZ slices -> `[sunSW, sunNW, sunNE, sunSE]`.
@@ -305,6 +318,75 @@ export class SkyGrid {
     }
   }
 
+  /** Snapshot the baked scalar fields (`sigma`, `sky`, bounds) needed to run `bakeCanopyLightVolume` + `sampleSunSweep4Into` later. */
+  captureLightingSnapshot(): SkyLightingSnapshot {
+    const total = this.nx * this.ny * this.nz;
+    return {
+      nx: this.nx,
+      ny: this.ny,
+      nz: this.nz,
+      minX: this.minX,
+      minY: this.minY,
+      minZ: this.minZ,
+      cell: this.cell,
+      maxDirtyJ: this.maxDirtyJ,
+      sigma: this.sigma.slice(0, total),
+      sky: this.sky.slice(0, total),
+    };
+  }
+
+  /** Restore a `SkyLightingSnapshot` into this grid's reusable scratch buffers (bit-identical input to `bakeCanopyLightVolume`). */
+  restoreLightingSnapshot(snap: SkyLightingSnapshot): void {
+    this.nx = snap.nx;
+    this.ny = snap.ny;
+    this.nz = snap.nz;
+    this.minX = snap.minX;
+    this.minY = snap.minY;
+    this.minZ = snap.minZ;
+    this.cell = snap.cell;
+    this.invCell = 1 / snap.cell;
+    this.cellVolume = snap.cell * snap.cell * snap.cell;
+    this.maxDirtyJ = snap.maxDirtyJ;
+    this.standCache = null;
+    this.obstacles = [];
+    this.hasObstacles = false;
+    const total = this.nx * this.ny * this.nz;
+    const layer = this.nx * this.nz;
+    if (total > this.capTotal) {
+      this.capTotal = total;
+      this.sigma = new Float32Array(total);
+      this.blocked = new Uint8Array(total);
+      this.sky = new Float32Array(total);
+      this.dirX = new Float32Array(total);
+      this.dirY = new Float32Array(total);
+      this.dirZ = new Float32Array(total);
+      this.dirAccumX = new Float32Array(total);
+      this.dirAccumY = new Float32Array(total);
+      this.dirAccumZ = new Float32Array(total);
+    }
+    if (layer > this.capLayer) {
+      this.capLayer = layer;
+      this.sliceA = new Float32Array(layer);
+      this.sliceB = new Float32Array(layer);
+      this.sigA = new Float32Array(layer);
+      this.sigB = new Float32Array(layer);
+    }
+    if (this.nx > this.capNx) {
+      this.capNx = this.nx;
+      this.i0s = new Int32Array(this.nx);
+      this.tis = new Float32Array(this.nx);
+      this.iIn = new Uint8Array(this.nx);
+    }
+    if (this.nz > this.capNz) {
+      this.capNz = this.nz;
+      this.k0s = new Int32Array(this.nz);
+      this.tks = new Float32Array(this.nz);
+      this.kIn = new Uint8Array(this.nz);
+    }
+    this.sigma.set(snap.sigma);
+    this.sky.set(snap.sky);
+  }
+
   setObstacles(obstacles: readonly EnvironmentObstacle[]): void {
     this.obstacles = obstacles;
     this.hasObstacles = obstacles.length > 0;
@@ -331,10 +413,11 @@ export class SkyGrid {
   }
 
   clear(): void {
-    this.sigma.fill(0);
+    const total = this.nx * this.ny * this.nz;
+    this.sigma.fill(0, 0, total);
     this.maxDirtyJ = -1;
     if (this.obstacles.length > 0) {
-      for (let i = 0; i < this.sigma.length; i++) {
+      for (let i = 0; i < total; i++) {
         if (this.blocked[i]) this.sigma[i] = 14;
       }
       this.maxDirtyJ = this.ny - 1;

@@ -1,4 +1,4 @@
-import { hitsObstacle, separation, type WoodIndex, type Point } from "./clearance.ts";
+import { hitsObstacle, type WoodIndex, type Point } from "./clearance.ts";
 import type { SkyGrid } from "./sky.ts";
 
 export type LateralField = Pick<SkyGrid, "sampleSky" | "hasObstacles" | "obstacleForce"> &
@@ -12,8 +12,6 @@ export interface Neighborhood {
   joined?: (at: number, to: number) => boolean;
 }
 type Heading = [number, number, number];
-const offset = (p: Point, d: Point, length: number): Heading =>
-  [p[0] + length * d[0], p[1] + length * d[1], p[2] + length * d[2]];
 
 /** Evaluate alternative directions against the last light bake and the
  * wood already reserved this flush. Ties keep the earlier, smaller turn. */
@@ -23,45 +21,52 @@ export function steer(
 ): { direction: Heading; length: number; score: number } | undefined {
   const blocks = field.obstacleShapes?.filter(o => o.kind === "block") ?? [];
   const margin = length * 0.4;
-  const near = clearance && wood ? wood.index.near(p, p, length + r0 + margin, 0) : [];
+  const idx = clearance && wood ? wood.index : undefined;
+  const nearCount = idx ? idx.queryIds(p[0], p[1], p[2], p[0], p[1], p[2], length + r0 + margin, 0) : 0;
+  const nearIds = idx ? idx.hits : undefined;
   const source = wood?.parent(parent);
   const collar = source === undefined ? undefined : wood?.parentOf?.(source);
   const horizontal = Math.hypot(heading[0], heading[2]);
   const x = horizontal > 1e-8 ? -heading[2] / horizontal : 1;
   const z = horizontal > 1e-8 ? heading[0] / horizontal : 0;
   const pad = Math.max(0.08, r0);
+  const px = p[0], py = p[1], pz = p[2], margin2 = margin * margin;
   let best: { direction: Heading; length: number; score: number } | undefined;
 
   function offer(d: Heading, cos: number, run: number): void {
-    const end = offset(p, d, run);
+    const ex = px + run * d[0], ey = py + run * d[1], ez = pz + run * d[2];
     let room = 1;
     if (field.hasObstacles) {
+      const end: Heading = [ex, ey, ez];
       for (const ob of blocks) {
         if (hitsObstacle(p, end, pad, ob)) return;
         if (hitsObstacle(end, end, pad + margin, ob)) room = Math.min(room, 0.2);
       }
-      if (!blocks.length && field.obstacleForce(...end).blocked) return;
+      if (!blocks.length && field.obstacleForce(ex, ey, ez).blocked) return;
     }
-    for (const s of near) {
-      const joint = s.tree === wood!.tree && (s.to === source || s.from === source);
-      // Only the part that merges into a shared collar may overlap.
-      let start = joint ? Math.min(1, 2.3 * (r0 + (s.to === source ? s.r1 : s.r0)) / run) : 0;
-      // A thick supporting axis can enclose the first internode of its
-      // lateral. Permit departure through that existing union only when
-      // the shoot moves outwards and is fully clear by the end of the step.
-      if (!joint && s.tree === wood!.tree && collar !== undefined && collar >= 0 &&
-          (s.to === collar || s.from === collar || wood?.parentOf?.(s.from) === collar)) {
-        const initial = separation(p, p, r0, r0, s);
-        if (initial < 0) {
-          if (separation(p, end, r0, r1, s) < initial - 1e-9) return;
-          start = 0.9;
+    if (idx && nearCount > 0) {
+      const wTree = wood!.tree, trees = idx.trees, wTo = idx.to, wFrom = idx.from, wSeg = idx.seg;
+      const multi = idx.multiTree, sameSingle = !multi && idx.singleTree === wTree;
+      for (let hi = 0; hi < nearCount; hi++) {
+        const id = nearIds![hi];
+        const sameTree = multi ? trees[id] === wTree : sameSingle;
+        const to = wTo[id], from = wFrom[id];
+        const joint = sameTree && (to === source || from === source);
+        let start = joint ? Math.min(1, 2.3 * (r0 + (to === source ? wSeg[id * 8 + 7] : wSeg[id * 8 + 6])) / run) : 0;
+        if (!joint && sameTree && collar !== undefined && collar >= 0 &&
+            (to === collar || from === collar || wood?.parentOf?.(from) === collar)) {
+          const initial = idx.sepTo(id, px, py, pz, px, py, pz, r0, r0);
+          if (initial < 0) {
+            if (idx.sepTo(id, px, py, pz, ex, ey, ez, r0, r1) < initial - 1e-9) return;
+            start = 0.9;
+          }
         }
+        const gap = idx.sepToBelow(id, px, py, pz, ex, ey, ez, r0, r1, room * margin2, start);
+        if (gap < -1e-10 && start < 1) return;
+        if (!joint) room = Math.min(room, Math.max(0, gap) / margin2);
       }
-      const gap = separation(p, end, r0, r1, s, start);
-      if (gap < -1e-10 && start < 1) return;
-      if (!joint) room = Math.min(room, Math.max(0, gap) / (margin * margin));
     }
-    const exposure = light ? 0.45 * field.sampleSky(...end) + 0.55 * field.sampleSky(...offset(p, d, 2.5 * run)) : 0;
+    const exposure = light ? 0.45 * field.sampleSky(ex, ey, ez) + 0.55 * field.sampleSky(px + 2.5 * run * d[0], py + 2.5 * run * d[1], pz + 2.5 * run * d[2]) : 0;
     const score = light * exposure + clearance * 0.23 * room - 0.54 * (1 - cos) - 0.42 * (1 - run / length);
     if (!best || score > best.score + 1e-10) best = { direction: d, length: run, score };
   }
