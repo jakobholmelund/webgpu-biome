@@ -4,8 +4,8 @@
 
 import * as THREE from "three/webgpu";
 import {
-  Fn, If, abs, atomicAdd, atomicLoad, atomicStore, attribute, clamp, cross, dFdx, dFdy, dot, float, floor, fract, instanceIndex, int, length, max, min, mix,
-  normalize, positionGeometry, positionWorld, pow, reflect, select, smoothstep, step, storage, texture, uint, uniform, uniformArray, varying, vec2, vec3, vec4,
+  Discard, Fn, If, abs, atomicAdd, atomicLoad, atomicStore, attribute, bitXor, clamp, cross, dFdx, dFdy, dot, float, floor, fract, instanceIndex, int, length, max, min, mix,
+  normalize, positionGeometry, positionWorld, pow, reflect, screenCoordinate, select, shiftRight, smoothstep, step, storage, texture, uint, uniform, uniformArray, varying, vec2, vec3, vec4,
 } from "three/tsl";
 import { cameraCullView } from "../engine.ts";
 import { warnOfLostDraws } from "../lostDraws.ts";
@@ -94,7 +94,7 @@ export interface ScannedRocks {
   dispose(): void;
 }
 
-export const DEFAULT_SCANNED_DETAIL: ScannedDetail = { tolerance: 1, minScreenPx: 2.5, frustumCull: true, shadowTolerance: 3 };
+export const DEFAULT_SCANNED_DETAIL: ScannedDetail = { tolerance: 0.65, minScreenPx: 2.5, frustumCull: true, shadowTolerance: 3 };
 
 /** Turn `v` by the quaternion `q`. */
 const turn = (q: Vec4, v: Vec3): Vec3 => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2)) as unknown as Vec3;
@@ -126,34 +126,43 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
   const fill = (f: (a: ScannedAsset) => THREE.Vector4) => uniformArray(Array.from({ length: MAX_SCANNED_ASSETS }, (_, i) => (assets[i] ? f(assets[i]) : new THREE.Vector4())), "vec4");
   // (half the side its corners are counted in, its radius, its top, its sheet)
   const uShape = fill((a) => new THREE.Vector4(a.size, a.bounds.radius, a.bounds.top, sheets.indexOf(a.sheet)));
-  const uOff = fill((a) => new THREE.Vector4(...Array.from({ length: LEVELS }, (_, l) => (a.levels[l] ?? { off: 1e9 }).off)));
+  // Thin/compound clusters (e.g. cobbles, low slabs) lose silhouette area faster than a boulder with the same raw Hausdorff error.
+  const uOff = fill((a) => new THREE.Vector4(...Array.from({ length: LEVELS }, (_, l) => {
+    const raw = (a.levels[l] ?? { off: 1e9 }).off;
+    const rel = raw / Math.max(0.05, a.bounds.top);
+    const guard = l === 0 ? 1 : Math.min(4.0, Math.max(1, rel * 16));
+    return raw * guard;
+  })));
   // (is it wood, how much of the laid-on grain it takes, how glassy it is)
   const uStuff = fill((a) => new THREE.Vector4(a.stuff === "wood" ? 1 : 0, a.grain ?? 1, a.shine ?? 0, 0));
 
   const uEye = uniform(new THREE.Vector3()), uAhead = uniform(new THREE.Vector3(0, 0, -1)), uRight = uniform(new THREE.Vector3(1, 0, 0)), uUp = uniform(new THREE.Vector3(0, 1, 0));
   /** (tan of half the width, of half the height, dots a metre covers at one metre, 1 to cull by the view) */
   const uView = uniform(new THREE.Vector4(1, 1, 900, 1));
-  /** (dots a level may be off, smallest drawn, how many things) */
-  const uDetail = uniform(new THREE.Vector3(1, 2, 0));
+  /** (dots a level may be off, smallest drawn, how many things, 1 during shadow pass) */
+  const uDetail = uniform(new THREE.Vector4(1, 2, 0, 0));
   const uSun = uniform(environment.sun.clone()), uSunTint = uniform(environment.sunTint.clone()), uShade = uniform(environment.shadeTint.clone());
   /** (moss, lichen, litter, wetness) and the water's height */
   const uEnv = uniform(new THREE.Vector4()), uWater = uniform(-999);
 
+  // First `D` indirect draws are opaque solid rocks (Early-Z / HSR intact); next `D` are only rocks actively crossfading.
   const D = assets.length * LEVELS;
-  const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array(Math.max(1, D) * 5), 5);
-  const argStore = storage(args, "uint", Math.max(1, D) * 5).toAtomic();
-  const reset = Fn(() => { atomicStore(argStore.element(instanceIndex.mul(uint(5)).add(uint(1))), uint(0)); })().compute(Math.max(1, D)).setName("scanned-reset");
+  const TOTAL_D = D * 2;
+  const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array(Math.max(1, TOTAL_D) * 5), 5);
+  const argStore = storage(args, "uint", Math.max(1, TOTAL_D) * 5).toAtomic();
+  const reset = Fn(() => { atomicStore(argStore.element(instanceIndex.mul(uint(5)).add(uint(1))), uint(0)); })().compute(Math.max(1, TOTAL_D)).setName("scanned-reset");
 
   const toCard = cardOnly();
   let count = 0, capacity = 0, disposed = false, shadow = false, pictures: ScannedPictures | null = null;
   let rows!: THREE.StorageBufferAttribute, shown!: THREE.StorageBufferAttribute, cull!: THREE.ComputeNode;
-  let geometry: THREE.BufferGeometry | null = null, mesh: THREE.Mesh | null = null, caster: THREE.Mesh | null = null;
+  let geometry: THREE.BufferGeometry | null = null, fadeGeometry: THREE.BufferGeometry | null = null;
+  let mesh: THREE.Mesh | null = null, fadeMesh: THREE.Mesh | null = null, caster: THREE.Mesh | null = null;
 
   const makeBuffers = (n: number) => {
     capacity = Math.max(1, n);
     rows = new THREE.StorageBufferAttribute(new Float32Array(capacity * SCANNED_STRIDE), 4);
-    shown = toCard.add(new THREE.StorageBufferAttribute(capacity * 3 * LEVELS, 4));
-    const from = storage(rows, "vec4", capacity * 3).toReadOnly(), to = storage(shown, "vec4", capacity * 3 * LEVELS);
+    shown = toCard.add(new THREE.StorageBufferAttribute(capacity * 3 * LEVELS * 2, 4));
+    const from = storage(rows, "vec4", capacity * 3).toReadOnly(), to = storage(shown, "vec4", capacity * 3 * LEVELS * 2);
     cull = Fn(() => {
       const i = instanceIndex.mul(uint(3));
       If(float(instanceIndex).lessThan(uDetail.z), () => {
@@ -164,16 +173,38 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
         const across = max(ahead, 0.3), inView = ahead.greaterThan(r.negate()).and(abs(dot(way, uRight)).lessThan(across.mul(uView.x).add(r.mul(uView.x.add(1))))).and(abs(dot(way, uUp)).lessThan(across.mul(uView.y).add(r.mul(uView.y.add(1)))));
         const big = r.mul(2).mul(uView.z).div(max(away, 0.25)).toConst();
         If(big.greaterThan(uDetail.y).and(inView.or(uView.w.lessThan(0.5))), () => {
-          // (The coarsest level whose distance from the scan is still under so many dots, seen from the thing's near side.)
+          // (The coarsest level whose distance from the scan is still under so many dots, seen from the thing's near side,
+          // with a smooth stipple handoff across [0.75, 1.15] * tolerance only on the small crossfading subset so solid rocks keep Early-Z.)
           const perM = uView.z.div(max(away.sub(r), 0.15)), px = off.mul(perM).toConst();
-          const level = select(px.w.lessThan(uDetail.x), uint(3), select(px.z.lessThan(uDetail.x), uint(2), select(px.y.lessThan(uDetail.x), uint(1), uint(0))));
-          const draw = uint(which).mul(uint(LEVELS)).add(level).toConst();
-          const slot = atomicLoad(argStore.element(draw.mul(uint(5)).add(uint(4)))).add(atomicAdd(argStore.element(draw.mul(uint(5)).add(uint(1))), uint(1))).mul(uint(3)).toConst();
-          // (Sinks away over the last few dots before it is left out.)
-          const small = smoothstep(uDetail.y, uDetail.y.mul(1.6), big);
-          to.element(slot).assign(a);
-          to.element(slot.add(uint(1))).assign(q);
-          to.element(slot.add(uint(2))).assign(vec4(b.x.mul(small.mul(0.6).add(0.4)), b.y, b.z, b.w));
+          const emitSolid = (lv: THREE.Node<"uint">) => {
+            const draw = uint(which).mul(uint(LEVELS)).add(lv).toConst();
+            const slot = atomicLoad(argStore.element(draw.mul(uint(5)).add(uint(4)))).add(atomicAdd(argStore.element(draw.mul(uint(5)).add(uint(1))), uint(1))).mul(uint(3)).toConst();
+            to.element(slot).assign(vec4(a.x, a.y, a.z, a.w.add(float(lv).mul(32))));
+            to.element(slot.add(uint(1))).assign(q);
+            to.element(slot.add(uint(2))).assign(b);
+          };
+          const emitFade = (lv: number) => {
+            const draw = uint(D).add(uint(which).mul(uint(LEVELS)).add(uint(lv))).toConst();
+            const slot = atomicLoad(argStore.element(draw.mul(uint(5)).add(uint(4)))).add(atomicAdd(argStore.element(draw.mul(uint(5)).add(uint(1))), uint(1))).mul(uint(3)).toConst();
+            to.element(slot).assign(vec4(a.x, a.y, a.z, a.w.add(lv * 32)));
+            to.element(slot.add(uint(1))).assign(q);
+            to.element(slot.add(uint(2))).assign(b);
+          };
+          const hi = uDetail.x.mul(1.15), lo = uDetail.x.mul(0.75);
+          const inBand = uDetail.w.lessThan(0.5).and(
+            px.y.greaterThan(lo).and(px.y.lessThan(hi))
+              .or(px.z.greaterThan(lo).and(px.z.lessThan(hi)))
+              .or(px.w.greaterThan(lo).and(px.w.lessThan(hi))),
+          );
+          If(inBand, () => {
+            If(px.y.greaterThan(lo), () => emitFade(0));
+            If(px.y.lessThan(hi).and(px.z.greaterThan(lo)), () => emitFade(1));
+            If(px.z.lessThan(hi).and(px.w.greaterThan(lo)), () => emitFade(2));
+            If(px.w.lessThan(hi), () => emitFade(3));
+          }).Else(() => {
+            const level = select(px.w.lessThan(uDetail.x), uint(3), select(px.z.lessThan(uDetail.x), uint(2), select(px.y.lessThan(uDetail.x), uint(1), uint(0))));
+            emitSolid(level);
+          });
         });
       });
     })().compute(1).setName("scanned-cull");
@@ -190,7 +221,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     if (n > capacity || !capacity) {
       if (capacity) { dropMeshes(); cull.dispose(); rows.dispose(); shown.dispose(); }
       makeBuffers(n);
-      if (geometry && pictures) makeMeshes(geometry, pictures);
+      if (geometry && fadeGeometry && pictures) makeMeshes(geometry, fadeGeometry, pictures);
     }
     count = n;
     (rows.array as Float32Array).set(instances);
@@ -198,21 +229,29 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     const u = args.array as Uint32Array;
     let first = 0;
     for (let a = 0; a < assets.length; a++) for (let l = 0; l < LEVELS; l++) { u[(a * LEVELS + l) * 5 + 4] = first; first += of[a]; }
+    for (let a = 0; a < assets.length; a++) for (let l = 0; l < LEVELS; l++) { u[(D + a * LEVELS + l) * 5 + 4] = first; first += of[a]; }
     args.needsUpdate = true;
     cull.count = Math.max(1, n);
   };
 
   /** What a corner's place comes to, and all that goes along with the thing it is of. */
   const stand = () => {
-    const from = storage(shown, "vec4", capacity * 3 * LEVELS).toReadOnly(), i = instanceIndex.mul(uint(3));
+    const from = storage(shown, "vec4", capacity * 3 * LEVELS * 2).toReadOnly(), i = instanceIndex.mul(uint(3));
     const a = from.element(i).toConst(), q = from.element(i.add(uint(1))).toConst(), b = from.element(i.add(uint(2))).toConst();
-    const which = int(a.w.add(0.5)).toConst(), shape = (uShape.element(which) as unknown as Vec4).toConst();
+    const levelF = floor(a.w.div(32).add(1e-4)).toConst();
+    const which = int(a.w.sub(levelF.mul(32)).add(0.5)).toConst(), shape = (uShape.element(which) as unknown as Vec4).toConst();
     const corner = positionGeometry as unknown as Vec3, light = (attribute("place", "vec4") as unknown as Vec4).w;
+    // Keep unshrunk `b.x` from `cull` so LOD crossfade `pxInst` matches `cull` bit-for-bit even while shrinking out at `minScreenPx`.
+    const rInst = max(shape.y, shape.z).mul(b.x).mul(1.08).toConst();
+    const awayInst = length(vec3(a.x, a.y, a.z).add(vec3(0, shape.z.mul(b.x).mul(0.4), 0)).sub(uEye)).toConst();
+    const bigInst = rInst.mul(2).mul(uView.z).div(max(awayInst, 0.25)).toConst();
+    const smallInst = smoothstep(uDetail.y, uDetail.y.mul(1.6), bigInst);
+    const scaleEff = b.x.mul(smallInst.mul(0.6).add(0.4)).toConst();
     // (No two alike: each is drawn out a little along its own axes.)
     const long = vec3(fract(b.y.mul(7.13)), fract(b.y.mul(13.37)), fract(b.y.mul(23.91))).mul(0.16).add(0.92).toConst();
-    const own = corner.mul(shape.x).mul(b.x).mul(long).toConst(), faces = normalize((attribute("faces", "vec4") as unknown as Vec4).xyz.div(long)).toConst();
+    const own = corner.mul(shape.x).mul(scaleEff).mul(long).toConst(), faces = normalize((attribute("faces", "vec4") as unknown as Vec4).xyz.div(long)).toConst();
     const up = turn(q as unknown as Vec4, faces as unknown as Vec3).toConst();
-    return { a, q, b, which, shape, own, faces, up, light, long, place: vec3(a.x, a.y, a.z).add(turn(q as unknown as Vec4, own as unknown as Vec3)) };
+    return { a, q, b, scaleEff, rInst, awayInst, which, levelF, shape, own, faces, up, light, long, place: vec3(a.x, a.y, a.z).add(turn(q as unknown as Vec4, own as unknown as Vec3)) };
   };
 
   /** How ready a place is for moss, over 0 where it grows: flat, hollow and near the damp ground first, in patches. */
@@ -223,24 +262,45 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     return up.mul(0.72).add(float(1).sub(open).mul(0.45)).add(patch.mul(1.5)).add(wanted.mul(0.95)).sub(float(1.47)).add(wood.mul(0.12)).sub(float(1).sub(smoothstep(0, 0.05, uEnv.x)).mul(0.8)) as unknown as Float;
   };
 
-  function makeMeshes(geo: THREE.BufferGeometry, pic: ScannedPictures) {
-    const lod: number[] = Array.from({ length: D }, (_, d) => d * 20);
-    geo.setIndirect(args, lod);
-    const skin = new THREE.MeshBasicNodeMaterial({ fog: false });
-    skin.name = "scanned-rocks";
-    const s = stand();
-    const wantedOf = (moss: Float) => clamp(uEnv.x.mul(moss), 0, 2);
-    const wood = (uStuff.element(s.which) as unknown as Vec4).x;
-    // (Moss stands a finger off the stone, in the outline too.)
-    const swell = smoothstep(0, 0.4, mossAt(s.own as unknown as Vec3, s.up.y as unknown as Float, s.light as unknown as Float, s.b.y as unknown as Float, wantedOf(s.b.z as unknown as Float), wood)).mul(0.016).mul(smoothstep(0.1, 0.5, s.shape.y.mul(s.b.x)));
-    skin.positionNode = s.place.add(s.up.mul(swell));
-    const vUp = varying(vec4(s.up, s.b.y), "vScanUp") as unknown as Vec4, vOwn = varying(vec4(s.own, s.b.z), "vScanOwn") as unknown as Vec4, vTurn = varying(s.q, "vScanTurn") as unknown as Vec4;
-    const vFaces = varying(vec4(s.faces, s.b.w), "vScanFaces") as unknown as Vec4;
-    const vMap = varying(vec4(attribute("map", "vec2") as unknown as Vec2, s.shape.w, wood), "vScanMap") as unknown as Vec4;
-    const vLong = varying(vec4(s.long, s.shape.z.mul(s.b.x)), "vScanLong") as unknown as Vec4;
-    const vSkin = varying((uStuff.element(s.which) as unknown as Vec4).yz, "vScanSkin") as unknown as Vec2;
+  function makeMeshes(geo: THREE.BufferGeometry, fadeGeo: THREE.BufferGeometry, pic: ScannedPictures) {
+    const solidLod: number[] = Array.from({ length: D }, (_, d) => d * 20);
+    const fadeLod: number[] = Array.from({ length: D }, (_, d) => (D + d) * 20);
+    geo.setIndirect(args, solidLod);
+    fadeGeo.setIndirect(args, fadeLod);
+    const makeSkin = (withFade: boolean) => {
+      const skin = new THREE.MeshBasicNodeMaterial({ fog: false });
+      skin.name = withFade ? "scanned-rocks-fade" : "scanned-rocks";
+      const s = stand();
+      const wantedOf = (moss: Float) => clamp(uEnv.x.mul(moss), 0, 2);
+      const wood = (uStuff.element(s.which) as unknown as Vec4).x;
+      // (Moss stands a finger off the stone, in the outline too.)
+      const swell = smoothstep(0, 0.4, mossAt(s.own as unknown as Vec3, s.up.y as unknown as Float, s.light as unknown as Float, s.b.y as unknown as Float, wantedOf(s.b.z as unknown as Float), wood)).mul(0.016).mul(smoothstep(0.1, 0.5, s.shape.y.mul(s.scaleEff)));
+      skin.positionNode = s.place.add(s.up.mul(swell));
+      const vUp = varying(vec4(s.up, s.b.y), "vScanUp") as unknown as Vec4, vOwn = varying(vec4(s.own, s.b.z), "vScanOwn") as unknown as Vec4, vTurn = varying(s.q, "vScanTurn") as unknown as Vec4;
+      const vFaces = varying(vec4(s.faces, s.b.w), "vScanFaces") as unknown as Vec4;
+      const vMap = varying(vec4(attribute("map", "vec2") as unknown as Vec2, s.shape.w, wood), "vScanMap") as unknown as Vec4;
+      const vLong = varying(vec4(s.long, s.shape.z.mul(s.scaleEff)), "vScanLong") as unknown as Vec4;
+      const vSkin = varying((uStuff.element(s.which) as unknown as Vec4).yz, "vScanSkin") as unknown as Vec2;
+      const vLod = withFade ? (() => {
+        const pxInst = (uOff.element(s.which) as unknown as Vec4).mul(s.b.x).mul(uView.z.div(max(s.awayInst.sub(s.rInst), 0.15)));
+        const hiTol = uDetail.x.mul(1.15), loTol = uDetail.x.mul(0.75);
+        const to1 = float(1).sub(smoothstep(loTol, hiTol, pxInst.y));
+        const to2 = float(1).sub(smoothstep(loTol, hiTol, pxInst.z));
+        const to3 = float(1).sub(smoothstep(loTol, hiTol, pxInst.w));
+        const lodFrom = select(s.levelF.lessThan(0.5), to1, select(s.levelF.lessThan(1.5), to2, select(s.levelF.lessThan(2.5), to3, float(0))));
+        const lodUntil = select(s.levelF.lessThan(0.5), float(1), select(s.levelF.lessThan(1.5), to1, select(s.levelF.lessThan(2.5), to2, to3)));
+        return varying(vec2(lodFrom, lodUntil), "vScanLod") as unknown as Vec2;
+      })() : null;
 
-    skin.colorNode = Fn(() => {
+      skin.colorNode = Fn(() => {
+        if (vLod) {
+          const sx = uint(screenCoordinate.x), sy = uint(screenCoordinate.y);
+          const h0 = bitXor(sx.mul(uint(0x27d4eb2d)), sy.mul(uint(0x165667b1)));
+          const h1 = bitXor(h0, shiftRight(h0, uint(15))).mul(uint(0x2c1b3c6d));
+          const h2 = bitXor(h1, shiftRight(h1, uint(12)));
+          const dither = float(h2.bitAnd(uint(0xffff))).div(65536);
+          Discard(dither.lessThan(vLod.x).or(dither.greaterThanEqual(vLod.y)));
+        }
       const at = positionWorld.toConst(), xz = vec2(at.x, at.z).toConst(), eye = uEye.sub(at).toConst(), away = length(eye).toConst(), view = eye.div(away).toConst();
       const q = normalize(vTurn).toConst(), seed = vUp.w.toConst(), own = vOwn.xyz.toConst(), isWood = vMap.w.toConst(), layer = int(vMap.z.add(0.5)).toConst();
       const sheet = texture(pic.colour, vMap.xy).depth(layer).toConst() as unknown as Vec4, shape = texture(pic.normal, vMap.xy).depth(layer).toConst() as unknown as Vec4;
@@ -302,7 +362,10 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const near = float(1).sub(smoothstep(9, 26, away)).toConst();
       // (Twice: a sheet's dot is 5 mm on a boulder and the tile's crystals under one, and from a step away the gap between shows.)
       const close = float(1).sub(smoothstep(2.5, 7, away)).mul(float(1).sub(isWood)).toConst();
-      const grain = lay(GRAIN, 0.34, 0), coarse = lay(GRAIN, 1.21, 3), ratio = grain.all.x.mul(grain.all.x).mul(2.5), broad = coarse.all.x.mul(coarse.all.x).mul(2.5);
+      // Linear zero-mean grain modulation around exact texture mean (0.62286) so mipmapping/biplanar blending never introduces Jensen darkening near the eye.
+      const grain = lay(GRAIN, 0.34, 0), coarse = lay(GRAIN, 1.21, 3);
+      const ratio = max(float(0.25), float(1).add(grain.all.x.sub(0.62286).mul(2.55)));
+      const broad = max(float(0.25), float(1).add(coarse.all.x.sub(0.62286).mul(2.55)));
       albedo.mulAssign(mix(float(1), ratio, near.mul(mix(float(0.75).add(close.mul(0.2)), float(0.4), isWood)).mul(gritty)).mul(mix(float(1), broad, close.mul(0.7).mul(gritty))));
       nOwn.addAssign(push(grain).mul(near).mul(mix(float(0.42).add(close.mul(0.2)), float(0.26), isWood)).add(push(coarse).mul(close.mul(0.6))).mul(gritty));
 
@@ -369,12 +432,16 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       n.assign(normalize(mix(n, normalize(mix(nWide, n, 0.55)), film)));
 
       const ndl = dot(n, uSun).toConst(), ndv = clamp(dot(n, view), 0.02, 1).toConst();
-      const hollow = mix(open, float(1), moss.mul(0.35)).mul(mix(float(1), tuft.mul(0.75).add(0.4), moss.mul(near))).toConst();
+      // Preserve mean moss tuft occlusion (0.6528) when close-up tuft detail fades out with distance so stones do not brighten past 20 m.
+      const tuftHollow = mix(float(0.6528), tuft.mul(0.75).add(0.4), near);
+      const hollow = mix(open, float(1), moss.mul(0.35)).mul(mix(float(1), tuftHollow, moss)).toConst();
       // (What lies deep sees less of the sun as well: a crack is dark though the shadow map is too coarse for it.)
       const deepShade = clamp(max(ndl, 0).add(hollow.mul(hollow).mul(2)).sub(0.75), 0, 1);
       const past = (world.sun ? world.sun(xz, at.y) : float(1)).mul(world.sun3d ? world.sun3d(at as unknown as Vec3, nWide as unknown as Vec3) : float(1)).toConst();
       const straight = max(ndl, 0).toConst(), round = clamp(ndl.add(0.35).div(1.35), 0, 1).mul(smoothstep(-0.3, 0.25, dot(nWide, uSun)));
-      const direct = uSunTint.mul(mix(straight, round, moss.mul(0.7))).mul(deepShade).mul(past).toConst();
+      // Conserve diffuse micro-roughness shadowing when fine grain normal perturbation fades out past 9-26 m.
+      const microConserve = mix(float(1).sub(gritty.mul(0.032)), float(1), near);
+      const direct = uSunTint.mul(mix(straight, round, moss.mul(0.7))).mul(deepShade).mul(past).mul(microConserve).toConst();
       const seen = (world.sky ? world.sky(xz) : float(1)).toConst();
       // (Light met again in a hollow takes the hollow's colour: after Jimenez and others, 2016.)
       const a3 = albedo.mul(2.0404).sub(0.3324), b3 = albedo.mul(-4.7951).add(0.6417), c3 = albedo.mul(2.7552).add(0.6903), ho = hollow.mul(shaded).toConst();
@@ -394,29 +461,34 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       lit.addAssign(mix(mix(vec3(0.05, 0.06, 0.03), vec3(0.030, 0.028, 0.026), shine), uShade.mul(1.7), smoothstep(-0.1, 0.35, mirror.y)).mul(glance).mul(ho).mul(seen).mul(float(1).sub(moss)));
       const tinted = world.tint ? lit.mul(world.tint(xz)) : lit;
       return vec4(world.air ? world.air(tinted as unknown as Vec3, at as unknown as Vec3) : tinted, 1);
-    })() as unknown as Vec4;
+      })() as unknown as Vec4;
+      return skin;
+    };
 
-    mesh = freedOnceDrawn(new THREE.Mesh(geo, skin));
+    mesh = freedOnceDrawn(new THREE.Mesh(geo, makeSkin(false)));
     mesh.name = "scanned-rocks";
+    fadeMesh = new THREE.Mesh(fadeGeo, makeSkin(true));
+    fadeMesh.name = "scanned-rocks";
     const plain = new THREE.MeshBasicNodeMaterial({ fog: false, colorWrite: false });
     plain.name = "scanned-rocks-depth";
     plain.positionNode = stand().place;
     caster = new THREE.Mesh(geo, plain);
     caster.name = "scanned-rocks-depth";
-    for (const m of [mesh, caster]) m.frustumCulled = false;
+    for (const m of [mesh, fadeMesh, caster]) m.frustumCulled = false;
     mesh.visible = !shadow;
+    fadeMesh.visible = !shadow;
     caster.visible = shadow;
-    group.add(mesh, caster);
+    group.add(mesh, fadeMesh, caster);
   }
 
   function dropMeshes() {
-    for (const m of [mesh, caster]) {
+    for (const m of [mesh, fadeMesh, caster]) {
       if (!m) continue;
       group.remove(m);
       (m.material as THREE.Material).dispose();
       letGoOfNodes(m.material as THREE.Material);
     }
-    mesh = caster = null;
+    mesh = fadeMesh = caster = null;
   }
 
   const joined = (parts: ScannedMesh[]) => {
@@ -427,23 +499,28 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     parts.forEach((p, a) => {
       place.set(p.place, v * 4); map.set(p.map, v * 2); faces.set(p.normal, v * 4); index.set(p.index, c);
       for (let l = 0; l < LEVELS; l++) {
-        const lv = p.levels[Math.min(l, p.levels.length - 1)], d = (a * LEVELS + l) * 5;
-        u[d] = lv.corners; u[d + 2] = c + lv.firstCorner; u[d + 3] = v + lv.firstVertex;
+        const lv = p.levels[Math.min(l, p.levels.length - 1)], d = (a * LEVELS + l) * 5, dFade = (D + a * LEVELS + l) * 5;
+        u[d] = u[dFade] = lv.corners; u[d + 2] = u[dFade + 2] = c + lv.firstCorner; u[d + 3] = u[dFade + 3] = v + lv.firstVertex;
       }
       v += p.place.length / 4;
       c += p.index.length;
     });
     args.needsUpdate = true;
     const g = new THREE.BufferGeometry(), all = new THREE.BufferAttribute(place, 4, true);
-    // (three looks for `position`; the light a corner stands in is the fourth of the same numbers.)
-    g.setAttribute("position", all);
-    g.setAttribute("place", all);
-    g.setAttribute("map", new THREE.BufferAttribute(map, 2, true));
-    g.setAttribute("faces", new THREE.BufferAttribute(faces, 4, true));
-    g.setIndex(new THREE.BufferAttribute(index, 1));
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
-    g.boundingBox = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
-    return g;
+    const mapAttr = new THREE.BufferAttribute(map, 2, true), facesAttr = new THREE.BufferAttribute(faces, 4, true), idxAttr = new THREE.BufferAttribute(index, 1);
+    const sphere = new THREE.Sphere(new THREE.Vector3(), 1e7), box = new THREE.Box3(new THREE.Vector3(-1e7, -1e7, -1e7), new THREE.Vector3(1e7, 1e7, 1e7));
+    const fg = new THREE.BufferGeometry();
+    for (const target of [g, fg]) {
+      // (three looks for `position`; the light a corner stands in is the fourth of the same numbers.)
+      target.setAttribute("position", all);
+      target.setAttribute("place", all);
+      target.setAttribute("map", mapAttr);
+      target.setAttribute("faces", facesAttr);
+      target.setIndex(idxAttr);
+      target.boundingSphere = sphere;
+      target.boundingBox = box;
+    }
+    return { g, fg };
   };
 
   load(options.instances);
@@ -452,8 +529,10 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
   ]).then(([parts, got]) => {
     if (disposed) { got.colour.dispose(); got.normal.dispose(); got.cover.dispose(); return false; }
     pictures = got;
-    geometry = joined(parts);
-    makeMeshes(geometry, got);
+    const built = joined(parts);
+    geometry = built.g;
+    fadeGeometry = built.fg;
+    makeMeshes(geometry, fadeGeometry, got);
     return true;
   }).catch((err) => { console.warn("webgpu-rocks: could not load the scanned rocks:", err); return false; });
 
@@ -465,6 +544,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
     setShadowPass(on) {
       shadow = on;
       if (mesh) mesh.visible = !on;
+      if (fadeMesh) fadeMesh.visible = !on;
       if (caster) caster.visible = on;
     },
     update(renderer, camera, pictureHeight) {
@@ -474,7 +554,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       cameraCullView(camera as THREE.PerspectiveCamera, pictureHeight ?? renderer.getDrawingBufferSize(dots).y, view);
       uEye.value.copy(view.position); uAhead.value.copy(view.forward); uRight.value.copy(view.right); uUp.value.copy(view.up);
       uView.value.set(view.tanHalfX, view.tanHalfY, view.pxPerMetreAt1m, detail.frustumCull ? 1 : 0);
-      uDetail.value.set(detail.tolerance * (shadow ? detail.shadowTolerance : 1), detail.minScreenPx, count);
+      uDetail.value.set(detail.tolerance * (shadow ? detail.shadowTolerance : 1), detail.minScreenPx, count, shadow ? 1 : 0);
       uSun.value.copy(environment.sun).normalize(); uSunTint.value.copy(environment.sunTint); uShade.value.copy(environment.shadeTint);
       uEnv.value.set(environment.moss, environment.lichen, environment.litter, environment.wetness); uWater.value = environment.waterLevel;
       renderer.compute([reset, cull]);
@@ -485,6 +565,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       toCard.clear();
       dropMeshes();
       geometry?.dispose();
+      fadeGeometry?.dispose();
       if (pictures) { pictures.colour.dispose(); pictures.normal.dispose(); pictures.cover.dispose(); }
       reset.dispose(); cull.dispose(); rows.dispose(); shown.dispose(); args.dispose();
     },
