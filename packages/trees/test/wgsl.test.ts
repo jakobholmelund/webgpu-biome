@@ -72,7 +72,7 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
         const stor = (b.computeShader.match(/var<storage/g) || []).length;
         assert.ok(stor <= 8, `${look}(air=${withAir}) compute[${idx}] binds ${stor} storage buffers (> 8 limit)`);
         assert.ok(!/for\s*\(\s*var\s+i\s*:[^]*for\s*\(\s*var\s+i\s*:/s.test(b.computeShader), `${look}(air=${withAir}) compute[${idx}] has shadowed nested loop variable i`);
-        if (b.computeShader.includes("for ( var br : u32")) {
+        if (b.computeShader.includes("for ( var br : u32") && b.computeShader.includes("for ( var bf : u32")) {
           const brSlice = b.computeShader.slice(b.computeShader.indexOf("for ( var br : u32"), b.computeShader.indexOf("for ( var bf : u32"));
           const writeMatch = brSlice.match(/nodeUniform0\.value\[\s*(nodeConst\d+)\s*\]\s*=\s*vec4<f32>\(\s*dot\(/);
           assert.ok(writeMatch, `${look}(air=${withAir}) treeWindStep br loop missing local moment write`);
@@ -81,6 +81,11 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
             !/nodeUniform0\.value/.test(afterWrite),
             `${look}(air=${withAir}) treeWindStep br loop reads/writes treeFrameW after overwriting bOff`,
           );
+        } else if (b.computeShader.includes("for ( var br : u32") && b.computeShader.includes("for ( var dw : u32")) {
+          // Bone-parallel fast path keeps the inward br cascade strictly in workgroup SRAM (zero global RMW).
+          const brSlice = b.computeShader.slice(b.computeShader.indexOf("for ( var br : u32"), b.computeShader.indexOf("for ( var dw : u32"));
+          assert.ok(/var<workgroup>/.test(b.computeShader), `${look}(air=${withAir}) bone-parallel treeWindStep missing workgroup SRAM`);
+          assert.ok(!/nodeUniform0\.value/.test(brSlice), `${look}(air=${withAir}) bone-parallel treeWindStep br loop must not touch global treeFrameW`);
         }
       }
 
@@ -792,7 +797,7 @@ test("setShadowPass(true) disables Hi-Z under default occlusion='canopy', guards
     return b.computeShader;
   });
   assert.ok(shadowShaders.length > 0, "shadow pass runs cull/finish");
-  assert.ok(capturedComputes.length < mainCount - 8, `shadow pass (${capturedComputes.length}) skips Hi-Z & wind passes vs main (${mainCount})`);
+  assert.ok(capturedComputes.length < mainCount - 4, `shadow pass (${capturedComputes.length}) skips Hi-Z (fused 4-pass) & wind passes vs main (${mainCount})`);
   assert.ok(
     shadowShaders.every((s) => !s.includes("atomicMax") && !s.includes("textureLoad")),
     "shadow pass skips Hi-Z canopy-splat and depth-seed passes even when detail.occlusion === 'canopy'",

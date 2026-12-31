@@ -7,6 +7,8 @@
 //
 // Plain TypeScript and arithmetic, no three: unit tests read it directly.
 
+import { buildLeafArrayMips } from "./mips.ts";
+
 /** Alpha cutout threshold matching near Cambium twigs in `engine.ts`. */
 export const LEAF_ALPHA_CUT = 0.22;
 
@@ -303,9 +305,10 @@ export function buildLeafTable(input: LeafTableInput): LeafTable {
   // For alpha coverage expansion, sample mip level 3 (32x32 on 256x256) where leaf cards are ~1-2 px across.
   const covLevel = Math.max(0, Math.min(3, maxUsefulLevel));
 
-  const lowAlb = mipLevel > 0 ? downsampleRgbaArray(albedoData, S, L, mipLevel) : null;
-  const lowNrm = mipLevel > 0 ? downsampleRgbaArray(normalData, S, L, mipLevel) : null;
-  const covAlb = covLevel === mipLevel ? lowAlb : covLevel > 0 ? downsampleRgbaArray(albedoData, S, L, covLevel) : null;
+  const leafMips = mipLevel > 0 || covLevel > 0 ? buildLeafArrayMips(albedoData, normalData, S, L, LEAF_ALPHA_CUT) : null;
+  const lowAlb = mipLevel > 0 && leafMips ? { data: leafMips.albedo[mipLevel].data, S: leafMips.albedo[mipLevel].width, L } : null;
+  const lowNrm = mipLevel > 0 && leafMips ? { data: leafMips.normal[mipLevel].data, S: leafMips.normal[mipLevel].width, L } : null;
+  const covAlb = covLevel === mipLevel ? lowAlb : covLevel > 0 && leafMips ? { data: leafMips.albedo[covLevel].data, S: leafMips.albedo[covLevel].width, L } : null;
 
   const meanLinearColor = (data: Uint8Array, side: number, layer: number): [number, number, number] => {
     const c: [number, number, number] = [0, 0, 0];
