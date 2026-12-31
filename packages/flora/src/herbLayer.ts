@@ -251,7 +251,8 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       If(isBand, () => {
         const side = normalize(cross(n, eye).add(vec3(1e-5, 0, 0))), half = part.w.mul(wide), least = away.div(max(frustum.z, float(1))).mul(0.62), w = max(abs(half), select(shadowPass.greaterThan(0.5), float(0.002), least)), hand = select(half.lessThan(0), float(-1), float(1));
         p.addAssign(side.mul(w.mul(hand)));
-        thin.assign(clamp(abs(half).div(w), float(0.3), float(1)));
+        // Preserve true sub-pixel stem area instead of clamping at 0.3 (which inflated thin meadow stems 4-8x past 10 m).
+        thin.assign(clamp(abs(half).div(w), float(0.01), float(1)));
         n.assign(normalize(eye.mul(0.62).add(side.mul(hand.mul(0.78)))));
       }).ElseIf(isCard, () => {
         const flat = normalize(vec3(eye.x, 0, eye.z).add(vec3(1e-5, 0, 0))), side = vec3(flat.z, 0, flat.x.negate());
@@ -283,12 +284,16 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
       // leaflets, and is right for the froth of a flower head); the card spreads it over its samples.
       const share = min(vPart.w, float(1)).toConst();
-      const cover = select(isStem, share, clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater).or(isWool), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1)).mul(select(isSpine, share, float(1)))).toConst();
+      const photoCut = clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater).or(isWool), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1)).toConst();
+      // Area-preserving stochastic coverage for sub-pixel bands/spines under temporal accumulation:
+      // discard (1 - share) of pixels and keep surviving pixels at full cover so alphaToCoverage never double-attenuates;
+      // without temporal accumulation (`shared.pattern == 0`), keep smooth MSAA alphaToCoverage (`cover = share`).
+      const thinStoch = shared.pattern.greaterThan(0).and(shadowPass.lessThan(0.5)).and(isStem.or(isSpine)).and(share.lessThan(0.995)).toConst();
+      const cover = select(isStem, select(thinStoch, float(1), share), photoCut.mul(select(isSpine.and(thinStoch.not()), share, float(1)))).toConst();
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
-      Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.04))));
-      // (A host that gathers frames takes one sample to a dot in each, and has none to spread a stem's share over: it is there
-      // in so many of the frames instead, each part and each plant in others. Without this it would be a whole dot wide, however thin.)
-      Discard(isStem.or(isSpine).and(shared.pattern.greaterThan(0)).and(fract(screenCoordinate.x.mul(0.75488).add(screenCoordinate.y.mul(0.56984)).add(shared.pattern).add(vPart.y.mul(17)).add(vShare.z.mul(31))).greaterThanEqual(share.mul(1.2))));
+      Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.01))));
+      const stemHash = fract(screenCoordinate.x.mul(0.754877666).add(screenCoordinate.y.mul(0.569840291)).add(shared.pattern).add(vPart.y.mul(17.31)).add(vShare.z.mul(31.73)));
+      Discard(thinStoch.and(stemHash.greaterThanEqual(share)));
       const out = vec3(0, 0, 0).toVar();
       If(shadowPass.lessThan(0.5), () => {
         const view = normalize(camPos.sub(vAt)).toConst(), n0 = normalize(vNormal).toConst(), under = isLeaf.or(isFlower).or(isWool).and(frontFacing.not());

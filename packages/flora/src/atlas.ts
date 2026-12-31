@@ -823,12 +823,74 @@ async function loadCellsPixels(
   }
 }
 
+const SRGB_TO_LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
+
+/**
+ * Fill transparent texels (`alpha < 16`) with nearby/mean opaque RGB so hardware mipmaps
+ * of `DataArrayTexture` never average thin blades or sprigs against black background.
+ */
+function bleedTransparentRgb(data: Uint8Array, size: number, layers: number): Uint8Array {
+  const layerPx = size * size;
+  const out = data.slice();
+  const toSrgb = (v: number) => Math.min(255, Math.max(0, Math.round(Math.pow(v, 1 / 2.2) * 255)));
+  for (let l = 0; l < layers; l++) {
+    const base = l * layerPx * 4;
+    let sr = 0, sg = 0, sb = 0, sw = 0;
+    for (let i = 0; i < layerPx; i++) {
+      const o = base + i * 4;
+      const a = out[o + 3];
+      if (a >= 16) {
+        sr += SRGB_TO_LIN[out[o]] * a;
+        sg += SRGB_TO_LIN[out[o + 1]] * a;
+        sb += SRGB_TO_LIN[out[o + 2]] * a;
+        sw += a;
+      }
+    }
+    if (sw <= 0) continue;
+    const mr = toSrgb(sr / sw), mg = toSrgb(sg / sw), mb = toSrgb(sb / sw);
+    // Two-pass 4-neighbour linear-light RGB dilation from opaque edge texels into immediate transparent fringe.
+    const valid = new Uint8Array(layerPx);
+    for (let i = 0; i < layerPx; i++) if (out[base + i * 4 + 3] >= 16) valid[i] = 1;
+    for (let pass = 0; pass < 2; pass++) {
+      const next = valid.slice();
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const i = y * size + x;
+          if (valid[i]) continue;
+          let r = 0, g = 0, b = 0, n = 0;
+          if (x > 0 && valid[i - 1]) { const o = base + (i - 1) * 4; r += SRGB_TO_LIN[out[o]]; g += SRGB_TO_LIN[out[o + 1]]; b += SRGB_TO_LIN[out[o + 2]]; n++; }
+          if (x + 1 < size && valid[i + 1]) { const o = base + (i + 1) * 4; r += SRGB_TO_LIN[out[o]]; g += SRGB_TO_LIN[out[o + 1]]; b += SRGB_TO_LIN[out[o + 2]]; n++; }
+          if (y > 0 && valid[i - size]) { const o = base + (i - size) * 4; r += SRGB_TO_LIN[out[o]]; g += SRGB_TO_LIN[out[o + 1]]; b += SRGB_TO_LIN[out[o + 2]]; n++; }
+          if (y + 1 < size && valid[i + size]) { const o = base + (i + size) * 4; r += SRGB_TO_LIN[out[o]]; g += SRGB_TO_LIN[out[o + 1]]; b += SRGB_TO_LIN[out[o + 2]]; n++; }
+          if (n > 0) {
+            const o = base + i * 4;
+            out[o] = toSrgb(r / n);
+            out[o + 1] = toSrgb(g / n);
+            out[o + 2] = toSrgb(b / n);
+            next[i] = 1;
+          }
+        }
+      }
+      valid.set(next);
+    }
+    for (let i = 0; i < layerPx; i++) {
+      if (!valid[i]) {
+        const o = base + i * 4;
+        out[o] = mr;
+        out[o + 1] = mg;
+        out[o + 2] = mb;
+      }
+    }
+  }
+  return out;
+}
+
 function buildScanArrayPair(
   px: { size: number; cells: number[]; albedo: Uint8Array; normal: Uint8Array },
   resolution: FloraScanResolution,
 ): FloraScanAtlases {
   const aniso = resolution === "full" ? 8 : 4;
-  const albedo = new THREE.DataArrayTexture(px.albedo.slice(), px.size, px.size, px.cells.length);
+  const albedo = new THREE.DataArrayTexture(bleedTransparentRgb(px.albedo, px.size, px.cells.length), px.size, px.size, px.cells.length);
   albedo.name = "flora-scan-albedo";
   albedo.format = THREE.RGBAFormat;
   albedo.type = THREE.UnsignedByteType;

@@ -93,6 +93,7 @@ export function buildFloraCoverageMips(
   let h = px.height;
   let cellSize = cell;
 
+  const srgbToLin = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
   while (w > 1 || h > 1) {
     level++;
     const nw = Math.max(1, w >> 1);
@@ -111,10 +112,24 @@ export function buildFloraCoverageMips(
         const q1 = j0 * w + i1;
         const q2 = j1 * w + i0;
         const q3 = j1 * w + i1;
+        // Alpha-weighted linear-light RGB averaging prevents transparent black background from darkening thin blades/sprigs at coarse mips.
+        const a0 = alpha[q0], a1 = alpha[q1], a2 = alpha[q2], a3 = alpha[q3];
+        const aSum = a0 + a1 + a2 + a3;
+        const w0 = aSum > 1e-4 ? a0 : 0.25;
+        const w1 = aSum > 1e-4 ? a1 : 0.25;
+        const w2 = aSum > 1e-4 ? a2 : 0.25;
+        const w3 = aSum > 1e-4 ? a3 : 0.25;
+        const invW = 1 / (w0 + w1 + w2 + w3);
         for (let ch = 0; ch < 3; ch++) {
-          data[o + ch] = Math.round((rgb[q0 * 4 + ch] + rgb[q1 * 4 + ch] + rgb[q2 * 4 + ch] + rgb[q3 * 4 + ch]) / 4);
+          const lin =
+            (srgbToLin[rgb[q0 * 4 + ch]] * w0 +
+              srgbToLin[rgb[q1 * 4 + ch]] * w1 +
+              srgbToLin[rgb[q2 * 4 + ch]] * w2 +
+              srgbToLin[rgb[q3 * 4 + ch]] * w3) *
+            invW;
+          data[o + ch] = Math.min(255, Math.max(0, Math.round(Math.pow(lin, 1 / 2.2) * 255)));
         }
-        nextAlpha[j * nw + i] = (alpha[q0] + alpha[q1] + alpha[q2] + alpha[q3]) / 4;
+        nextAlpha[j * nw + i] = aSum * 0.25;
       }
     }
 

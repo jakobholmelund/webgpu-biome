@@ -698,13 +698,22 @@ export function makeCushionGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
       const ang = (k / cards) * Math.PI * 2 + azOff;
       const dx = Math.cos(ang);
       const dz = Math.sin(ang);
-      const rx = -dz * (loose ? 0.56 : 0.64);
-      const rz = dx * (loose ? 0.56 : 0.64);
-      const topH = (loose ? 0.88 : 0.72) + jitter(variant, 10 + k) * 0.08;
-      const i0 = pushVertex(b, -rx, 0, -rz, dx * 0.35, 0.94, dz * 0.35, 0, 0, 1, 0.375);
-      const i1 = pushVertex(b, rx, 0, rz, dx * 0.35, 0.94, dz * 0.35, 1, 0, 1, 0.375);
-      const i2 = pushVertex(b, -rx * 0.72 + dx * 0.16, topH, -rz * 0.72 + dz * 0.16, dx * 0.5, 0.86, dz * 0.5, 0, 1, 1, 0.875);
-      const i3 = pushVertex(b, rx * 0.72 + dx * 0.16, topH, rz * 0.72 + dz * 0.16, dx * 0.5, 0.86, dz * 0.5, 1, 1, 1, 0.875);
+      // Bilberry is vase-shaped (narrow woody base, airy bright leafy crown); other cushions are mounded.
+      const baseScale = bilberry ? 0.30 : loose ? 0.56 : 0.64;
+      const topScale = bilberry ? 0.56 : loose ? 0.44 : 0.50;
+      const rx0 = -dz * baseScale;
+      const rz0 = dx * baseScale;
+      const rx1 = -dz * topScale;
+      const rz1 = dx * topScale;
+      const topH = (bilberry ? 0.80 : loose ? 0.88 : 0.72) + jitter(variant, 10 + k) * 0.08;
+      const baseOcc = bilberry ? 0.38 : 0.375;
+      const topOcc = bilberry ? 0.65 : 0.875;
+      const nyBase = bilberry ? 0.78 : 0.94;
+      const nyTop = bilberry ? 0.80 : 0.86;
+      const i0 = pushVertex(b, -rx0, 0.08 * (bilberry ? 1 : 0), -rz0, dx * 0.45, nyBase, dz * 0.45, 0, 0, 1, baseOcc);
+      const i1 = pushVertex(b, rx0, 0.08 * (bilberry ? 1 : 0), rz0, dx * 0.45, nyBase, dz * 0.45, 1, 0, 1, baseOcc);
+      const i2 = pushVertex(b, -rx1 + dx * 0.14, topH, -rz1 + dz * 0.14, dx * 0.48, nyTop, dz * 0.48, 0, 1, 1, topOcc);
+      const i3 = pushVertex(b, rx1 + dx * 0.14, topH, rz1 + dz * 0.14, dx * 0.48, nyTop, dz * 0.48, 1, 1, 1, topOcc);
       setVertexSkin(b, i0, 0, 0, 0, k, 0, 0);
       setVertexSkin(b, i1, 0, 0, 0, k, 0, 0);
       setVertexSkin(b, i2, 0, 0, 0, k, 0.95, 0.8);
@@ -1084,8 +1093,46 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
   const b = createBuilder(yAspect, 1, "rosette", form, tier, quality);
 
   if (tier === 1) {
+    if (sedge || cotton) {
+      // Matched tussock LOD: 18 arching crossed blades with matching cohorts, tussock crown & side normals (~88 tris vs ~1500 in tier 0).
+      addEllipsoidOrb(b, 0, -0.015, 0, cotton ? 0.165 : 0.15, 0.075 / yAspect, cotton ? 0.165 : 0.15, 0, 20, 2, 5, 0, 0.05);
+      const fronds = 18;
+      for (let f = 0; f < fronds; f++) {
+        const h01 = hash01(f * 53 + variant * 19);
+        const az = f * 2.399963 + azOff;
+        const ca = Math.cos(az);
+        const sa = Math.sin(az);
+        const rx = -sa;
+        const rz = ca;
+        const inner = f < 5;
+        const senescent = f >= 11;
+        const cohort = inner ? 1 : senescent ? 2 : 0;
+        const pIdx = cohort * 10 + (f % 9);
+        const r0 = inner ? 0.03 : senescent ? 0.08 : 0.05;
+        const reach = (inner ? 0.44 : senescent ? 0.72 : 0.68) + h01 * 0.18;
+        const lift = (inner ? 0.94 : senescent ? 0.46 : 0.68) + h01 * 0.16;
+        const wMid = (cotton ? 0.068 : 0.095) * (senescent ? 1.1 : 1.0);
+        const start = b.positions.length / 3;
+        for (let s = 0; s <= 2; s++) {
+          const v = s / 2;
+          const dist = r0 + v * reach;
+          const y = Math.max(0.015, 0.02 + Math.sin(v * Math.PI * (senescent ? 0.72 : 0.62)) * lift - v * v * (inner ? 0.08 : senescent ? 0.28 : 0.20));
+          const hw = wMid * (s === 0 ? 0.56 : s === 1 ? 1.0 : 0.26);
+          const nx = ca * (s === 2 ? 0.55 : 0.38);
+          const ny = s === 2 ? 0.68 : 0.90;
+          const nz = sa * (s === 2 ? 0.55 : 0.38);
+          const iL = pushVertex(b, ca * dist - rx * hw, y, sa * dist - rz * hw, nx, ny, nz, 0, v, 1, pIdx);
+          const iR = pushVertex(b, ca * dist + rx * hw, y, sa * dist + rz * hw, nx, ny, nz, 1, v, 1, pIdx);
+          setVertexSkin(b, iL, ca * r0, 0.02, sa * r0, f % 12, v, v * 0.75);
+          setVertexSkin(b, iR, ca * r0, 0.02, sa * r0, f % 12, v, v * 0.75);
+        }
+        b.indices.push(start, start + 1, start + 2, start + 1, start + 3, start + 2);
+        b.indices.push(start + 2, start + 3, start + 4, start + 3, start + 5, start + 4);
+      }
+      return finalizeGeometry(b);
+    }
     // Low-poly LOD rosette matching each form's silhouette (~24-40 tris).
-    const fronds = sedge || cotton ? 8 : 6;
+    const fronds = 6;
     const pk = sword ? 4 : royal ? 5 : 1;
     for (let f = 0; f < fronds; f++) {
       const az = f * 2.399963 + azOff;
@@ -1093,9 +1140,9 @@ export function makeRosetteGeometry(opts: FloraGeometryOptions = {}): THREE.Buff
       const sa = Math.sin(az);
       const rx = -sa;
       const rz = ca;
-      const reach = sedge || cotton ? 0.68 : strap ? 0.86 : bracken ? 1.08 : sword ? 1.12 : 0.98;
-      const lift = sedge || cotton ? 0.96 : strap ? 0.7 : bracken ? 0.92 : royal ? 1.04 : 0.85;
-      const wMid = sedge || cotton ? 0.055 : strap ? 0.2 : sword ? 0.17 : bracken ? 0.34 : 0.3;
+      const reach = strap ? 0.86 : bracken ? 1.02 : sword ? 1.12 : 0.98;
+      const lift = strap ? 0.7 : bracken ? 0.88 : royal ? 1.04 : 0.85;
+      const wMid = strap ? 0.2 : sword ? 0.17 : bracken ? 0.23 : 0.3;
       const start = b.positions.length / 3;
       for (let s = 0; s <= 2; s++) {
         const v = s / 2;
