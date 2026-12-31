@@ -185,6 +185,8 @@ export interface VolumetricSkyFrame {
   stars?: readonly number[] | THREE.Matrix3;
   /** Per-frame override for `night` options. */
   night?: boolean | NightOptions;
+  /** Per-frame toggle for crepuscular light shafts when `shafts: true` was passed to `createSky` (default true). */
+  shafts?: boolean;
   /** Application-supplied frame load ratio (> 1 means late) for `"auto"` quality. */
   load?: number;
   /** Another number, other clouds. */
@@ -2099,6 +2101,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
       extraF32[36] = domes ? THREE.MathUtils.smoothstep(1 - uniF32[62], 0.86, 0.97) : 1;
       // (How much of what lies before the sun spreads its light: then its face is not to be seen through it as through smoke.)
       if (domes) extraF32[AT.sunSpread] = Math.min(Math.max(middle.cover * 3, extraF32[GREY_AT + 4] * 2, ice.veil * 2, storms.length > 0 ? 1 : 0), 1);
+      const shaftsOn = shaftsOpt && frame.shafts !== false;
       if (domes) {
         const hz = visInput !== undefined ? extraHazePerKm(air, visInput) : 0;
         const duskW = wantNightLuts ? 1 - THREE.MathUtils.smoothstep(sunElevDeg, 6, 12) : 0;
@@ -2117,7 +2120,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
         extraF32.set(nightLight ? nightLight.over : [1, 1, 1], AT.keyOver);
         extraF32[AT.nightGlow] = wantNightLuts && sunElevDeg < 10 ? NIGHT_GLOW : 0;
         extraF32.set(moonDir ?? [0, -1, 0], AT.moonDir);
-        extraF32[AT.shafts] = shaftsOpt && extraF32[GREY_AT + 4] < 0.999 ? 1 : 0;
+        extraF32[AT.shafts] = shaftsOn && extraF32[GREY_AT + 4] < 0.999 ? 1 : 0;
         extraF32[AT.hazeGiven] = visInput !== undefined ? 1 : 0;
         extraF32[AT.lightFollow] = lightFollow;
         extraF32.set(nightLight ? nightLight.sunOver : [1, 1, 1], AT.sunOver);
@@ -2150,7 +2153,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
         const lies = wayMade?.at ?? at;
         extraF32.set([...lies.sun, ...lies.heading, ...from.map((v, i) => v - (wayMade?.from[i] ?? v)), ...lies.lies.slice(0, 3), at.much], 68);
         if (lowWay) {
-          const lat = lowSunWayFor(keyDir, kind.base, deepOf(kind), shaftsOpt, Boolean(nightOpt));
+          const lat = lowSunWayFor(keyDir, kind.base, deepOf(kind), shaftsOn, Boolean(nightOpt));
           walksLow = lat.active && (!lowWayMade || lowWayMade.key !== wayKey || (frameIndex & 15) === 0 || Math.hypot(from[0] - lowWayMade.from[0], from[1] - lowWayMade.from[1]) > 2500);
           if (walksLow) lowWayMade = { at: lat, key: wayKey, from: lowSunWayMiddle(lat, from) };
           const ll = lowWayMade?.at ?? lat;
@@ -2245,7 +2248,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
         if (starsWanted(nightOpt)) {
           if (!starField) void ensureStars(nightOpt);
           const turnArr = frame.stars ? (Array.isArray(frame.stars) ? frame.stars : (frame.stars as THREE.Matrix3).elements) : undefined;
-          starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance, eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg });
+          starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance, eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg, farZ: renderer.reversedDepthBuffer ? 0 : 1 });
         } else if (starField) {
           starField.mesh.visible = false;
         }
@@ -2380,7 +2383,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
       if (starsWanted(nightOpt)) {
         if (!starField) void ensureStars(nightOpt);
         const turnArr = frame.stars ? (Array.isArray(frame.stars) ? frame.stars : (frame.stars as THREE.Matrix3).elements) : undefined;
-        starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance, eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg });
+        starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance, eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg, farZ: renderer.reversedDepthBuffer ? 0 : 1 });
       } else if (starField) {
         starField.mesh.visible = false;
       }

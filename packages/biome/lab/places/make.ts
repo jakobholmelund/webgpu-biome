@@ -16,7 +16,6 @@ import { LEVELS, type Level } from "../grove/levels.ts";
 import { createLife } from "../grove/life.ts";
 import { createShade } from "../grove/shade.ts";
 import { PlantSite } from "../grove/site.ts";
-import type { GroveSky } from "../grove/sky.ts";
 import { type PondOptions, createPond, createWading } from "../grove/water.ts";
 import { createAfar, layAfar } from "./afar.ts";
 import { farther } from "./beyond.ts";
@@ -25,7 +24,7 @@ import { type FaceOf, loadFace } from "./face.ts";
 import { type Lip, createFalls } from "./fall.ts";
 import type { Season } from "../grove/hours.ts";
 import { type PlaceGrounds, groundsOf } from "./grounds.ts";
-import type { HourLight, Made } from "./index.ts";
+import type { HourLight, Made, PlaceSky } from "./index.ts";
 import { openPack } from "./pack.ts";
 import { type Vine, createVines } from "./vines.ts";
 
@@ -287,7 +286,7 @@ export interface MakeOptions {
   own?: readonly OwnWood[];
 }
 
-export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clouds: GroveSky, wind: THREE.Vector3, first: HourLight, telling: (what: string) => void, { laid, room, own: ownFirst = [] }: MakeOptions = {}): Promise<Changing> {
+export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clouds: PlaceSky, wind: THREE.Vector3, first: HourLight, telling: (what: string) => void, { laid, room, own: ownFirst = [] }: MakeOptions = {}): Promise<Changing> {
   /** (What changes with the year is in the shaders made here: they go on hearing of it from this land, whichever takes its place.) */
   const yearly = o.year;
   // (The grounds come, or are made in workers, while the rest is laid out.)
@@ -556,6 +555,11 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   dome.frustumCulled = false;
   dome.renderOrder = 4;
   scene.add(dome);
+  if (clouds.attach) {
+    dome.material.depthTest = false;
+    dome.renderOrder = -1000;
+    clouds.attach(scene);
+  }
 
   if (skyline) scene.add(skyline.object);
   const pondOf = (water: PlaceOf["water"]) => {
@@ -593,7 +597,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   const wind0 = wind.clone();
   let high = 900, turn = 0, mirrored = false, seconds = 0;
   const ahead = new THREE.Vector3(), lastAhead = new THREE.Vector3(), lastAt = new THREE.Vector3(), walker = new THREE.PerspectiveCamera(), shadedFrom = new THREE.Vector3(1e6, 0, 0);
-  const unseenNow = () => [dome, skyline?.object, pond?.mesh, falls?.object, falls?.flat, vines?.object, grass?.object, afar?.object, litter?.object, life.group].filter((x) => x !== undefined && x !== null) as THREE.Object3D[];
+  const unseenNow = () => [dome, scene.getObjectByName("volumetric-sky"), skyline?.object, pond?.mesh, falls?.object, falls?.flat, vines?.object, grass?.object, afar?.object, litter?.object, life.group].filter((x) => x !== undefined && x !== null) as THREE.Object3D[];
   let unseen = unseenNow();
   const solid = [trees?.object, rocks?.object, flora.object, land, beyond].filter((x) => x !== undefined && x !== null) as THREE.Object3D[];
   function casters(eye: THREE.OrthographicCamera, whole: boolean) {
@@ -724,6 +728,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
       if (litter?.object.visible) litter.update(renderer, camera, seconds);
     },
     dispose() {
+      clouds.detach?.(scene);
       trees?.dispose(); crowns?.dispose(); own?.set.dispose(); ownNext?.set.dispose(); rocks?.dispose(); flora.dispose(); grass?.dispose(); afar?.dispose(); litter?.dispose(); pond?.dispose(); falls?.dispose(); vines?.dispose(); life.dispose(); shade.dispose(); sky.dispose(); skyline?.dispose();
       land.geometry.dispose(); beyond.geometry.dispose(); soil.dispose(); scans.dispose(); face?.dispose(); dome.geometry.dispose(); dome.material.dispose();
       for (const d of done) d();

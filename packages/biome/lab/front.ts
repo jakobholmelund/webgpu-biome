@@ -35,3 +35,39 @@ for (const id of LAID) document.getElementById("grounds")!.append(card(grounds.g
 
 const why = await noGpu(), need = document.getElementById("need")!;
 if (why) { need.textContent = NO_GPU[why]; need.hidden = false; }
+
+// ---- "Make your own place" launcher ----
+const makeGo = document.querySelector<HTMLAnchorElement>("#makeGo");
+const makeRoll = document.querySelector<HTMLButtonElement>("#makeRoll");
+const makeSeed = document.querySelector<HTMLInputElement>("#makeSeed");
+const makeWoods = document.querySelector<HTMLSelectElement>("#makeWoods");
+const makeLayout = document.querySelector<HTMLSelectElement>("#makeLayout");
+const makeWeather = document.querySelector<HTMLSelectElement>("#makeWeather");
+const makeTime = document.querySelector<HTMLSelectElement>("#makeTime");
+const makeShafts = document.querySelector<HTMLInputElement>("#makeShafts");
+const placeMaker = document.querySelector<HTMLFormElement>("#placeMaker");
+
+if (makeGo && makeSeed && makeWoods && makeLayout && makeWeather && makeTime && makeShafts && placeMaker) {
+  const syncMakeHref = () => {
+    const seed = Math.max(0, Math.min(999999, Math.trunc(Number(makeSeed.value)) || 0));
+    const params = new URLSearchParams();
+    params.set("seed", String(seed));
+    if (makeWoods.value && makeWoods.value !== "mountain") params.set("woods", makeWoods.value);
+    else if (seed >= 25) params.set("woods", "mountain");
+    if (makeLayout.value) params.set("layout", makeLayout.value);
+    if (makeWeather.value) params.set("weather", makeWeather.value);
+    if (makeTime.value) params.set("time", makeTime.value);
+    if (makeShafts.checked) params.set("shafts", "1");
+    makeGo.href = `${pageAt("grove")}?${params.toString()}`;
+  };
+  for (const el of [makeSeed, makeWoods, makeLayout, makeWeather, makeTime, makeShafts]) {
+    el.addEventListener("input", syncMakeHref);
+    el.addEventListener("change", syncMakeHref);
+  }
+  placeMaker.addEventListener("submit", (e) => { e.preventDefault(); syncMakeHref(); location.href = makeGo.href; });
+  makeRoll?.addEventListener("click", () => {
+    makeSeed.value = String(Math.floor(Math.random() * 999999) + 1);
+    syncMakeHref();
+  });
+  syncMakeHref();
+}

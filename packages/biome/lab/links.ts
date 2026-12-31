@@ -5,7 +5,7 @@
 import type { PlaceName } from "./places/names.ts";
 
 const onSite = () => import.meta.env.MODE === "site";
-export const pageAt = (page: "studio" | "ground" | "trees" | "flora" | "rocks" | "credits"): string => (onSite() ? `./${page}` : `./${page}.html`);
+export const pageAt = (page: "grove" | "clouds" | "studio" | "ground" | "trees" | "flora" | "rocks" | "credits"): string => (onSite() ? `./${page}` : `./${page}.html`);
 export const placeAt = (place: PlaceName): string => (onSite() ? `./${place}` : place === "grove" ? "./grove.html" : `./grove.html?place=${place}`);
 
 /** What a file taken away says of its pictures. */

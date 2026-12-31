@@ -66,7 +66,7 @@ export function tell(plan: Plan, ground: Ground, near = 0, here?: Here, now: Hou
   const [ex, up, sz_] = sunAtHour(now.clock, now.date, { latitude: LATITUDE, turn: plan.sun.turn }), high = Math.asin(up) * DEG, face = dateFace(now.date);
   const woods = woodsOf(plan.woods), words = wordsFor(plan.woods);
   const said: string[] = [
-    `${woods ? sayOf(woods, plan.layout, monthOf(now.date)) : IS[plan.layout]} (seed ${plan.seed}${woods ? `, woods ${woods.name}` : ""}, layout ${plan.layout}, wood ${plan.wood}, flowers ${plan.flowers}). It is ${clockFace(now.clock)} on ${face}. Clouds take ${share(plan.sky.cover)} of the sky, mist ${round(plan.sky.mist * 100) / 100} of 1.`,
+    `${woods ? sayOf(woods, plan.layout, monthOf(now.date)) : IS[plan.layout]} (seed ${plan.seed}${woods ? `, woods ${woods.name}` : ""}, layout ${plan.layout}, wood ${plan.wood}, flowers ${plan.flowers}). It is ${clockFace(now.clock)} on ${face}. Clouds take ${share(plan.sky.cover)} of the sky, mist ${round(plan.sky.mist * 100) / 100} of 1.${plan.sky.weather ? ` Weather: ${plan.sky.weather}.` : ""}${plan.sky.shafts ? " Light shafts are on." : ""}`,
     "Places are told as ahead,right: metres from the spot where the place first opened, looking the way it opened. Less than 0 is behind, or to the left. "
       + (moved ? "Where only a distance and a way are told, they are from where one starts now, beside the way the place first opened." : "Left and right below are as seen from there too."),
     `One starts at ${spot(sx, sz)}, looking ${way(Math.atan2(tx - sx, -(tz - sz)) - bearing)}.${here ? ` The person is at ${spot(here.x, here.z)}, looking ${way(here.toward - bearing)}.` : ""}`,

@@ -154,6 +154,7 @@ export interface StarFieldHandle {
     transTex?: THREE.Texture | null;
     sigmaPx?: number;
     sunElevDeg?: number;
+    farZ?: number;
   }): void;
   dispose(): void;
 }
@@ -207,6 +208,7 @@ export async function createStarField(opts: {
   const uScreen = uniform(new THREE.Vector4(1280, 720, 0.55, 0.014)); // x: w, y: h, z: tanHalfFov, w: eyeHighKm
   const uSunOver = uniform(new THREE.Vector3(1, 1, 1));
   const uReadAlpha = uniform(opts.anywhere ? 0 : 1);
+  const uFarZ = uniform(1);
 
   const aDirMag = attribute("aDirMag", "vec4");
   const aColPhase = attribute("aColPhase", "vec4");
@@ -258,7 +260,7 @@ export async function createStarField(opts: {
   const peakRgb = mul(mul(tAtm, aColPhase.rgb), mul(uSunOver, div(eStar, denom)));
 
   const visible = viewDir.z.lessThan(-0.001).and(dir.y.greaterThan(-0.01)).and(uParams.x.greaterThan(0)).and(cloudAlpha.greaterThan(0.001)).and(earthSeen.greaterThan(0.001));
-  const posOut = select(visible, vec4(ndcCenter.add(offNdc), float(0), float(1)), vec4(2, 2, 2, 1));
+  const posOut = select(visible, vec4(ndcCenter.add(offNdc), uFarZ, float(1)), vec4(2, 2, 2, 1));
 
   const vOffPx = varying(offPx, "vStarOffPx");
   const vPeakRgb = varying(peakRgb, "vStarPeakRgb");
@@ -272,7 +274,8 @@ export async function createStarField(opts: {
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
     blending: THREE.AdditiveBlending,
-    depthTest: false,
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
     depthWrite: false,
     toneMapped: true,
     fog: false,
@@ -295,6 +298,7 @@ export async function createStarField(opts: {
       uParams.value.set(p.eye, p.eSun, p.time, Math.max(p.sigmaPx ?? opts.sigmaPx ?? 0.6, 0.6));
       uScreen.value.set(Math.max(p.width, 1), Math.max(p.height, 1), p.tanHalfFov, Math.max(0.01, p.eyeHighM * 0.001));
       uSunOver.value.fromArray(p.sunOver);
+      uFarZ.value = p.farZ ?? 1;
       mesh.visible = (p.sunElevDeg ?? -10) < 6;
     },
     dispose() {

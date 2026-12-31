@@ -3,6 +3,7 @@
 // and `groundOf` reads the land out of it. Metres; east is +x, south +z, and the water stands at y = 0.
 // `f` is how far ahead of the walker something is, `r` how far to the right.
 
+import { WEATHERS } from "webgpu-clouds";
 import type { Placed, Shape } from "../../grove/layout.ts";
 import { clockFace, dateFace, sunAtHour } from "../../grove/hours.ts";
 import { treeIn, trunkFor } from "../../studio/edits.ts";
@@ -12,7 +13,7 @@ import { distanceTo } from "../path.ts";
 import { type Bed, type Stone, largeStones, putStone } from "../stones.ts";
 import { TAU, between, chance, clamp01, smooth } from "./chance.ts";
 import { ACROSS, type Measured, type Seen, UP, look, measure } from "./eye.ts";
-import { FLOWERING, type FlowerKind, LEADERS, type Leader, MOUNTAINS, type Mountains, type PlaceEdit, type StoneKind, TREE_KINDS, type TreeKind, numberOf } from "./edits.ts";
+import { FLOWERING, type FlowerKind, LEADERS, type Leader, MOUNTAINS, type Mountains, type PlaceEdit, type PlaceWeather, type StoneKind, TREE_KINDS, type TreeKind, numberOf } from "./edits.ts";
 import { wayThrough } from "./way.ts";
 import { type Season, WOODS, type Woods, dayOf, dealt, woodsOf } from "./woods.ts";
 
@@ -32,6 +33,8 @@ export interface Choice {
   light?: Light;
   /** What stands across the water, and which flowers lead in the meadow. */
   mountains?: Mountains; leader?: Leader | (string & {});
+  /** Named weather of webgpu-clouds, and optional crepuscular light shafts. */
+  weather?: PlaceWeather; shafts?: boolean;
   /** What was changed in it by hand, in order (edits.ts). */
   edits?: readonly PlaceEdit[];
   /** The visitor's own trees that are planted in it, made and kept in the studio (../../studio/kept.ts). */
@@ -83,7 +86,7 @@ export interface Plan {
   sown: { kind: FlowerKind; x: number; z: number; r: number; much: number }[];
   /** The day of the year (168 is the middle of June), the hour, and how far the sky is turned. */
   sun: { date: number; clock: number; turn: number };
-  sky: { cover: number; seed: number; mist: number; /** The mist was asked for: it lies as thick in the evening as in the morning. */ asked?: true };
+  sky: { cover: number; seed: number; mist: number; /** The mist was asked for: it lies as thick in the evening as in the morning. */ asked?: true; weather?: PlaceWeather; shafts?: boolean };
   /** From (x, z), toward (x, z), degrees up. */
   views: [number, number, number, number, number][];
   /** The changes that were asked for, and what became of each. */
@@ -217,7 +220,7 @@ export function groundOf(p: Land, grid = false): Ground {
 }
 
 /** One try at a plan. */
-export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flowers = 0.5, season = seasonFor(seed, woods), light = chance(seed, 61) < 0.4 ? "low" : "clear", mountains, leader, edits = [], own: kept = [] }: Choice, pick = 0, moved: { clock?: number; date?: number } = {}): Plan {
+export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flowers = 0.5, season = seasonFor(seed, woods), light = chance(seed, 61) < 0.4 ? "low" : "clear", mountains, leader, weather, shafts, edits = [], own: kept = [] }: Choice, pick = 0, moved: { clock?: number; date?: number } = {}): Plan {
   const own = kept.flatMap((k) => ownTree(k) ?? []), shapes = shapesOf({ own, woods });
   /** Other woods play the same five parts, each in more forms than one; where each tree stands is the number's. */
   const stock = woodsOf(woods), SHAPES = stock?.shapes ?? LAKE_SHAPES, shapeOf = (id: string) => rowOf(SHAPES, id), [SPRUCE, YOUNG, PINE, BIRCH, SLIM] = stock ? (["tall", "young", "second", "light", "slim"] as const).map((part) => stock.parts[part][0]) : PARTS_HERE;
@@ -427,7 +430,7 @@ export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flo
   let [a, b] = evening ? [13, 21] : [13, 4.6];
   for (let i = 0; i < 30; i++) { const c = (a + b) / 2; if (sunAtHour(c, date, { latitude: LATITUDE, turn: 0 })[1] > up) a = c; else b = c; }
   const turned = (clock: number, date: number, toward: number) => { const there = sunAtHour(clock, date, { latitude: LATITUDE, turn: 0 }); return (((toward - Math.atan2(there[0], -there[2])) / RAD + 540) % 360 + 360) % 360 - 180; }, clock = Math.round(a * 20) / 20, sun = { date, clock, turn: turned(clock, date, wantedSun) };
-  const sky = { cover: of(0.28, 0.62, 13), seed: Math.floor(R(13, 1) * 1000), mist: (layout === "tarn" || layout === "stream" ? 0.5 : 0.12) + (dim && !evening ? 0.45 : 0) };
+  const sky: Plan["sky"] = { cover: weather ? WEATHERS[weather].coverage : of(0.28, 0.62, 13), seed: Math.floor(R(13, 1) * 1000), mist: (layout === "tarn" || layout === "stream" ? 0.5 : 0.12) + (dim && !evening ? 0.45 : 0), ...(weather ? { weather } : {}), ...(shafts ? { shafts: true } : {}) };
 
   // ---- Where it is worth standing ----
   const clearOf = (x: number, z: number) => trees.every((t) => Math.hypot(t.x - x, t.z - z) > shapes[t.shape].trunkRadius * t.scale + 0.9) && stones.every((s) => Math.hypot(s.x - x, s.z - z) > 2.2 * s.scale + 0.8), ok = (x: number, z: number) => inland(x, z) > 0.5 && Math.max(Math.abs(x), Math.abs(z)) < WALK - 4 && clearOf(x, z);
@@ -515,10 +518,23 @@ export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flo
       const tops = skylineAt(ground, stand.x, stand.z, x, z);
       return `the sun stands ${Math.max(0, Math.round(high))} degrees high, ${Math.abs(side) < 8 ? "straight ahead" : Math.abs(side) > 172 ? "straight behind" : `${Math.abs(side)} degrees to the ${side > 0 ? "right" : "left"}`}${sun.clock !== was.clock && e.hour === undefined ? `; it is ${clockFace(sun.clock)} now, for by ${clockFace(was.clock)} it would be down on ${dateFace(sun.date)}` : ""}${high < tops - 3 ? "; it is behind the mountains then, and the valley lies in their shade" : high < tops + 3 ? "; that is about as high as the mountains there: look whether it shines into the valley" : ""}`;
     },
-    sky(e: { clouds?: number; mist?: number }) {
-      sky.cover = e.clouds ?? sky.cover;
+    sky(e: { clouds?: number; mist?: number; weather?: PlaceWeather; shafts?: "on" | "off" }) {
+      if (e.weather !== undefined) {
+        sky.weather = e.weather;
+        if (e.clouds === undefined) sky.cover = WEATHERS[e.weather].coverage;
+      }
+      if (e.clouds !== undefined) sky.cover = e.clouds;
       if (e.mist !== undefined) Object.assign(sky, { mist: e.mist, asked: true });
-      return [e.clouds === undefined ? "" : `clouds take ${Math.round(100 * e.clouds)}% of the sky`, e.mist === undefined ? "" : e.mist ? `mist ${e.mist} of 1 lies over water and meadow` : "no mist"].filter(Boolean).join(", ") || "nothing was asked for";
+      if (e.shafts !== undefined) {
+        if (e.shafts === "on") sky.shafts = true;
+        else delete sky.shafts;
+      }
+      return [
+        e.weather === undefined ? "" : `weather is ${e.weather}`,
+        e.clouds === undefined ? "" : `clouds take ${Math.round(100 * e.clouds)}% of the sky`,
+        e.mist === undefined ? "" : e.mist ? `mist ${e.mist} of 1 lies over water and meadow` : "no mist",
+        e.shafts === undefined ? "" : `light shafts ${e.shafts}`,
+      ].filter(Boolean).join(", ") || "nothing was asked for";
     },
   };
   edits.forEach((e, i) => { const act = by[e.do]; if (!act) return; const said = act(e, i); became[i] = typeof said === "string" ? { done: true, says: said } : { done: false, says: said.not }; });

@@ -17,9 +17,11 @@ export const FLOWER_KINDS = {
 /** The days of the year on which they flower, all of them (the flora library's own season for them; the fern has no flowers). */
 export const FLOWERING = [153, 244] as const;
 export const STONE_KINDS = ["boulder", "slab", "stack"] as const;
+export const PLACE_WEATHERS = ["clear", "fair", "broken", "overcast", "rain", "flocks", "veiled", "towers", "storm"] as const;
 export type TreeKind = keyof typeof TREE_KINDS;
 export type FlowerKind = keyof typeof FLOWER_KINDS;
 export type StoneKind = (typeof STONE_KINDS)[number];
+export type PlaceWeather = (typeof PLACE_WEATHERS)[number];
 
 const ahead: Arg = { is: "number", least: -120, most: 170, unit: "m", says: "Metres ahead of where one stands as the place opens; less than 0 is behind." };
 const right: Arg = { is: "number", least: -170, most: 170, unit: "m", says: "Metres to the right of there; less than 0 is to the left." };
@@ -39,9 +41,14 @@ export const PLACE_WORDS = {
   shore: { says: "Brings the lake nearer or puts it farther off. Not for a stream, a meadow without water, or a place that opens beside the shore.", args: { ahead: { is: "number", least: 12, most: 130, unit: "m", says: "How far ahead its near shore lies." }, beach: { is: "number", least: 0.25, most: 1.6, may: true, says: "How wide its pebbles are: 1 as at most lakes, 0.3 grass down to the water." } } },
   start: { says: "Moves the spot where a visitor stands as the place opens, and where they look. Distances go on being told from the first spot.", args: { ahead, right, toward: { is: "number", least: -180, most: 180, unit: "degrees", usual: 0, says: "Where they look: 0 the way the place first opened, 90 to the right, -90 to the left." }, up: { is: "number", least: -30, most: 30, unit: "degrees", usual: 0, says: "Up, or down where less than 0." } } },
   light: { says: "Sets the hour, the day, and from where the sun shines. A day without an hour keeps the sun about as high as it was.", args: {
-    hour: { is: "number", least: 4.4, most: 21.9, may: true, says: "Hour of the day: 6.5 is half past six. In the middle of June the sun rises at 5:15 and sets at 20:45; in the middle of September at 6:50 and 19:10." }, day: { is: "number", least: 128, most: 262, whole: true, may: true, says: "Day of the year: 135 the middle of May, 168 the middle of June, 227 of August, 258 of September, when the birches are golden." },
+    hour: { is: "number", least: 0, most: 24, may: true, says: "Hour of the day, 0 to 24: 6.5 is half past six; past sunset and before sunrise are dusk and night." }, day: { is: "number", least: 128, most: 262, whole: true, may: true, says: "Day of the year: 135 the middle of May, 168 the middle of June, 227 of August, 258 of September, when the birches are golden." },
     from: { is: "number", least: -180, most: 180, unit: "degrees", may: true, says: "Where the sun stands at that hour, beside the way the place opens: 0 straight ahead, 90 to the right, 180 behind." } } },
-  sky: { says: "Sets clouds and mist.", args: { clouds: { is: "number", least: 0, most: 1, may: true, says: "How much of the sky they take." }, mist: { is: "number", least: 0, most: 1, may: true, says: "Mist over water and meadow. It shows while the sun is low, in the morning or the evening." } } },
+  sky: { says: "Sets clouds, mist, weather and light shafts.", args: {
+    clouds: { is: "number", least: 0, most: 1, may: true, says: "How much of the sky they take." },
+    mist: { is: "number", least: 0, most: 1, may: true, says: "Mist over water and meadow. It shows while the sun is low, in the morning or the evening." },
+    weather: { is: "word", of: PLACE_WEATHERS, may: true, says: "Named sky weather." },
+    shafts: { is: "word", of: ["on", "off"], may: true, says: "Light shafts through cloud gaps." },
+  } },
 } as const satisfies Words;
 export type PlaceEdit = Edit;
 /** The same words where the visitor has trees of their own, kept in the studio: those can be planted by their names. */

@@ -80,7 +80,7 @@
     </style>
     <script>
       // (Before anything has come: only where it opens as it was pictured.)
-      { const asked = new URLSearchParams(location.search), place = asked.get("place") || document.documentElement.dataset.place || "grove"; if (!["view", "time", "date", "sky", "cover"].some((k) => asked.has(k))) document.documentElement.dataset.opens = asked.has("seed") ? "made" : ["desert", "lake", "jungle"].includes(place) ? place : "grove"; }
+      { const asked = new URLSearchParams(location.search), place = asked.get("place") || document.documentElement.dataset.place || "grove"; if (!["view", "time", "date", "sky", "cover", "weather", "shafts"].some((k) => asked.has(k))) document.documentElement.dataset.opens = asked.has("seed") ? "made" : ["desert", "lake", "jungle"].includes(place) ? place : "grove"; }
     </script>
     <!-- late -->
   </head>

@@ -14,7 +14,7 @@ import { SHAPES } from "../lakeWood.ts";
 import { type Changing, type Laid, type PlaceOf, layOut, makePlace } from "../make.ts";
 import { type LaidRange, type RangeDress, bearingOf, createRange, layRange, noonOf, survey } from "../mountains.ts";
 import { chance, clamp01, smooth } from "./chance.ts";
-import { FLOWER_KINDS, LEADERS, MOUNTAINS, placeWords } from "./edits.ts";
+import { FLOWER_KINDS, LEADERS, MOUNTAINS, PLACE_WEATHERS, placeWords } from "./edits.ts";
 import { type Choice, type Ground, LATITUDE, LAYOUTS, LIGHTS, type Layout, MOST_OWN, type OwnTree, SEASONS, type Plan, bedOf, compose, dealtShapes, groundOf, layoutFor, ownTree, pickFor, seasonFor, shapesOf, woodsFor } from "./compose.ts";
 import type { Gardener } from "./own.ts";
 import { WOODS, type Woods, farTree, monthOf, plantsOf, sayOf, wordsFor as wordsIn, woodsOf } from "./woods.ts";
@@ -141,11 +141,11 @@ export function placeOf(plan: Plan, lay: (plan: Plan) => Promise<LaidValley> = a
   /** What the page reads of it: these fields are set anew where the place changes. */
   const about = (p: Plan) => ({
     plan: p, says: stock ? sayOf(stock, p.layout, monthOf(p.sun.date)) : SAYS[p.layout].replace("in June", `in ${monthOf(p.sun.date)}`),
-    where: { latitude: LATITUDE, turn: p.sun.turn, beams: 0.5, mist: p.sky.mist, still: p.sky.asked, ...(stock && { season: yearOf(stock) }) }, opens: { clock: p.sun.clock, date: p.sun.date }, clouds: { cover: p.sky.cover, seed: p.sky.seed }, views: p.views,
+    where: { latitude: LATITUDE, turn: p.sun.turn, beams: 0.5, mist: p.sky.mist, still: p.sky.asked, ...(stock && { season: yearOf(stock) }) }, opens: { clock: p.sun.clock, date: p.sun.date }, clouds: { cover: p.sky.cover, seed: p.sky.seed, ...(p.sky.weather ? { weather: p.sky.weather } : {}), ...(p.sky.shafts ? { shafts: true } : {}) }, views: p.views,
   });
   wind.set(0.9 * plan.hand, 0.4, 2);
   const place: MadePlace = {
-    ...about(plan), ground, whole: true, day: [4.4, 21.9], year: stock?.year ?? [128, Math.max(262, plan.sun.date)], wind, heightAt: ground.heightAt, grounds: stock ? groundsFor(stock) : GROUNDS,
+    ...about(plan), ground, whole: true, day: [0, 24], year: stock?.year ?? [128, Math.max(262, plan.sun.date)], wind, heightAt: ground.heightAt, grounds: stock ? groundsFor(stock) : GROUNDS,
     dry: (x, z) => ground.inland(x, z) > -0.4 && Math.abs(x) < 126 && Math.abs(z) < 126,
     async make(renderer, clouds, light, telling) {
       telling("Raising the mountains");
@@ -199,7 +199,8 @@ export function choiceIn(query: URLSearchParams): Choice & { pick?: number } {
   const own = query.getAll("tree").slice(0, 2 * MOST_OWN.kinds).map((text) => ({ name: text.slice(0, text.indexOf(":")), recipe: text.slice(text.indexOf(":") + 1) })).filter((k, _, all) => isKept(k) && ownTree(k) !== null && keptAs(all, k.name) === k).slice(0, MOST_OWN.kinds);
   // (The woods are the number's where none are asked for. The mountains' own go without a name.)
   const asked = one("woods", WOODS) ?? woodsFor(seed), woods = asked === "mountain" ? undefined : asked, stock = woodsOf(woods), words = placeWords(own.map((k) => k.name), wordsIn(woods)), edits = query.getAll("edit").slice(0, 4 * MOST_KEPT).map((text) => unspell(words, text)).filter((e): e is Edit => !("why" in e)).slice(0, MOST_KEPT);
-  return { ...(own.length ? { own } : {}), seed, layout: one("layout", LAYOUTS), ...(woods && { woods }), season: one("season", SEASONS), light: one("light", LIGHTS), wood: share("wood"), flowers: share("flowers"), mountains: one("mountains", MOUNTAINS), leader: stock ? one("leader", Object.keys(stock.leads)) : one("leader", LEADERS), pick, edits };
+  const weather = one("weather", PLACE_WEATHERS), shafts = query.get("shafts") === "1" ? true : undefined;
+  return { ...(own.length ? { own } : {}), seed, layout: one("layout", LAYOUTS), ...(woods && { woods }), season: one("season", SEASONS), light: one("light", LIGHTS), wood: share("wood"), flowers: share("flowers"), mountains: one("mountains", MOUNTAINS), leader: stock ? one("leader", Object.keys(stock.leads)) : one("leader", LEADERS), ...(weather && { weather }), ...(shafts && { shafts }), pick, edits };
 }
 /** What a number deals where nothing else is asked for, as `compose` has it. */
 export const usually = (seed: number, woods?: Woods) => ({ layout: layoutFor(seed), wood: 0.5, flowers: 0.5, season: seasonFor(seed, woods), light: chance(seed, 61) < 0.4 ? "low" : "clear" }) as const;
@@ -215,7 +216,8 @@ export const chosenIn = (query: URLSearchParams): Chosen => { const { pick, edit
 export function wordsFor({ edits, own = [], hand: _hand, ...choice }: Chosen): string {
   const said = [`seed=${choice.seed}`], usual = usually(choice.seed, choice.woods) as Record<string, unknown>;
   const stands = { ...choice, woods: choice.woods ?? "mountain" }; usual.woods = woodsFor(choice.seed);
-  for (const key of ["layout", "woods", "wood", "flowers", "season", "light", "mountains", "leader"] as const) if (stands[key] !== undefined && stands[key] !== usual[key]) said.push(`${key}=${stands[key]}`);
+  for (const key of ["layout", "woods", "wood", "flowers", "season", "light", "mountains", "leader", "weather"] as const) if (stands[key] !== undefined && stands[key] !== usual[key]) said.push(`${key}=${stands[key]}`);
+  if (choice.shafts) said.push("shafts=1");
   if (choice.pick !== pickOf(choice)) said.push(`pick=${choice.pick}`);
   const words = placeWords(own.map((k) => k.name), wordsIn(choice.woods));
   return [...said, ...usedOf(own, edits).map((k) => `tree=${k.name}:${k.recipe}`), ...edits.map((e) => `edit=${spell(words, e)}`)].join("&");

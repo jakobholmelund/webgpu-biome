@@ -19,7 +19,7 @@ export function sitePage(html: string): string {
   ] : [];
   return html
     .replace(/href="\.\/grove\.html\?place=(\w+)"/g, 'href="./$1"')
-    .replace(/href="\.\/(\w+)\.html(?=[#"])/g, 'href="./$1')
+    .replace(/href="\.\/(\w+)\.html(?=[#"?])/g, 'href="./$1')
     .replace("</head>", `${[...more, `<link rel="apple-touch-icon" href="/apple-touch-icon.png" />`].map((l) => `  ${l}\n  `).join("")}</head>`);
 }
 

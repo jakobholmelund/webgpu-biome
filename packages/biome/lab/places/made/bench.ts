@@ -9,7 +9,7 @@ import { type Kept, keptAs, readShelf } from "../../studio/kept.ts";
 import type { Made } from "../index.ts";
 import { clockFace } from "../../grove/hours.ts";
 import { type Layout, LAYOUTS, LIGHTS, type Plan, SEASONS, compose, hourLike } from "./compose.ts";
-import { LEADERS, MOUNTAINS, placeWords } from "./edits.ts";
+import { LEADERS, MOUNTAINS, PLACE_WEATHERS, type PlaceWeather, placeWords } from "./edits.ts";
 import { MAP, drawMap } from "./map.ts";
 import { type Chosen, type LaidValley, MOST_KEPT, type MadePlace, chosenIn, layValley, pickOf, placeOf, planOf, usedOf, usually, wordsFor } from "./mountain.ts";
 import { gardener } from "./own.ts";
@@ -28,6 +28,7 @@ const DEAL = {
     wood: { ...share, says: "How much of the land the wood takes. As dealt it is 0.5." }, flowers: { ...share, says: "How much of the meadow the flowers take. As dealt it is 0.5." },
     season: { is: "word", of: SEASONS, may: true, says: "June has its flowers; in September the birches are golden and no flower is out." }, light: { is: "word", of: LIGHTS, may: true, says: "Clear, with the sun well up, or low, an hour from its rise or its setting. For a set hour there is the edit light." },
     mountains: { is: "word", of: MOUNTAINS, may: true, says: "What stands on the skyline." }, leader: { is: "word", of: LEADERS, may: true, says: "Which flowers lead in the meadow." },
+    weather: { is: "word", of: PLACE_WEATHERS, may: true, says: "Named sky weather." },
   },
 } satisfies Word;
 /** `own`: the names of the trees the person has kept in the studio. `woods`: what the place stands in: other trees and flowers there, and another year. */
@@ -73,6 +74,7 @@ export function changed(state: Chosen, edits: readonly Edit[], shelf: readonly K
       says.push(news.map(([k, v]) => `${k} ${v}`).join(", "));
       // (What was set by hand would hide what is asked for now.)
       const lit = kept.length;
+      if (given.weather) kept = kept.filter((k) => !(k.edit.do === "sky" && "weather" in k.edit));
       if (given.light) { kept = kept.filter((k) => k.edit.do !== "light"); hand = undefined; }
       else if (given.season) {
         // (Its day comes with the season. Its hour stays, unless it would be night then.)
@@ -150,7 +152,7 @@ export function openPlace(query: URLSearchParams) {
 
 /** What the bench needs of the page (../../grove.ts). */
 export interface Host {
-  place: MadePlace; grove: Made; canvas: HTMLCanvasElement; day: GroveDay;
+  place: MadePlace; grove: Made; canvas: HTMLCanvasElement; day: GroveDay & { weather?: PlaceWeather; shafts?: boolean };
   /** Where the person stands: x, z, the way they look (radians, as three turns a camera) and how far up. */
   where(): { x: number; z: number; yaw: number; pitch: number };
   /** Puts them there at once. */
@@ -161,6 +163,8 @@ export interface Host {
   frames(many: number, held?: boolean): Promise<boolean>;
   /** The place is another now, or its hour or day. */
   changed(): void;
+  /** Called when the plan's named weather or light shafts changed. */
+  onSkyChange?(weather: PlaceWeather | undefined, shafts: boolean, overSeconds?: number): void;
   /** Says something to the person that takes a while, until it is called with null. */
   saying(what: string | null): void;
 }
@@ -225,6 +229,10 @@ export function createBench(first: Chosen, land: ReturnType<typeof surveyor>, ho
     if (lit.date !== sun.date) day.date = lit.date;
     if (plan.sky.cover !== was.sky.cover) day.cover = plan.sky.cover;
     if (plan.sky.seed !== was.sky.seed) day.seed = plan.sky.seed;
+    const weatherChanged = plan.sky.weather !== was.sky.weather, shaftsChanged = Boolean(plan.sky.shafts) !== Boolean(was.sky.shafts);
+    if (weatherChanged) day.weather = plan.sky.weather;
+    if (shaftsChanged) day.shafts = Boolean(plan.sky.shafts);
+    if (weatherChanged || shaftsChanged) host.onSkyChange?.(plan.sky.weather, Boolean(plan.sky.shafts), laid ? 0 : 12);
     host.changed();
     const at = host.where();
     if (starts(plan) !== starts(was)) host.put(posed(plan.views[0]));

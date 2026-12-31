@@ -8,9 +8,19 @@ import type { Placed } from "../grove/layout.ts";
 import type { Shade } from "../grove/shade.ts";
 import type { GroveSky } from "../grove/sky.ts";
 import type { PlaceGrounds } from "./grounds.ts";
+import type { PlaceWeather } from "./made/edits.ts";
 import { PLACE_NAMES, type PlaceName } from "./names.ts";
 
 export type HourLight = ReturnType<typeof lightAtHour>;
+
+/** A place's sky: the grove's own, or the fuller webgpu-clouds sky of a made place (weathers, shafts, dusk and night). */
+export type PlaceSky = GroveSky & {
+  attach?(scene: THREE.Scene): void;
+  detach?(scene: THREE.Scene): void;
+  setWeather?(name: PlaceWeather | undefined, overSeconds?: number): void;
+  setShafts?(on: boolean): void;
+  lightFor?(clock: number, date: number, where: Where, seconds?: number): HourLight;
+};
 
 /** A place that is there, to be drawn frame by frame. */
 export interface Made {
@@ -43,7 +53,7 @@ export interface Place {
   day: readonly [number, number];
   year?: readonly [number, number];
   /** How much of its sky the clouds take, which day's they are, and the colour of the land they hang over where it is not green. */
-  clouds: { cover: number; seed: number; land?: readonly [number, number, number] };
+  clouds: { cover: number; seed: number; land?: readonly [number, number, number]; weather?: PlaceWeather; shafts?: boolean };
   /** Where the wind blows to (x, z), and how fast (m/s). */
   wind: THREE.Vector3;
   /** Places worth standing: from (x, z), toward (x, z), pitch (degrees). */
@@ -53,7 +63,7 @@ export interface Place {
   grounds?: PlaceGrounds;
   /** Whether a walker may stand there. */
   dry(x: number, z: number): boolean;
-  make(renderer: THREE.WebGPURenderer, clouds: GroveSky, first: HourLight, telling: (what: string) => void): Promise<Made>;
+  make(renderer: THREE.WebGPURenderer, clouds: PlaceSky, first: HourLight, telling: (what: string) => void): Promise<Made>;
 }
 
 /** By their names in the page's address: `?place=desert`. */

@@ -11,11 +11,13 @@ import { createFinish } from "./grove/finish.ts";
 import { clockFace, dateFace, lightAtHour } from "./grove/hours.ts";
 import { LEVELS, LEVEL_NAMES, type LevelName } from "./grove/levels.ts";
 import { createPace, levelName } from "./grove/pace.ts";
-import { GREEN_LAND, type GroveDay, createGroveSky } from "./grove/sky.ts";
+import { GREEN_LAND, createGroveSky } from "./grove/sky.ts";
 import { createTake } from "./grove/take.ts";
-import { placeAt } from "./links.ts";
-import { PLACES } from "./places/index.ts";
+import { pageAt, placeAt } from "./links.ts";
+import { PLACES, type PlaceSky } from "./places/index.ts";
 import type { openPlace } from "./places/made/bench.ts";
+import type { MakerHandle } from "./places/made/maker.ts";
+import type { MadeDay } from "./places/made/sky.ts";
 import { type PlaceName, placeAsked } from "./places/names.ts";
 import { MissingFile, arrived } from "./places/pack.ts";
 import { type Why, shut } from "./shut.ts";
@@ -35,14 +37,21 @@ const stop = (why: Why, fault: unknown): never => {
   throw fault;
 };
 /** A place made from a number (`?seed=7`, places/made/), or one of those with a name. */
-const made = query.has("seed"), opened: { valley?: ReturnType<typeof openPlace> } = {}, asked = made ? { name: "A mountain valley", megabytes: 18, load: async () => { const { openPlace } = await import("./places/made/bench.ts"); return (opened.valley = openPlace(query)).place; } } : PLACES[placeName];
+const made = query.has("seed"), opened: { valley?: ReturnType<typeof openPlace> } = {}, asked = made ? { name: "Make a place", megabytes: 18, load: async () => { const { openPlace } = await import("./places/made/bench.ts"); return (opened.valley = openPlace(query)).place; } } : PLACES[placeName];
 const place = await asked.load().catch((fault) => stop("fetch", fault));
 document.title = `${asked.name} · Biome Graphics`;
 canvas.setAttribute("aria-label", place.says);
 const places = document.querySelector<HTMLSelectElement>("#place")!;
 for (const [id, { name }] of Object.entries(PLACES)) places.add(new Option(name, id, false, !made && id === placeName));
-if (made) places.add(new Option(asked.name, "", false, true), 0);
+if (made) places.add(new Option("Make a place", "", false, true), 0);
+else places.add(new Option("Make a place", "__make__", false, false));
 places.addEventListener("change", () => {
+  if (places.value === "__make__") {
+    const to = new URL(`${pageAt("grove")}?seed=7`, location.href);
+    if (query.has("quality")) to.searchParams.set("quality", query.get("quality")!);
+    location.href = to.href;
+    return;
+  }
   const to = new URL(placeAt(places.value as PlaceName), location.href);
   if (query.has("quality")) to.searchParams.set("quality", query.get("quality")!);
   location.href = to.href;
@@ -50,8 +59,18 @@ places.addEventListener("change", () => {
 // (Come back to by the browser's Back button, the page is as it was left: with the place gone to in its list.)
 addEventListener("pageshow", () => { places.value = made ? "" : placeName; });
 const [FIRST, LAST] = place.day, [YEAR_FIRST, YEAR_LAST] = place.year ?? [place.opens.date, place.opens.date];
-const DAY: GroveDay = { cover: Number(query.get("cover") ?? place.clouds.cover), seed: Number(query.get("sky") ?? place.clouds.seed), land: place.clouds.land ?? GREEN_LAND, clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? place.opens.clock))), date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? place.opens.date))), later: 0 };
-const lightNow = () => lightAtHour(DAY.clock, DAY.date, place.where);
+const DAY: MadeDay = {
+  cover: Number(query.get("cover") ?? place.clouds.cover),
+  seed: Number(query.get("sky") ?? place.clouds.seed),
+  land: place.clouds.land ?? GREEN_LAND,
+  clock: Math.min(LAST, Math.max(FIRST, Number(query.get("time") ?? place.opens.clock))),
+  date: Math.min(YEAR_LAST, Math.max(YEAR_FIRST, Number(query.get("date") ?? place.opens.date))),
+  later: 0,
+  weather: place.clouds.weather,
+  shafts: Boolean(place.clouds.shafts),
+};
+let clouds: PlaceSky | null = null;
+const lightNow = (seconds = 0) => (clouds?.lightFor ? clouds.lightFor(DAY.clock, DAY.date, place.where, seconds) : lightAtHour(DAY.clock, DAY.date, place.where));
 
 const slider = document.querySelector<HTMLInputElement>("#hour")!, clock = document.querySelector<HTMLOutputElement>("#clock")!, play = document.querySelector<HTMLButtonElement>("#play")!;
 const year = document.querySelector<HTMLInputElement>("#year")!, dateSaid = document.querySelector<HTMLOutputElement>("#date")!;
@@ -78,8 +97,11 @@ lacks.hidden = device.features.has("indirect-first-instance");
 renderer.toneMapping = THREE.NoToneMapping;
 
 const camera = new THREE.PerspectiveCamera(52, innerWidth / Math.max(1, innerHeight), 0.12, 1900);
-const clouds = createGroveSky(renderer, camera, DAY, place.wind, lightNow());
-const grove = await place.make(renderer, clouds, lightNow(), telling).catch((fault) => stop(didNotCome(fault) ? "fetch" : "broke", fault));
+const sky: PlaceSky = made
+  ? (await import("./places/made/sky.ts")).createMadeSky(renderer, camera, DAY, place.wind, lightNow(), () => place.where)
+  : createGroveSky(renderer, camera, DAY, place.wind, lightNow());
+clouds = sky;
+const grove = await place.make(renderer, sky, lightNow(), telling).catch((fault) => stop(didNotCome(fault) ? "fetch" : "broke", fault));
 report.steps.made = Math.round(performance.now());
 report.counts = grove.counts;
 void grove.ready.then((all) => { report.pictures = all; report.steps.pictures = Math.round(performance.now()); });
@@ -198,7 +220,7 @@ const resize = () => {
   renderer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight, false);
   high = Math.round(innerHeight * ratio * l.share[1]);
-  clouds.use(high * l.sky.size, l.sky.steps);
+  clouds!.use(high * l.sky.size, l.sky.steps);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 };
@@ -225,6 +247,7 @@ choice.addEventListener("change", () => {
 });
 Object.assign(report, { use, pace, levels: LEVELS, setShare: (to: number) => { share = to; } });
 
+let maker: MakerHandle | null = null;
 /** The picture that stands there while the place is made (grove.html), and how many frames have been whole since. */
 let still = document.querySelector<HTMLElement>("#still"), whole = 0;
 const uncover = () => {
@@ -239,6 +262,7 @@ const uncover = () => {
   const touch = matchMedia("(pointer: coarse)").matches;
   say.textContent = `${touch ? "Drag to look, hold a second finger down to walk" : "Drag to look, W A S D to walk"}${take ? (touch ? ", tap a tree to take it home" : ", click a tree to take it home") : ""}`;
   for (const id of ["day", "fine", "where"]) document.getElementById(id)!.hidden = false;
+  maker?.show();
 };
 // (Whatever may be missing: a place that draws is shown. A slow card's first visit takes its time over the programs, and shows holes before.)
 setTimeout(() => { if (still) uncover(); }, 45000);
@@ -264,9 +288,9 @@ const draw = (now: number) => {
     if (DAY.clock > LAST) DAY.clock = FIRST;
     showHour();
   }
-  const hour = lightNow(), programs = pipelinesOf(renderer);
+  const hour = lightNow(seconds), programs = pipelinesOf(renderer);
   const show = () => {
-    if (!off.has("clouds")) clouds.update(seconds, hour, finish.depth);
+    if (!off.has("clouds")) clouds!.update(seconds, hour, finish.depth);
     finish.begin(share);
     grove.update(camera, seconds, off, hour, high);
     finish.render(hour, off);
@@ -327,7 +351,8 @@ if (opened.valley) {
         return true;
       } finally { driven--; posed = was; }
     },
-    changed() { showHour(); showDate(); report.counts = grove.counts; },
+    changed() { showHour(); showDate(); report.counts = grove.counts; maker?.sync(); },
+    onSkyChange(w, s, over) { clouds?.setWeather?.(w, over); clouds?.setShafts?.(s); },
     saying(what) { if (what) say.textContent = what; say.parentElement!.classList.toggle("gone", !what); },
   }), desk = createDesk(bench, () => sessionStorage);
   report.steps.laid = land.took;
@@ -343,11 +368,27 @@ if (opened.valley) {
   play.addEventListener("click", moving, { capture: true });
   play.addEventListener("click", () => { if (!passing) moved("The day let pass"); });
   Object.assign(report, { took, land, garden: opened.valley.garden });
+  const { mountMaker } = await import("./places/made/maker.ts");
+  maker = mountMaker({
+    bar: document.querySelector<HTMLElement>("#bar")!,
+    place: opened.valley.place,
+    bench,
+    desk,
+    day: DAY,
+    onClock(nextClock, why) {
+      letPass(false);
+      const before = bench.state();
+      DAY.clock = Math.min(LAST, Math.max(FIRST, nextClock));
+      showHour();
+      desk.did(why, before);
+    },
+  });
+  if (!still) maker.show();
   mountCard(desk, { corner: "top right", away: [18, 74] });
 }
 
 addEventListener("pagehide", (e) => {
   if (e.persisted) return;
   renderer.setAnimationLoop(null);
-  take?.dispose(); finish.dispose(); grove.dispose(); clouds.dispose(); boot.dispose();
+  maker?.dispose(); take?.dispose(); finish.dispose(); grove.dispose(); clouds?.dispose(); boot.dispose();
 });

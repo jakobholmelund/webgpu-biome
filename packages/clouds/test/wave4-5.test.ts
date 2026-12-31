@@ -662,4 +662,13 @@ test("Regression: PassClock two-encoder anywhere merge, dynamic night guard, con
     clock.dispose();
     assert.equal(c.resources.size, 0);
   }
+
+  // 8. Star field depth occlusion: stars test against far plane depth (standard & reversed depth) and never write depth.
+  {
+    const starsSrc = readFileSync(resolve(import.meta.dirname, "../src/sky/stars.ts"), "utf8");
+    assert.match(starsSrc, /depthTest:\s*true/);
+    assert.match(starsSrc, /depthFunc:\s*THREE\.LessEqualDepth/);
+    assert.match(starsSrc, /depthWrite:\s*false/);
+    assert.match(starsSrc, /uFarZ/);
+  }
 });
