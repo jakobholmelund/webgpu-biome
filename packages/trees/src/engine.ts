@@ -8765,6 +8765,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return bakeState;
   };
 
+  /**
+   * Draw, and say whether everything asked for could be: where a host has the programs made beside its frames, a mesh
+   * whose program is not there yet is left out without a word. One that failed never comes, so it is not waited for.
+   */
+  const drawnWhole = (renderer: THREE.WebGPURenderer, draw: () => void): boolean => {
+    type Lookup = { get?: (o: object) => { pipeline?: object; error?: boolean } | undefined };
+    const programs = (renderer as unknown as { _pipelines?: Lookup & { isReady?: (o: object) => boolean; backend?: Lookup } })._pipelines;
+    const asked = programs?.isReady;
+    if (!programs || typeof asked !== "function") { draw(); return true; }
+    const own = Object.hasOwn(programs, "isReady");
+    const failed = (o: object): boolean => { const program = programs.get?.(o)?.pipeline; return !!program && programs.backend?.get?.(program)?.error === true; };
+    let whole = true;
+    programs.isReady = (o) => { const there = asked.call(programs, o); if (!there && !failed(o)) whole = false; return there; };
+    try { draw(); } finally {
+      if (own) programs.isReady = asked;
+      else delete programs.isReady;
+    }
+    return whole;
+  };
+
   const bakeImpostors = (renderer: THREE.WebGPURenderer) => {
     if (V === 0) return;
     const state = ensureBaker();
@@ -8774,28 +8794,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     renderer.getClearColor(prevClear);
     const prevAlpha = renderer.getClearAlpha();
     const prevAutoClear = renderer.autoClear;
-    const pipelines = (renderer as unknown as { _pipelines?: { isReady?: (ro: unknown) => boolean } })._pipelines;
-    const origIsReady = pipelines?.isReady;
-    let incomplete = false;
     try {
       renderer.setMRT(null);
       renderer.setClearColor(0x000000, 0);
       renderer.autoClear = false;
-      if (pipelines && origIsReady) {
-        pipelines.isReady = function (ro: unknown) {
-          const ok = origIsReady.call(this, ro);
-          if (!ok) incomplete = true;
-          return ok;
-        };
-      }
       uBakeReversed.value = renderer.reversedDepthBuffer ? 1 : 0;
       for (let v = 0; v < V; v++) {
         uBakeVariant.value = v;
         for (const e of state.entries) e.geom.indirectOffset = v * 20;
         renderer.setRenderTarget(state.rt);
         renderer.clear();
-        renderer.render(state.scene, state.cam);
-        if (incomplete) break;
+        // (Not all of it yet: what was baked before stays, and the next frame tries again. Every variant is drawn with the same programs, so the first one tells.)
+        if (!drawnWhole(renderer, () => renderer.render(state.scene, state.cam))) return;
         const layer = Math.floor(v / impLayout.perLayer);
         const inLayer = v % impLayout.perLayer;
         const dstX = (inLayer % impLayout.perRow) * impLayout.sheetSize;
@@ -8806,9 +8816,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         renderer.copyTextureToTexture(state.rt.textures[0], impAlbedoTex, null, new THREE.Vector3(dstX, dstY, layer));
         renderer.copyTextureToTexture(state.rt.textures[1], impAuxTex, null, new THREE.Vector3(dstX, dstY, layer));
       }
-      if (!incomplete) impDirty = false;
+      impDirty = false;
     } finally {
-      if (pipelines && origIsReady) pipelines.isReady = origIsReady;
       renderer.setMRT(prevMrt);
       renderer.setClearColor(prevClear, prevAlpha);
       renderer.autoClear = prevAutoClear;
