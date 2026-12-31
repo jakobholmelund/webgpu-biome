@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { float } from "three/tsl";
+import { float, vec3 } from "three/tsl";
 import {
   ALL_SPECIES,
   DEFAULT_DETAIL,
@@ -378,6 +378,8 @@ test("farMode: 'leaves' resizes immediately after hidden -> resized -> visible a
   assert.ok(s1, "stats available");
   assert.equal(s1.width, 1280);
   assert.equal(s1.height, 720);
+  assert.equal(s1.totalTiles, Math.ceil(1280 / 32) * Math.ceil(720 / 32));
+  assert.equal(s1.activeTiles, 0);
   assert.ok(s1.maxTwigs <= 350_000, `non-Cambium maxTwigs (${s1.maxTwigs}) bounded <= 350k even for 35k capacity`);
 
   // Simulate onBeforeRender observing the initial 1280x720 size, then hiding, resizing, and showing again.
@@ -398,8 +400,221 @@ test("farMode: 'leaves' resizes immediately after hidden -> resized -> visible a
   assert.ok(s2);
   assert.equal(s2.width, 800, "immediately resized width on frame 0 after hidden->resized->visible");
   assert.equal(s2.height, 600, "immediately resized height on frame 0 after hidden->resized->visible");
+  assert.equal(s2.totalTiles, Math.ceil(800 / 32) * Math.ceil(600 / 32));
+
+  // Odd/prime and >4K viewport dimensions clamp cleanly and keep tile-grid bounds valid (`<= 8160` 32×32 tiles).
+  curW = 1001;
+  curH = 777;
+  t.detail.farLeaves = { ...t.detail.farLeaves, mean: 2 };
+  t.update(renderer, cam, 1.3);
+  const sOdd = await t.farLeavesStats();
+  assert.ok(sOdd);
+  assert.equal(sOdd.width, 1001);
+  assert.equal(sOdd.height, 777);
+  assert.equal(sOdd.totalTiles, Math.ceil(1001 / 32) * Math.ceil(777 / 32));
+
+  curW = 4096;
+  curH = 2304;
+  t.update(renderer, cam, 1.4);
+  const s4k = await t.farLeavesStats();
+  assert.ok(s4k);
+  assert.ok(s4k.width <= 3840 && s4k.height <= 2160, "clamps >4K to <= 3840x2160");
+  assert.ok(s4k.totalTiles <= 65_535, "active 32×32 tile light workgroups fit 1D WebGPU limit");
 
   t.dispose();
+});
+
+test("farMode: 'leaves' optional grade hook compiles with zero overhead when unused and swaps cleanly", () => {
+  const compileFrag = (mesh: THREE.Mesh, renderer: THREE.WebGPURenderer, scene: THREE.Scene, cam: THREE.Camera) => {
+    const ob = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    ob.scene = scene;
+    ob.camera = cam;
+    ob.material = mesh.material as THREE.Material;
+    ob.context.material = mesh.material;
+    ob.build();
+    assert.ok((ob.vertexShader.match(/var<storage/g) || []).length <= 8);
+    assert.ok((ob.fragmentShader.match(/var<storage/g) || []).length <= 8);
+    return ob.fragmentShader;
+  };
+
+  for (const withAir of [true, false]) {
+    const renderer = makeMockRenderer(true);
+    renderer.compute = (() => {}) as unknown as THREE.WebGPURenderer["compute"];
+    renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+    const atm = withAir ? createAtmosphere() : null;
+    const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+    const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+    cam.position.set(0, 6, 10);
+    cam.lookAt(0, 6, -80);
+    cam.updateMatrixWorld();
+    const scene = new THREE.Scene();
+
+    const t = createTrees({
+      trees: [{ x: 0, y: 0, z: -80, species: 0 }],
+      species: [oak],
+      look: "painterly",
+      growthModel: "classic",
+      scans: false,
+      world: atm ? { air: atm.air } : undefined,
+    });
+    scene.add(t.object);
+    t.detail.farMode = "leaves";
+    t.update(renderer, cam, 1.0);
+    const overlay = t.object.children.find((c) => c.name.startsWith("trees-far-leaves-")) as THREE.Mesh;
+    const baseMat = overlay.material;
+    const baseFrag = compileFrag(overlay, renderer, scene, cam);
+
+    // Calling setFarLeavesGrade(null) when already null must be a no-op (no material rebuild).
+    assert.ok(!baseFrag.includes("1.15") && !baseFrag.includes("0.72"), `withAir=${withAir}: ungraded shader has no grade ops`);
+    t.setFarLeavesGrade(null);
+    assert.equal(overlay.material, baseMat, "no-op null grade does not rebuild material");
+
+    // Installing a post-shade colour grade swaps the overlay material cleanly and changes fragment shader.
+    t.setFarLeavesGrade((col, at) => col.mul(vec3(1.15, 1.05, 0.72)).add(at.mul(0)));
+    assert.notEqual(overlay.material, baseMat, "setFarLeavesGrade replaces overlay material");
+    const gradedFrag = compileFrag(overlay, renderer, scene, cam);
+    assert.ok(gradedFrag.includes("1.15") || gradedFrag.includes("0.72"), `withAir=${withAir}: graded WGSL applies host hook`);
+
+    // Clearing the grade restores the zero-overhead ungraded resolve shader.
+    t.setFarLeavesGrade(null);
+    const restoredFrag = compileFrag(overlay, renderer, scene, cam);
+    assert.ok(!restoredFrag.includes("0.72"), `withAir=${withAir}: cleared grade removes host hook`);
+
+    t.dispose();
+    // Calling setFarLeavesGrade after dispose is a safe no-op.
+    t.setFarLeavesGrade((col) => col);
+    t.setFarLeavesGrade(null);
+    atm?.dispose();
+  }
+
+  // Also test world.gradeFarLeaves passed at creation time (applied lazily on first activation).
+  const renderer = makeMockRenderer(true);
+  renderer.compute = (() => {}) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+  cam.position.set(0, 6, 10);
+  cam.lookAt(0, 6, -80);
+  cam.updateMatrixWorld();
+  const scene = new THREE.Scene();
+  const t2 = createTrees({
+    trees: [{ x: 0, y: 0, z: -80, species: 0 }],
+    species: [oak],
+    look: "painterly",
+    growthModel: "classic",
+    scans: false,
+    world: { gradeFarLeaves: (col) => col.mul(vec3(1.23, 1.0, 0.61)) },
+  });
+  scene.add(t2.object);
+  // Zero overlay allocated before farMode = "leaves".
+  t2.update(renderer, cam, 1.0);
+  assert.equal(t2.object.children.some((c) => c.name.startsWith("trees-far-leaves-")), false);
+  t2.detail.farMode = "leaves";
+  t2.update(renderer, cam, 1.1);
+  const ov2 = t2.object.children.find((c) => c.name.startsWith("trees-far-leaves-")) as THREE.Mesh;
+  const frag2 = compileFrag(ov2, renderer, scene, cam);
+  assert.ok(frag2.includes("1.23") && frag2.includes("0.61"), "world.gradeFarLeaves wired lazily on activation");
+  t2.dispose();
+});
+
+test("Cambium woodMaterial (t > 0) far-trunk continuity compiles within storage limits without altering near wood", () => {
+  for (const midBark of [true, false]) {
+    const renderer = makeMockRenderer(true);
+    renderer.compute = (() => {}) as unknown as THREE.WebGPURenderer["compute"];
+    renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+    const birch = ALL_SPECIES.find((s) => s.name === "Silver birch")!;
+    const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+    cam.position.set(0, 6, 200);
+    cam.lookAt(0, 6, 0);
+    cam.updateMatrixWorld();
+    const scene = new THREE.Scene();
+
+    const t = createTrees({
+      trees: [{ x: 0, y: 0, z: 0, species: 0 }],
+      species: [birch],
+      look: "real",
+      growthModel: "cambium",
+      midBark,
+      scans: false,
+    });
+    scene.add(t.object);
+    const woodMeshes: THREE.Mesh[] = [];
+    t.object.traverse((o) => {
+      if (o instanceof THREE.Mesh && (o.name.startsWith("trees-wood-") || o.name.startsWith("trees-strokes-"))) {
+        woodMeshes.push(o);
+      }
+    });
+    assert.ok(woodMeshes.length > 0, "has wood/stroke meshes");
+    for (const mesh of woodMeshes) {
+      const ob = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+        scene: THREE.Scene;
+        camera: THREE.Camera;
+        material: THREE.Material;
+        context: Record<string, unknown>;
+        vertexShader: string;
+        fragmentShader: string;
+        build(): void;
+      };
+      ob.scene = scene;
+      ob.camera = cam;
+      ob.material = mesh.material as THREE.Material;
+      ob.context.material = mesh.material;
+      ob.build();
+      assert.ok((ob.vertexShader.match(/var<storage/g) || []).length <= 8, `${mesh.name} vertex storage <= 8`);
+      assert.ok((ob.fragmentShader.match(/var<storage/g) || []).length <= 8, `${mesh.name} fragment storage <= 8`);
+      if (mesh.name === "trees-strokes-2") {
+        assert.ok(ob.vertexShader.includes("2.8"), "Cambium far strokes include far-trunk continuity floor");
+      }
+    }
+    t.dispose();
+  }
+
+  // Non-Cambium painterly courses must NOT apply Cambium far-trunk stroke widening (`trees-strokes-2`).
+  {
+    const renderer = makeMockRenderer(true);
+    renderer.compute = (() => {}) as unknown as THREE.WebGPURenderer["compute"];
+    renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+    const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+    const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
+    cam.position.set(0, 6, 200);
+    cam.lookAt(0, 6, 0);
+    cam.updateMatrixWorld();
+    const scene = new THREE.Scene();
+    const t = createTrees({
+      trees: [{ x: 0, y: 0, z: 0, species: 0 }],
+      species: [oak],
+      look: "painterly",
+      growthModel: "classic",
+      scans: false,
+    });
+    scene.add(t.object);
+    const strokes2 = t.object.children.find((o) => o.name === "trees-strokes-2") as THREE.Mesh | undefined;
+    assert.ok(strokes2, "non-Cambium has trees-strokes-2");
+    const ob = new THREE.WGSLNodeBuilder(strokes2, renderer) as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+      material: THREE.Material;
+      context: Record<string, unknown>;
+      vertexShader: string;
+      fragmentShader: string;
+      build(): void;
+    };
+    ob.scene = scene;
+    ob.camera = cam;
+    ob.material = strokes2.material as THREE.Material;
+    ob.context.material = strokes2.material;
+    ob.build();
+    assert.ok(!ob.vertexShader.includes("2.8"), "non-Cambium trees-strokes-2 does not widen trunk strokes");
+    t.dispose();
+  }
 });
 
 test("farMode: 'leaves' handles empty forests cleanly", async () => {

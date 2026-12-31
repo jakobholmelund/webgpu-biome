@@ -44,7 +44,7 @@ function makeDabPixels(): Pixels {
 import { leafAtlasPixels, leafCell } from "./leaves.ts";
 import { LEAN_CROWN_SLOPE, LIGHT_CELLS, type LightVolume, SIGMA_MAX, bakeLight, bakeSky, dirToFit, fitToWorld, leafAreaIndex, packLightAtlas, skyAt, sunThrough, worldToCrownFit } from "./light.ts";
 import { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesMode, buildLeafTable, checkFarLeavesDetail, resolveFarLeavesDetail } from "./leafTable.ts";
-import { type FarLeavesController, type FarLeavesStats, createFarLeaves, readTextureArrayLayers } from "./farLeaves.ts";
+import { type FarLeavesController, type FarLeavesGradeFn, type FarLeavesStats, createFarLeaves, readTextureArrayLayers } from "./farLeaves.ts";
 import { crownLobes, lobeCount, withLobes } from "./lobes.ts";
 import { LEAF_SHARE, LEAF_SIZE_OF, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTERLY_DENSITIES, PAINTERLY_ROWS, PAINTERLY_VARIANTS, SCULPTED_COLS, SCULPTED_ROWS, SHEET_CELL, SHEET_COLS, SHEET_ROWS, painterlyAtlasPixels, sculptedAtlasPixels, sheetAtlasPixels } from "./marks.ts";
 import { evalTreeSpeciesPhenology } from "./phenology.ts";
@@ -333,7 +333,7 @@ const MAX_LOBES = 32;
  */
 export type FarMode = "dabs" | "impostor" | "hybrid" | "splat" | "voxels" | "leaves";
 export const FAR_MODES: readonly FarMode[] = ["dabs", "impostor", "hybrid", "splat", "voxels", "leaves"];
-export { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesMode, type FarLeavesStats };
+export { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesGradeFn, type FarLeavesMode, type FarLeavesStats };
 
 /** Hierarchical `SO(3)` wind bones exported per tree into `webgpu-clusters` (`0`: trunk, `1..3`: lower/mid/upper crown). */
 export const CLUSTER_BONES_PER_TREE = 4;
@@ -448,6 +448,12 @@ export interface TreeWorld {
   ground?(xz: Vec2): Float;
   /** Optional topographic/canopy wind exposure multiplier (`0..1`, default `1`) evaluated at `(x, z)`. */
   windShelter?(xz: Vec2): Float;
+  /**
+   * Optional post-shade colour-grading hook for `farMode: "leaves"`, evaluated per winning leaf pixel
+   * before `air`. Zero overhead when omitted; can also be installed or cleared later via
+   * `Trees.setFarLeavesGrade(...)`.
+   */
+  gradeFarLeaves?: FarLeavesGradeFn;
 }
 
 /**
@@ -701,6 +707,11 @@ export interface Trees {
   bakedPineStats(): BakedPineShootsStats | null;
   /** Current frame statistics for opt-in `farMode: "leaves"` (`null` when never activated). */
   farLeavesStats(): Promise<FarLeavesStats | null>;
+  /**
+   * Install, replace, or clear an optional post-shade colour-grading hook for `farMode: "leaves"`
+   * (evaluated per winning leaf pixel before `world.air`, with zero overhead when `null`).
+   */
+  setFarLeavesGrade(grade: FarLeavesGradeFn | null): void;
   dispose(): void;
 }
 
@@ -5543,7 +5554,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       const axis = toWorld(T, fit.point(vec3(0, yVar, 0).add(bwS.dispVar)));
       const toEye = normalize(cameraPosition.sub(axis));
       const side = normalize(cross(vec3(0, 1, 0), toEye).add(vec3(1e-4, 0, 0)));
-      position = axis.add(side.mul(aDab.x.mul(aNormal.x).mul(fit.wood)));
+      const strokeHalf = aNormal.x.mul(fit.wood);
+      const strokeFloor = t === 2 && activeCambiumTwigs
+        ? (() => {
+            const strokePx = strokeHalf.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(axis)), float(0.1)));
+            return select(
+              uLeafBand.x.greaterThan(0.5).and(uShadowPass.lessThan(0.5)),
+              clamp(float(1.25).div(max(strokePx, float(1e-4))), float(1.0), float(2.8)).mul(smoothstep(float(0.08), float(0.20), strokePx)),
+              float(1.0),
+            );
+          })()
+        : float(1.0);
+      position = axis.add(side.mul(aDab.x.mul(strokeHalf.mul(strokeFloor))));
       const n = normalize(side.mul(aDab.x).add(normalize(vec3(toEye.x, 0, toEye.z).add(vec3(0, 0, 1e-4))).mul(0.4)));
       const C = crownAt(T, position, n, aDab.y.mul(0.5).add(0.5));
       const bark = T.srow(1);
@@ -6383,7 +6405,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const facingStump = normalize(mix(facingBase, normalize(radStump.sub(vec3(0, drDh, 0))), stumpRegion));
 
     // (Default width fade. Near ribbons get a coverage filter below, where the colour pass has samples for it.)
-    const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(length(cameraPosition.sub(atCentre)), float(0.1)));
+    const distFromCam = length(cameraPosition.sub(atCentre));
+    const pxAcross = rEff.mul(2).mul(uPxPerM).div(max(distFromCam, float(0.1)));
     // (A pine drawn with cushion cards keeps its shoots inside its cushions: its wood thinner than CUSHION_TWIG
     // is not drawn, which crossed over them as sticks; its limbs, the dark fan under its canopy, are.)
     // As a walker approaches, the physical fascicles reveal the wood they grow
@@ -6425,6 +6448,26 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       m.alphaToCoverage = true;
       m.opacityNode = clamp(min(profile.w, overlap), 0, 1);
     } else {
+      if (t > 0 && activeCambiumTwigs) {
+        // Keep Cambium trunks (and lower farWood scaffold boles) visible through the `farMode: "leaves"`
+        // distance band (150..420 m) where sub-pixel cylinders would otherwise shrink to 0 under `KEEP_THIN`
+        // and drop between pixel centers before far impostors take over. Gated on `uLeafBand.x > 0.5`,
+        // `!shadowPass`, distance past `uLeafBand.y`, and below the upper crown tip (`< 0.84 * height`) so
+        // near/mid trees, mid-distance Overlook branches, bare winter tips, shadow cascades, and
+        // non-`leaves` modes stay untouched.
+        const isFarTier = typeof tier === "number" ? float(tier === 2 ? 1 : 0) : select(tier.equal(uint(2)), float(1), float(0));
+        const farDistMask = smoothstep(uLeafBand.y, uLeafBand.z.mul(1.8), distFromCam);
+        const boleHeightMask = smoothstep(T.vrow0.x.mul(0.84), T.vrow0.x.mul(0.58), positionGeometry.y);
+        const trunkOrFarScaffold = max(isMainStem, isFarTier.mul(0.6)).mul(farDistMask).mul(boleHeightMask);
+        const farTrunkMask = select(
+          uLeafBand.x.greaterThan(0.5).and(uShadowPass.lessThan(0.5)).and(ribbon.lessThan(0.5)),
+          trunkOrFarScaffold,
+          float(0),
+        );
+        const farKeep = smoothstep(float(0.10), float(0.24), pxAcross);
+        const farFloor = clamp(float(1.35).div(max(pxAcross, float(1e-4))), float(1.0), float(3.2)).mul(farKeep);
+        keepThin = mix(thin, farFloor, farTrunkMask);
+      }
       vShares = varying(sharesFor(tier, T), "vWoodShares");
     }
     const surface = moved.add(radial.mul(rVar.mul(keepThin)));
@@ -9645,6 +9688,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   let disposed = false;
   let farLeavesState: FarLeavesController | null = null;
+  let farLeavesGrade: FarLeavesGradeFn | null = world.gradeFarLeaves ?? null;
   let scannedTwigLeavesLoaded = false;
   let farLeavesReadbackDone = false;
   let farLeavesReadbackInFlight = false;
@@ -9736,6 +9780,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         uTime,
         uDrawLeaves,
         table,
+        grade: farLeavesGrade,
         letGoOfMaterial: letGoOfNodes,
       });
       // Late-toggle upgrade: if scanned textures already loaded before `farMode = "leaves"` was turned on,
@@ -9866,6 +9911,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       uTime,
       uDrawLeaves,
       table,
+      grade: farLeavesGrade,
       variantGrowBoost,
       letGoOfMaterial: letGoOfNodes,
       disposeOwned() {
@@ -10659,6 +10705,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     },
     async farLeavesStats() {
       return farLeavesState ? farLeavesState.stats() : null;
+    },
+    setFarLeavesGrade(grade) {
+      farLeavesGrade = grade ?? null;
+      farLeavesState?.setGrade(farLeavesGrade);
     },
     update(renderer, camera, timeS, auxiliaryPass = false, pictureHeight) {
       if (!warnedDepth && !renderer.reversedDepthBuffer) {

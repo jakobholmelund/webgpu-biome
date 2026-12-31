@@ -1,22 +1,29 @@
 // Compute-driven visibility-buffer far-tree leaf renderer (`farMode: "leaves"`).
 //
 // Pipeline per main-camera frame:
-//   1. `treePrep` (GPU WGSL): scans active trees via `treesR` + `treeFrameR`, skips frustum-culled,
-//      hidden, Hi-Z occluded (`f1.z <= 0.001`), leafless, palm, and out-of-band trees with zero CPU
-//      tree loops, and emits compact 64-twig work chunks.
-//   2. `placeArgs` (GPU WGSL): writes indirect dispatch counts for `place`.
-//   3. `place` (TSL compute, <= 8 storage buffers): evaluates per-twig bone wind, world fit, frustum
-//      cull, and crown-volume lighting (`fastPlace` skips 2nd volume lookup when `u0 < 0.5`), writing
-//      compact 80-byte twig records and leaf work batches into a single combined `out` buffer.
-//   4. `workArgs` (GPU WGSL): writes indirect dispatch counts for rasterization.
-//   5. Rasterization (GPU WGSL):
-//      - 64-bit fast path (`atomic-vec2u-min-max`): 1-pass `atomicStoreMax(&vis[idx], vec2u(who, dBits))`
-//      - 32-bit portable fallback (all WebGPU devices): 2-pass `atomicMax` on `visDepth` + winner write `visWho`
-//      Supports both reversed and standard depth dynamically.
-//   6. `light` (GPU WGSL): deferred per-pixel shading of winning screen pixels once (`mean = 1` default),
-//      supporting both `"real"` (Cambium tier-0 look) and `"painterly"` / `"sculpted"` / `"stylized"` looks.
-//   7. Resolve overlay mesh (TSL `MeshBasicNodeMaterial`): fullscreen 3-vertex triangle reading winning
-//      colours + hardware depth and applying host `world.air` in the render pass where `cameraPosition` is live.
+//   1. `enc0` (`tileClear` + `treePrep`, GPU WGSL): clears ONLY previous frame's active 32×32 tiles
+//      in the visibility buffer (1 coalesced 64-thread workgroup per active tile, avoiding a full-screen
+//      29.5 MB blit at 1440p), scans active trees via `treesR` + `treeFrameR` skipping frustum-culled,
+//      hidden, Hi-Z occluded (`f1.z <= 0.001`), leafless, palm, and out-of-band trees, emits compact
+//      128-twig work chunks, writes `place` indirect args, and resets `lightDrawArgs`.
+//   2. `place` (TSL compute, <= 8 storage buffers): evaluates per-twig bone wind, world fit Jacobian,
+//      frustum cull, and crown-volume lighting (`fastPlace` skips 2nd volume lookup when `u0 < 0.5`),
+//      writing compact 80-byte twig records, leaf work batches, and raster indirect count `state[8]`.
+//   3. `enc1` (single GPU compute pass: raster + `tileCompact` + `light`, zero `workArgs` pass):
+//      - Rasterization (`@workgroup_size(64)` linear dispatch):
+//        * 64-bit fast path (`atomic-vec2u-min-max`): 1-pass `atomicStoreMax(&vis[idx], vec2u(who, dBits))`
+//        * 32-bit portable fallback (all WebGPU devices): 2-pass `atomicMax` on `visDepth` + winner `visWho`
+//        Both paths mark touched 32×32 screen tiles via fire-and-forget `atomicStore(&tileHit[tid], 1u)`
+//        (zero RMW atomics, zero `atomicLoad` read-stall, zero WGSL data races; 14.4 KB at 1440p).
+//      - `tileCompact`: vectorized `vec4u` scan self-clears `tileHit`, compacts `activeTiles`, and
+//        writes `light` indirect dispatch args (`[activeTiles, 16, 1]` -> 16 × 8×8 sub-tiles/tile),
+//        resolve `drawIndexedIndirect` args (`[6, activeTiles, 0, 0, 0]`), and next-frame `tileClear`
+//        indirect dispatch args (`[activeTiles, 1, 1]`).
+//      - `light` (`@workgroup_size(8, 8)`): shades ONLY active 32×32 tiles as sixteen 8×8 sub-tiles
+//        (`mean = 1` default) for `"real"` and `"painterly"`/`"sculpted"`/`"stylized"` looks.
+//   4. Resolve overlay mesh (TSL `MeshBasicNodeMaterial`): indirect instanced draw of ONLY active 32×32
+//      screen-tile quads reading winning colours + hardware depth, applying optional post-shade colour
+//      grading (`gradeFarLeaves`) and host `world.air` in the render pass where `cameraPosition` is live.
 
 import * as THREE from "three/webgpu";
 import {
@@ -26,6 +33,7 @@ import {
   Discard,
   atomicAdd,
   atomicLoad,
+  atomicMax,
   clamp,
   computeKernel,
   cross,
@@ -34,6 +42,7 @@ import {
   floatBitsToUint,
   floor,
   fract,
+  instanceIndex,
   localId,
   max,
   min,
@@ -75,6 +84,8 @@ type Vec3 = THREE.Node<"vec3">;
 type Vec4 = THREE.Node<"vec4">;
 type UInt = THREE.Node<"uint">;
 type Vec4ReadStorage = { element(idx: UInt): Vec4 };
+type UIntReadStorage = { element(idx: UInt): UInt };
+type UVec2ReadStorage = { element(idx: UInt): THREE.Node<"uvec2"> };
 
 // WebGPU spec bitflags (avoid requiring ambient GPUBufferUsage / GPUMapMode values in Node builds).
 const GPU_BUF_MAP_READ = 0x0001;
@@ -82,7 +93,6 @@ const GPU_BUF_COPY_SRC = 0x0004;
 const GPU_BUF_COPY_DST = 0x0008;
 const GPU_BUF_UNIFORM = 0x0040;
 const GPU_BUF_STORAGE = 0x0080;
-const GPU_BUF_INDIRECT = 0x0100;
 const GPU_MAP_READ = 0x0001;
 
 const asFloat = (n: unknown): Float => n as unknown as Float;
@@ -92,7 +102,12 @@ const asVec4 = (n: unknown): Vec4 => n as unknown as Vec4;
 /** Number of `u32` words stored per placed twig record (20 * 4 = 80 bytes). */
 export const FAR_LEAVES_REC = 20;
 const BATCH_SIZE = 2;
+const RASTER_WG_SIZE = 64;
 const CHUNK_SIZE = 128;
+const TILE_SHIFT = 5;
+const TILE_SIZE = 1 << TILE_SHIFT; // 32×32 screen tiles (<= 8,160 at 4K; shaded as 16 × 8×8 sub-tiles)
+const TILE_MASK = TILE_SIZE - 1;
+const SUBTILES_PER_TILE = (TILE_SIZE >> 3) * (TILE_SIZE >> 3);
 const MAX_SCREEN_W = 3840;
 const MAX_SCREEN_H = 2160;
 const PREP_UNIFORM_BYTES = 64;
@@ -113,6 +128,7 @@ export interface FarLeavesTreeRows {
 }
 
 export interface FarLeavesFit {
+  across: Float;
   point(p: Vec3): Vec3;
   normal(n: Vec3): Vec3;
   crownUp: Float;
@@ -123,6 +139,12 @@ export interface FarLeavesBoneWind {
   omegaHere: Vec3;
   early: THREE.Node;
 }
+
+/**
+ * Optional post-shade colour-grading hook for `farMode: "leaves"`, evaluated per winning leaf pixel
+ * in the resolve pass before host `world.air` aerial perspective. Zero overhead when omitted.
+ */
+export type FarLeavesGradeFn = (colour: Vec3, at: Vec3) => Vec3;
 
 export interface FarLeavesContext<TTree extends FarLeavesTreeRows = FarLeavesTreeRows> {
   renderer: THREE.WebGPURenderer;
@@ -170,6 +192,8 @@ export interface FarLeavesContext<TTree extends FarLeavesTreeRows = FarLeavesTre
   uTime: Float & { value: number };
   uDrawLeaves: Float & { value: number };
   table: LeafTable;
+  /** Optional post-shade colour-grading hook applied to winning leaf pixels before `world.air`. */
+  grade?: FarLeavesGradeFn | null;
   /** Optional per-variant leaf growth multiplier (used by non-Cambium clump trees to match clump dab coverage). */
   variantGrowBoost?: Float32Array;
   /** Optional cleanup callback for lazily created clump-twig resources owned by `farLeaves`. */
@@ -183,6 +207,8 @@ export interface FarLeavesStats {
   twigs: number;
   jobs: number;
   chunks: number;
+  activeTiles: number;
+  totalTiles: number;
   maxTwigs: number;
   maxWorks: number;
   tableSize: number;
@@ -200,6 +226,7 @@ export interface FarLeavesController {
   readonly height: number;
   readonly placeCompute: THREE.ComputeNode;
   setVisible(visible: boolean): void;
+  setGrade(grade: FarLeavesGradeFn | null): void;
   rebuildTable(table: LeafTable): void;
   draw(params: {
     camera: THREE.Camera;
@@ -281,6 +308,7 @@ struct PrepU {
 @group(0) @binding(4) var<storage, read> varMetaR: array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> jobsChunksW: array<u32>;
 @group(0) @binding(6) var<storage, read_write> state: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> placeArgs: array<atomic<u32>>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -367,6 +395,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   jobsChunksW[jb + 11u] = 0u;
 
   let cBase = atomicAdd(&state[3], nChunks);
+  atomicMax(&placeArgs[0], min(cBase + nChunks, uPrep.maxChunks));
   for (var c = 0u; c < nChunks; c++) {
     let dst = cBase + c;
     if (dst < uPrep.maxChunks) {
@@ -377,31 +406,82 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 `;
 }
 
-function buildPlaceArgsWgsl(maxChunks: number): string {
+function buildTileCompactWgsl(): string {
   return /* wgsl */ `
-@group(0) @binding(0) var<storage, read> state: array<u32>;
-@group(0) @binding(1) var<storage, read_write> args: array<u32>;
-@compute @workgroup_size(1)
-fn main() {
-  let n = min(state[3], ${maxChunks}u);
-  args[0] = min(n, 65535u);
-  args[1] = select(1u, (n + 65534u) / 65535u, n > 0u);
-  args[2] = 1u;
-}
-`;
-}
+struct CompactU {
+  _pad0: mat4x4f,
+  _pad1: vec4f,
+  _pad2: vec4f,
+  _pad3: vec4f,
+  _pad4: vec4f,
+  _pad5: vec4f,
+  size: vec4u,
+};
+@group(0) @binding(0) var<uniform> g: CompactU;
+@group(0) @binding(1) var<storage, read_write> tileHit4: array<vec4u>;
+@group(0) @binding(2) var<storage, read_write> activeTiles: array<u32>;
+@group(0) @binding(3) var<storage, read_write> state: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> lightDrawArgs: array<atomic<u32>>;
+var<workgroup> wgCount: atomic<u32>;
+var<workgroup> wgBase: u32;
+var<workgroup> wgTiles: array<u32, 512>;
 
-function buildWorkArgsWgsl(maxWorks: number, batch: number): string {
-  return /* wgsl */ `
-@group(0) @binding(0) var<storage, read> state: array<u32>;
-@group(0) @binding(1) var<storage, read_write> args: array<u32>;
-@compute @workgroup_size(1)
-fn main() {
-  let batches = min(state[0], ${maxWorks}u);
-  let n = (batches * ${batch}u + 63u) / 64u;
-  args[0] = min(n, 65535u);
-  args[1] = select(1u, (n + 65534u) / 65535u, n > 0u);
-  args[2] = 1u;
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) li: u32) {
+  if (li == 0u) { atomicStore(&wgCount, 0u); }
+  workgroupBarrier();
+  let tilesX = (g.size.x + ${TILE_MASK}u) >> ${TILE_SHIFT}u;
+  let tilesY = (g.size.y + ${TILE_MASK}u) >> ${TILE_SHIFT}u;
+  let numTiles = tilesX * tilesY;
+  let numVec4 = (numTiles + 3u) >> 2u;
+  let vid = gid.x;
+  if (vid < numVec4) {
+    let v = tileHit4[vid];
+    if (any(v != vec4u(0u))) {
+      tileHit4[vid] = vec4u(0u);
+      let baseTid = vid << 2u;
+      if (v.x != 0u && baseTid < numTiles) {
+        let slot = atomicAdd(&wgCount, 1u);
+        let ty = baseTid / tilesX;
+        wgTiles[slot] = (baseTid - ty * tilesX) | (ty << 16u);
+      }
+      if (v.y != 0u && baseTid + 1u < numTiles) {
+        let slot = atomicAdd(&wgCount, 1u);
+        let tid = baseTid + 1u;
+        let ty = tid / tilesX;
+        wgTiles[slot] = (tid - ty * tilesX) | (ty << 16u);
+      }
+      if (v.z != 0u && baseTid + 2u < numTiles) {
+        let slot = atomicAdd(&wgCount, 1u);
+        let tid = baseTid + 2u;
+        let ty = tid / tilesX;
+        wgTiles[slot] = (tid - ty * tilesX) | (ty << 16u);
+      }
+      if (v.w != 0u && baseTid + 3u < numTiles) {
+        let slot = atomicAdd(&wgCount, 1u);
+        let tid = baseTid + 3u;
+        let ty = tid / tilesX;
+        wgTiles[slot] = (tid - ty * tilesX) | (ty << 16u);
+      }
+    }
+  }
+  workgroupBarrier();
+  let n = atomicLoad(&wgCount);
+  if (li == 0u && n > 0u) {
+    let base = atomicAdd(&state[4], n);
+    wgBase = base;
+    let total = min(base + n, numTiles);
+    atomicMax(&lightDrawArgs[0], total);
+    atomicMax(&lightDrawArgs[5], total);
+    atomicMax(&lightDrawArgs[9], total);
+  }
+  workgroupBarrier();
+  for (var i = li; i < n; i += 128u) {
+    let dst = wgBase + i;
+    if (dst < numTiles) {
+      activeTiles[dst] = wgTiles[i];
+    }
+  }
 }
 `;
 }
@@ -587,9 +667,35 @@ function buildLightBodyWgsl(strideVec4: number, mean: number): string {
   colours[at] = tensUp(sum / all);`;
 }
 
-function buildProjectLoopWgsl(workOff: number, maxWorks: number, strideVec4: number, writeExpr: string): string {
+function buildProjectLoopWgsl(
+  workOff: number,
+  maxWorks: number,
+  strideVec4: number,
+  writeExpr: string,
+  trackTiles: boolean,
+): string {
+  const tileMark = trackTiles
+    ? `
+  {
+    let tx0 = u32(lo.x) >> ${TILE_SHIFT}u;
+    let tx1 = u32(hi.x) >> ${TILE_SHIFT}u;
+    let ty0 = u32(lo.y) >> ${TILE_SHIFT}u;
+    let ty1 = u32(hi.y) >> ${TILE_SHIFT}u;
+    let tilesX = (g.size.x + ${TILE_MASK}u) >> ${TILE_SHIFT}u;
+    if (tx0 == tx1 && ty0 == ty1) {
+      atomicStore(&tileHit[ty0 * tilesX + tx0], 1u);
+    } else {
+      for (var ty = ty0; ty <= ty1; ty++) {
+        let row = ty * tilesX;
+        for (var tx = tx0; tx <= tx1; tx++) {
+          atomicStore(&tileHit[row + tx], 1u);
+        }
+      }
+    }
+  }`
+    : "";
   return /* wgsl */ `
-  let at = (wg.x + wg.y * 65535u) * (64u / B) + li / B;
+  let at = (wg.x + wg.y * nwg.x) * (${RASTER_WG_SIZE}u / B) + li / B;
   let totalBatches = min(state[0], ${maxWorks}u);
   if (at >= totalBatches) { return; }
   let item = outBuf[${workOff}u + at];
@@ -640,15 +746,18 @@ function buildProjectLoopWgsl(workOff: number, maxWorks: number, strideVec4: num
   let lo = max(vec2i(ceil(c - e - 0.5)), vec2i(0));
   let hi = min(vec2i(floor(c + e - 0.5)), vec2i(W - 1, H - 1));
   if (lo.x > hi.x || lo.y > hi.y || hi.x - lo.x > 200 || hi.y - lo.y > 200) { return; }
+  let invDet = 1.0 / det;
+  let sb = vec2f(b.y, -b.x) * invDet;
+  let sa = vec2f(-a.y, a.x) * invDet;
   let az = (qa.z - n.z * qa.w) * iw;
   let bz = (qb.z - n.z * qb.w) * iw;
   let who = (item & 0xffffffu) | (j << 24u);
-  let rev = g.size.w != 0u;
+  let rev = g.size.w != 0u;${tileMark}
   for (var y = lo.y; y <= hi.y; y++) {
     for (var x = lo.x; x <= hi.x; x++) {
       let d = vec2f(f32(x), f32(y)) + 0.5 - c;
-      let s = (d.x * b.y - d.y * b.x) / det;
-      let t = (a.x * d.y - a.y * d.x) / det;
+      let s = dot(d, sb);
+      let t = dot(d, sa);
       if (abs(s) > 1.0 || abs(t) > 1.0) { continue; }
       let zNdc = n.z + s * az + t * bz;
       if (rev) {
@@ -667,7 +776,14 @@ function buildProjectLoopWgsl(workOff: number, maxWorks: number, strideVec4: num
   }`;
 }
 
-function buildRaster64Wgsl(workOff: number, maxWorks: number, batch: number, strideVec4: number, mean: number, isPainterly: boolean): string {
+function buildRaster64Wgsl(
+  workOff: number,
+  maxWorks: number,
+  batch: number,
+  strideVec4: number,
+  mean: number,
+  isPainterly: boolean,
+): string {
   return /* wgsl */ `enable atomic_vec2u_min_max;
 @group(0) @binding(0) var<uniform> g: G;
 @group(0) @binding(1) var<storage, read> outBuf: array<u32>;
@@ -676,15 +792,36 @@ function buildRaster64Wgsl(workOff: number, maxWorks: number, batch: number, str
 @group(0) @binding(4) var<storage, read> state: array<u32>;
 @group(0) @binding(5) var<storage, read> seen: array<vec2u>;
 @group(0) @binding(6) var<storage, read_write> colours: array<u32>;
+@group(0) @binding(7) var<storage, read> activeTilesR: array<u32>;
+@group(0) @binding(8) var<storage, read_write> tileHit: array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read_write> visClear: array<vec2u>;
 ${buildShadeHelpersWgsl(batch, isPainterly)}
 @compute @workgroup_size(64)
-fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
-${buildProjectLoopWgsl(workOff, maxWorks, strideVec4, "atomicStoreMax(&vis[idx], vec2u(who, dBits));")}
+fn clear(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
+  let packed = activeTilesR[wg.x];
+  let px = ((packed & 0xffffu) << ${TILE_SHIFT}u) + (li & 31u);
+  if (px >= g.size.x) { return; }
+  let tileY = (packed >> 16u) << ${TILE_SHIFT}u;
+  let maxY = min(tileY + ${TILE_SIZE}u, g.size.y);
+  let stride = g.size.x;
+  for (var py = tileY + (li >> 5u); py < maxY; py += 2u) {
+    visClear[py * stride + px] = vec2u(0u);
+  }
+}
+@compute @workgroup_size(${RASTER_WG_SIZE})
+fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @builtin(local_invocation_index) li: u32) {
+${buildProjectLoopWgsl(workOff, maxWorks, strideVec4, "atomicStoreMax(&vis[idx], vec2u(who, dBits));", true)}
 }
 @compute @workgroup_size(8, 8)
-fn light(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= g.size.x || id.y >= g.size.y) { return; }
-  let at = id.y * g.size.x + id.x;
+fn light(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let tileIdx = wg.x;
+  let maxTiles = ((g.size.x + ${TILE_MASK}u) >> ${TILE_SHIFT}u) * ((g.size.y + ${TILE_MASK}u) >> ${TILE_SHIFT}u);
+  if (tileIdx >= min(state[4], maxTiles)) { return; }
+  let packed = activeTilesR[tileIdx];
+  let px = ((packed & 0xffffu) << ${TILE_SHIFT}u) + ((wg.y & 3u) << 3u) + lid.x;
+  let py = ((packed >> 16u) << ${TILE_SHIFT}u) + ((wg.y >> 2u) << 3u) + lid.y;
+  if (px >= g.size.x || py >= g.size.y) { return; }
+  let at = py * g.size.x + px;
   let v = seen[at];
   if (v.y == 0u) { return; }
   let R = (v.x & 0xffffffu) * ${FAR_LEAVES_REC}u;
@@ -706,7 +843,14 @@ ${buildLightBodyWgsl(strideVec4, mean)}
 `;
 }
 
-function buildRaster32Wgsl(workOff: number, maxWorks: number, batch: number, strideVec4: number, mean: number, isPainterly: boolean): string {
+function buildRaster32Wgsl(
+  workOff: number,
+  maxWorks: number,
+  batch: number,
+  strideVec4: number,
+  mean: number,
+  isPainterly: boolean,
+): string {
   return /* wgsl */ `
 @group(0) @binding(0) var<uniform> g: G;
 @group(0) @binding(1) var<storage, read> outBuf: array<u32>;
@@ -717,19 +861,40 @@ function buildRaster32Wgsl(workOff: number, maxWorks: number, batch: number, str
 @group(0) @binding(6) var<storage, read_write> colours: array<u32>;
 @group(0) @binding(7) var<storage, read> visDepthR: array<u32>;
 @group(0) @binding(8) var<storage, read> visWhoR: array<u32>;
+@group(0) @binding(9) var<storage, read> activeTilesR: array<u32>;
+@group(0) @binding(10) var<storage, read_write> tileHit: array<atomic<u32>>;
+@group(0) @binding(11) var<storage, read_write> visDepthClear: array<u32>;
 ${buildShadeHelpersWgsl(batch, isPainterly)}
 @compute @workgroup_size(64)
-fn mainDepth(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
-${buildProjectLoopWgsl(workOff, maxWorks, strideVec4, "atomicMax(&visDepth[idx], dBits);")}
+fn clear(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
+  let packed = activeTilesR[wg.x];
+  let px = ((packed & 0xffffu) << ${TILE_SHIFT}u) + (li & 31u);
+  if (px >= g.size.x) { return; }
+  let tileY = (packed >> 16u) << ${TILE_SHIFT}u;
+  let maxY = min(tileY + ${TILE_SIZE}u, g.size.y);
+  let stride = g.size.x;
+  for (var py = tileY + (li >> 5u); py < maxY; py += 2u) {
+    visDepthClear[py * stride + px] = 0u;
+  }
 }
-@compute @workgroup_size(64)
-fn mainWho(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
-${buildProjectLoopWgsl(workOff, maxWorks, strideVec4, "if (dBits == visDepthR[idx]) { visWho[idx] = who; }")}
+@compute @workgroup_size(${RASTER_WG_SIZE})
+fn mainDepth(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @builtin(local_invocation_index) li: u32) {
+${buildProjectLoopWgsl(workOff, maxWorks, strideVec4, "atomicMax(&visDepth[idx], dBits);", true)}
+}
+@compute @workgroup_size(${RASTER_WG_SIZE})
+fn mainWho(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @builtin(local_invocation_index) li: u32) {
+${buildProjectLoopWgsl(workOff, maxWorks, strideVec4, "if (dBits == visDepthR[idx]) { visWho[idx] = who; }", false)}
 }
 @compute @workgroup_size(8, 8)
-fn light(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= g.size.x || id.y >= g.size.y) { return; }
-  let at = id.y * g.size.x + id.x;
+fn light(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let tileIdx = wg.x;
+  let maxTiles = ((g.size.x + ${TILE_MASK}u) >> ${TILE_SHIFT}u) * ((g.size.y + ${TILE_MASK}u) >> ${TILE_SHIFT}u);
+  if (tileIdx >= min(state[4], maxTiles)) { return; }
+  let packed = activeTilesR[tileIdx];
+  let px = ((packed & 0xffffu) << ${TILE_SHIFT}u) + ((wg.y & 3u) << 3u) + lid.x;
+  let py = ((packed >> 16u) << ${TILE_SHIFT}u) + ((wg.y >> 2u) << 3u) + lid.y;
+  if (px >= g.size.x || py >= g.size.y) { return; }
+  let at = py * g.size.x + px;
   if (visDepthR[at] == 0u) { return; }
   let who = visWhoR[at];
   let R = (who & 0xffffffu) * ${FAR_LEAVES_REC}u;
@@ -794,7 +959,8 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     if (n > maxTwigsPerVar) maxTwigsPerVar = n;
   }
   const maxBindBytes = dev?.limits?.maxStorageBufferBindingSize ?? 134_217_728;
-  const maxJobs = Math.min(65535, Math.max(64, cap));
+  // Cap at 65,534 so sentinel `0xffff` safely marks overflowed chunk slots.
+  const maxJobs = Math.min(65534, Math.max(64, cap));
   // Size `outBuf = rec(maxTwigs * 80 B) + work(maxWorks * 4 B)` cleanly inside `maxBindBytes`:
   // use exact `maxTwigsPerVar` so small stands with dense mature Cambium trees (6k-8k twigs/tree)
   // never saturate `rec` or `work`, while capping total memory on giant courses (`cap > 10k`).
@@ -808,7 +974,12 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const maxWorksCap = ctx.cambiumMode ? 7_200_000 : 2_500_000;
   const maxWorks = Math.max(131_072, Math.min(maxWorksCap, Math.min(maxWorksByLimit, maxTwigs * 10)));
   const workOff = maxTwigs * FAR_LEAVES_REC;
-  const maxChunks = Math.min(262_144, Math.max(512, Math.ceil((maxTwigs * 1.5) / CHUNK_SIZE)));
+  const maxChunks = Math.min(65_535, Math.max(512, Math.ceil((maxTwigs * 1.5) / CHUNK_SIZE)));
+  // Raster indirect dispatch fits in 1D (`y = 1`, up to 2,097,120 batches) for compact courses and uses
+  // fixed `y = 4` (up to 8,388,480 batches, linear in `wg.x`) for dense Cambium stands — zero `workArgs` pass.
+  const maxWorks1D = Math.floor((65_535 * RASTER_WG_SIZE) / BATCH_SIZE);
+  const rasterDispatchY = maxWorks <= maxWorks1D ? 1 : 4;
+  const batchesPerWgRow = (rasterDispatchY * RASTER_WG_SIZE) / BATCH_SIZE;
 
   // Pack `jobs`, `chunks`, `perm`, and `volBox` into ONE uint storage buffer (`jobsChunksAttr`)
   // so `place` stays strictly within WebGPU's 8-storage-buffer-per-stage limit.
@@ -832,11 +1003,18 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const outAttr = new THREE.StorageBufferAttribute(new Uint32Array(workOff + maxWorks), 1);
   const outW = storage(outAttr, "uint", workOff + maxWorks);
 
-  // `state`: [0] workBatches, [1] recTwigs, [2] activeJobs, [3] activeChunks, [4..7] spare
-  const stateAttr = new THREE.StorageBufferAttribute(new Uint32Array(8), 1);
-  const stateAtomic = storage(stateAttr, "uint", 8).toAtomic();
+  // `state`: [0] workBatches, [1] recTwigs, [2] activeJobs, [3] activeChunks, [4] activeTiles,
+  // [5..7] spare, [8..10] raster indirect dispatch (`[wgX, rasterDispatchY, 1]` at byte 32).
+  const stateAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array(12), 1);
+  const stateAtomic = storage(stateAttr, "uint", 12).toAtomic();
 
   const placeDispatchAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array([0, 1, 1]), 3);
+  // Packed indirect args written by `tileCompact`:
+  //   [0..2]  (byte 0):  `light` indirect dispatch `[activeTiles, 16, 1]` (sixteen 8×8 sub-tiles per 32×32 tile)
+  //   [4..8]  (byte 16): resolve `drawIndexedIndirect` `[6, activeTiles, 0, 0, 0]`
+  //   [9..11] (byte 36): next-frame `tileClear` indirect dispatch `[activeTiles, 1, 1]` (1 workgroup per 32×32 tile)
+  const zeroLightDrawArgs = new Uint32Array([0, SUBTILES_PER_TILE, 1, 0, 6, 0, 0, 0, 0, 0, 1, 1]);
+  const lightDrawArgsAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array(zeroLightDrawArgs), 1);
 
   // Per-variant static metadata for `treePrep` (`3 vec4f` per variant).
   const meanSizeSq = computeVariantMeanTwigSizeSq(ctx.varTwigsArray, ctx.twigsArray, V);
@@ -926,6 +1104,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       If(chunkSlot.lessThan(totalChunks).and(chunkSlot.lessThan(uint(maxChunks))), () => {
         const packed = jobsChunksR.element(uint(chunksOff).add(chunkSlot)).toConst();
         const jobSlot = packed.bitAnd(uint(0xffff)).toConst();
+        If(jobSlot.lessThan(uint(maxJobs)), () => {
         const rank = packed.shiftRight(uint(16)).mul(uint(CHUNK_SIZE)).add(localId.x).toConst();
         const jb = jobSlot.mul(uint(12)).toConst();
         const rd = (k: number): Float => asFloat(uintBitsToFloat(jobsChunksR.element(jb.add(uint(k)))));
@@ -984,7 +1163,13 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
               const worldPos = (q: Vec3) => ctx.toWorld(T, fit.point(q));
               const base = worldPos(foot).toConst();
               const H0 = 0.25;
-              const col = (a: Vec3) => worldPos(foot.add(turn(a).mul(H0))).sub(base).div(H0).toConst();
+              const colY = worldPos(foot.add(vec3(0, H0, 0))).sub(base).div(H0).toConst();
+              const colX = ctx.dirToWorld(T, vec3(T.r3.z.mul(fit.across), float(0), float(0))).toConst();
+              const colZ = ctx.dirToWorld(T, vec3(float(0), float(0), fit.across)).toConst();
+              const col = (a: Vec3) => {
+                const v = turn(a).toConst();
+                return colX.mul(v.x).add(colY.mul(v.y)).add(colZ.mul(v.z)).toConst();
+              };
               const colFwd = col(fwd);
               const mid = base.add(colFwd.mul(size.mul(info.z))).toConst();
 
@@ -1020,19 +1205,28 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                       scatter: float(vol.volScatter).toConst(),
                     };
                   };
+                  const hasVolTex = Boolean(ctx.volBoxArray && ctx.volSunTex && ctx.volMetaTex && ctx.uCambiumVolPack);
                   const singleLit = uFastPlace.greaterThanEqual(0.5).and(u0.lessThan(0.5)).toConst();
-                  const l0 = lit(select(singleLit, info.z, float(0)));
-                  const l1Sky = l0.sky.toVar();
-                  const l1Sun = l0.sun.toVar();
-                  const l1Scat = l0.scatter.toVar();
-                  If(singleLit.not(), () => {
-                    const l1r = lit(info.z.mul(2));
-                    l1Sky.assign(l1r.sky);
-                    l1Sun.assign(l1r.sun);
-                    l1Scat.assign(l1r.scatter);
-                  });
+                  const l0 = lit(hasVolTex ? select(singleLit, info.z, float(0)) : float(0));
+                  let l1Sky: Float = l0.sky;
+                  let l1Sun: Float = l0.sun;
+                  let l1Scat: Float = l0.scatter;
+                  if (hasVolTex) {
+                    const vSky = l0.sky.toVar();
+                    const vSun = l0.sun.toVar();
+                    const vScat = l0.scatter.toVar();
+                    If(singleLit.not(), () => {
+                      const l1r = lit(info.z.mul(2));
+                      vSky.assign(l1r.sky);
+                      vSun.assign(l1r.sun);
+                      vScat.assign(l1r.scatter);
+                    });
+                    l1Sky = vSky;
+                    l1Sun = vSun;
+                    l1Scat = vScat;
+                  }
                   const scatter = pow(shell, float(1.25)).mul(0.14).add(l0.scatter.add(l1Scat).mul(0.05));
-                  const lift = worldPos(foot.add(vec3(0, H0, 0))).sub(base).y.div(H0);
+                  const lift = colY.y;
                   const S0 = T.srow(0);
                   const S2 = T.srow(2);
                   const S12 = T.srow(12);
@@ -1071,6 +1265,13 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
 
                   const nb = uint(n).add(uint(BATCH_SIZE - 1)).div(uint(BATCH_SIZE)).toConst();
                   const w0 = atomicAdd(stateAtomic.element(uint(0)), nb).toConst();
+                  const endRaw = w0.add(nb).toConst();
+                  const endBatches = select(endRaw.lessThan(uint(maxWorks)), endRaw, uint(maxWorks)).toConst();
+                  const prevWg = w0.add(uint(batchesPerWgRow - 1)).div(uint(batchesPerWgRow)).toConst();
+                  const nextWg = endBatches.add(uint(batchesPerWgRow - 1)).div(uint(batchesPerWgRow)).toConst();
+                  If(nextWg.greaterThan(prevWg), () => {
+                    atomicMax(stateAtomic.element(uint(8)), nextWg);
+                  });
                   Loop({ start: uint(0), end: nb, type: "uint", condition: "<" }, ({ i: kb }) => {
                     If(w0.add(kb).lessThan(uint(maxWorks)), () => {
                       outW.element(uint(workOff).add(w0.add(kb))).assign(slot.bitOr(kb.shiftLeft(uint(24))));
@@ -1081,6 +1282,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
             });
           });
         });
+        });
       });
     })(),
     [CHUNK_SIZE, 1, 1],
@@ -1090,19 +1292,17 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   // Static raw WebGPU buffers & pipelines (only created when a real GPUDevice exists).
   const faults: string[] = [];
   let treePrepPipe: GPUComputePipeline | null = null;
-  let placeArgsPipe: GPUComputePipeline | null = null;
-  let workArgsPipe: GPUComputePipeline | null = null;
+  let tileCompactPipe: GPUComputePipeline | null = null;
   let uniformBuf: GPUBuffer | null = null;
-  let workArgsB: GPUBuffer | null = null;
   let varMetaB: GPUBuffer | null = null;
   let leafB: GPUBuffer | null = null;
+  let zeroLightDrawArgsB: GPUBuffer | null = null;
+  const zeroDispatch = new Uint32Array([0, 1, 1]);
+  const zeroState = new Uint32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, rasterDispatchY, 1, 0]);
   const isPainterly = ctx.look !== "real";
+  let curGrade: FarLeavesGradeFn | null = ctx.grade ?? null;
   let bindTreePrep: GPUBindGroup | null = null;
-  let bindTreePrepSrc: { trees: GPUBuffer; frame: GPUBuffer; species: GPUBuffer; jobs: GPUBuffer; state: GPUBuffer } | null = null;
-  let bindPlaceArgs: GPUBindGroup | null = null;
-  let bindPlaceArgsSrc: { state: GPUBuffer; dispatch: GPUBuffer } | null = null;
-  let bindWorkArgs: GPUBindGroup | null = null;
-  let bindWorkArgsSrc: { state: GPUBuffer } | null = null;
+  let bindTreePrepSrc: { trees: GPUBuffer; frame: GPUBuffer; species: GPUBuffer; jobs: GPUBuffer; state: GPUBuffer; dispatch: GPUBuffer } | null = null;
 
   const trackShaderModule = (code: string, label: string): GPUShaderModule => {
     const mod = dev!.createShaderModule({ label, code });
@@ -1118,18 +1318,17 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     dev.pushErrorScope("validation");
     const prepMod = trackShaderModule(buildTreePrepWgsl(), "far-leaves-prep");
     treePrepPipe = dev.createComputePipeline({ layout: "auto", compute: { module: prepMod, entryPoint: "main" } });
-    const placeArgsMod = trackShaderModule(buildPlaceArgsWgsl(maxChunks), "far-leaves-place-args");
-    placeArgsPipe = dev.createComputePipeline({ layout: "auto", compute: { module: placeArgsMod, entryPoint: "main" } });
-    const workArgsMod = trackShaderModule(buildWorkArgsWgsl(maxWorks, BATCH_SIZE), "far-leaves-work-args");
-    workArgsPipe = dev.createComputePipeline({ layout: "auto", compute: { module: workArgsMod, entryPoint: "main" } });
+    const tileCompactMod = trackShaderModule(buildTileCompactWgsl(), "far-leaves-tile-compact");
+    tileCompactPipe = dev.createComputePipeline({ layout: "auto", compute: { module: tileCompactMod, entryPoint: "main" } });
     dev.popErrorScope().then((e) => { if (e) faults.push(e.message.slice(0, 1000)); });
 
     uniformBuf = dev.createBuffer({ size: COMBINED_UNIFORM_BYTES, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
-    workArgsB = dev.createBuffer({ size: 12, usage: GPU_BUF_STORAGE | GPU_BUF_INDIRECT | GPU_BUF_COPY_SRC });
     varMetaB = dev.createBuffer({ size: varMetaArr.byteLength, usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
     dev.queue.writeBuffer(varMetaB, 0, varMetaArr);
     leafB = dev.createBuffer({ size: Math.max(16, ctx.table.data.byteLength), usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
     dev.queue.writeBuffer(leafB, 0, ctx.table.data);
+    zeroLightDrawArgsB = dev.createBuffer({ size: zeroLightDrawArgs.byteLength, usage: GPU_BUF_COPY_SRC | GPU_BUF_COPY_DST });
+    dev.queue.writeBuffer(zeroLightDrawArgsB, 0, zeroLightDrawArgs);
   }
 
   // Screen-resolution & mode-dependent state (`screenState`), recreated cleanly on resize or mode/mean switch.
@@ -1142,13 +1341,25 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     visDepthAttr: THREE.StorageBufferAttribute | null;
     visWhoAttr: THREE.StorageBufferAttribute | null;
     colAttr: THREE.StorageBufferAttribute;
+    activeTilesAttr: THREE.StorageBufferAttribute;
+    visR: UVec2ReadStorage | null;
+    visDepthR: UIntReadStorage | null;
+    colR: UIntReadStorage;
+    activeTilesR: UIntReadStorage;
+    tileHitB: GPUBuffer | null;
+    numTiles: number;
+    numTileVec4: number;
+    hasDirtyTiles: boolean;
+    pipeClear: GPUComputePipeline | null;
     pipe64: GPUComputePipeline | null;
     pipe32d: GPUComputePipeline | null;
     pipe32w: GPUComputePipeline | null;
     pipeLight: GPUComputePipeline | null;
+    bindClear: GPUBindGroup | null;
     bind64: GPUBindGroup | null;
     bind32d: GPUBindGroup | null;
     bind32w: GPUBindGroup | null;
+    bindTileCompact: GPUBindGroup | null;
     bindLight: GPUBindGroup | null;
     mat: THREE.MeshBasicNodeMaterial;
     geo: THREE.BufferGeometry;
@@ -1177,11 +1388,62 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     freeAttr(st.visDepthAttr);
     freeAttr(st.visWhoAttr);
     freeAttr(st.colAttr);
+    freeAttr(st.activeTilesAttr);
+    st.tileHitB?.destroy();
+  };
+
+  // Resolve overlay material: renders ONLY active 32×32 screen-tile quads via `drawIndexedIndirect`
+  // so empty sky/ground tiles never execute `frag_depth`/`Discard` or disturb Early-Z/HSR. Applies
+  // optional post-shade colour grading (`curGrade`) with zero overhead when unused, and host `world.air`.
+  const buildResolveMaterial = (
+    is32: boolean,
+    visR: UVec2ReadStorage | null,
+    visDepthR: UIntReadStorage | null,
+    colR: UIntReadStorage,
+    activeTilesR: UIntReadStorage,
+  ): THREE.MeshBasicNodeMaterial => {
+    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: !ctx.world.air, depthTest: true, depthWrite: true });
+    const packed = activeTilesR.element(instanceIndex).toConst();
+    const tx = float(packed.bitAnd(uint(0xffff)));
+    const ty = float(packed.shiftRight(uint(16)));
+    const x0 = tx.mul(TILE_SIZE);
+    const x1 = min(x0.add(TILE_SIZE), uBufSize.x);
+    const y0 = ty.mul(TILE_SIZE);
+    const y1 = min(y0.add(TILE_SIZE), uBufSize.y);
+    const u = mix(x0, x1, positionGeometry.x).div(uBufSize.x);
+    const v = mix(y0, y1, positionGeometry.y).div(uBufSize.y);
+    mat.vertexNode = vec4(u.mul(2).sub(1), float(1).sub(v.mul(2)), float(0.5), float(1));
+    const pxX = uint(clamp(floor(screenUV.x.mul(uBufSize.x)), float(0), uBufSize.x.sub(1))).toConst();
+    const pxY = uint(clamp(floor(screenUV.y.mul(uBufSize.y)), float(0), uBufSize.y.sub(1))).toConst();
+    const dotAt = pxY.mul(uint(uBufSize.x)).add(pxX).toConst();
+    const dNode = (is32 ? visDepthR!.element(dotAt) : visR!.element(dotAt).y).toConst();
+    const dFloat = asFloat(uintBitsToFloat(dNode));
+    const ndcZ = select(uReversed.greaterThan(0.5), dFloat, float(1).sub(dFloat));
+
+    const grade = curGrade;
+    const needsWorld = Boolean(ctx.world.air || grade);
+    mat.fragmentNode = Fn(() => {
+      Discard(dNode.equal(uint(0)));
+      const rawCol = unpackTens(colR.element(dotAt)).pow2().mul(4);
+      if (!needsWorld) return vec4(rawCol, 1);
+      const ndcX = screenUV.x.mul(2).sub(1);
+      const ndcY = float(1).sub(screenUV.y.mul(2));
+      const clipPos = vec4(ndcX, ndcY, ndcZ, 1);
+      const relH = uInvRotProj.mul(clipPos);
+      const worldPos = relH.xyz.div(relH.w).add(uEye);
+      const graded = grade ? grade(rawCol, worldPos) : rawCol;
+      return vec4(ctx.world.air ? ctx.intoAir(graded, worldPos) : graded, 1);
+    })();
+    mat.depthNode = ndcZ;
+    mat.name = is32 ? "trees-far-leaves-32" : "trees-far-leaves-64";
+    return mat;
   };
 
   const buildScreen = (w: number, h: number, mode: "64bit" | "32bit", mean: number): ScreenState => {
     const is32 = mode === "32bit";
     const pixels = Math.max(1, w * h);
+    const numTiles = Math.max(1, Math.ceil(w / TILE_SIZE) * Math.ceil(h / TILE_SIZE));
+    const numTileVec4 = Math.max(1, Math.ceil(numTiles / 4));
     const visAttr = is32 ? null : new THREE.StorageBufferAttribute(new Uint32Array(pixels * 2), 2);
     const visR = visAttr ? storage(visAttr, "uvec2", pixels).toReadOnly() : null;
     const visDepthAttr = is32 ? new THREE.StorageBufferAttribute(new Uint32Array(pixels), 1) : null;
@@ -1189,19 +1451,26 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     const visWhoAttr = is32 ? new THREE.StorageBufferAttribute(new Uint32Array(pixels), 1) : null;
     const colAttr = new THREE.StorageBufferAttribute(new Uint32Array(pixels), 1);
     const colR = storage(colAttr, "uint", pixels).toReadOnly();
+    const activeTilesAttr = new THREE.StorageBufferAttribute(new Uint32Array(numTiles), 1);
+    const activeTilesR = storage(activeTilesAttr, "uint", numTiles).toReadOnly();
 
+    let pipeClear: GPUComputePipeline | null = null;
     let pipe64: GPUComputePipeline | null = null;
     let pipe32d: GPUComputePipeline | null = null;
     let pipe32w: GPUComputePipeline | null = null;
     let pipeLight: GPUComputePipeline | null = null;
+    let tileHitB: GPUBuffer | null = null;
 
     if (dev) {
+      tileHitB = dev.createBuffer({ size: Math.max(16, numTileVec4 * 16), usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
+
       dev.pushErrorScope("validation");
       const strideVec4 = LEAF_STRIDE_FLOATS / 4;
       const code = is32
         ? buildRaster32Wgsl(workOff, maxWorks, BATCH_SIZE, strideVec4, mean, isPainterly)
         : buildRaster64Wgsl(workOff, maxWorks, BATCH_SIZE, strideVec4, mean, isPainterly);
       const mod = trackShaderModule(code, is32 ? "far-leaves-32" : "far-leaves-64");
+      pipeClear = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "clear" } });
       if (is32) {
         pipe32d = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "mainDepth" } });
         pipe32w = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "mainWho" } });
@@ -1212,34 +1481,13 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       dev.popErrorScope().then((e) => { if (e) faults.push(e.message.slice(0, 1000)); });
     }
 
-    // Resolve overlay material: maps `screenUV` cleanly to `(w, h)` so even a 1-frame resize
-    // or resolution-scale mismatch never reads out of bounds, and applies host `world.air` here
-    // where `cameraPosition` is live.
-    const mat = new THREE.MeshBasicNodeMaterial({ fog: !ctx.world.air, depthTest: true, depthWrite: true });
-    mat.vertexNode = vec4(positionGeometry.xy, 0.5, 1);
-    const pxX = uint(clamp(floor(screenUV.x.mul(uBufSize.x)), float(0), uBufSize.x.sub(1))).toConst();
-    const pxY = uint(clamp(floor(screenUV.y.mul(uBufSize.y)), float(0), uBufSize.y.sub(1))).toConst();
-    const dotAt = pxY.mul(uint(uBufSize.x)).add(pxX).toConst();
-    const dNode = (is32 ? visDepthR!.element(dotAt) : visR!.element(dotAt).y).toConst();
-    const dFloat = asFloat(uintBitsToFloat(dNode));
-    const ndcZ = select(uReversed.greaterThan(0.5), dFloat, float(1).sub(dFloat));
-
-    mat.fragmentNode = Fn(() => {
-      Discard(dNode.equal(uint(0)));
-      const rawCol = unpackTens(colR.element(dotAt)).pow2().mul(4);
-      if (!ctx.world.air) return vec4(rawCol, 1);
-      const ndcX = screenUV.x.mul(2).sub(1);
-      const ndcY = float(1).sub(screenUV.y.mul(2));
-      const clipPos = vec4(ndcX, ndcY, ndcZ, 1);
-      const relH = uInvRotProj.mul(clipPos);
-      const worldPos = relH.xyz.div(relH.w).add(uEye);
-      return vec4(ctx.intoAir(rawCol, worldPos), 1);
-    })();
-    mat.depthNode = ndcZ;
-    mat.name = is32 ? "trees-far-leaves-32" : "trees-far-leaves-64";
+    const mat = buildResolveMaterial(is32, visR, visDepthR, colR, activeTilesR);
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 2, 1, 0, 3, 2]), 1));
+    geo.setIndirect(lightDrawArgsAttr, 16);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.name = mat.name;
@@ -1272,13 +1520,25 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       visDepthAttr,
       visWhoAttr,
       colAttr,
+      activeTilesAttr,
+      visR,
+      visDepthR,
+      colR,
+      activeTilesR,
+      tileHitB,
+      numTiles,
+      numTileVec4,
+      hasDirtyTiles: false,
+      pipeClear,
       pipe64,
       pipe32d,
       pipe32w,
       pipeLight,
+      bindClear: null,
       bind64: null,
       bind32d: null,
       bind32w: null,
+      bindTileCompact: null,
       bindLight: null,
       mat,
       geo,
@@ -1341,6 +1601,17 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     placeCompute,
     setVisible(visible: boolean) {
       if (screen) screen.mesh.visible = visible;
+    },
+    setGrade(grade: FarLeavesGradeFn | null) {
+      if (disposed || curGrade === grade) return;
+      curGrade = grade;
+      if (!screen) return;
+      const prevMat = screen.mat;
+      const nextMat = buildResolveMaterial(screen.mode === "32bit", screen.visR, screen.visDepthR, screen.colR, screen.activeTilesR);
+      screen.mat = nextMat;
+      screen.mesh.material = nextMat;
+      ctx.letGoOfMaterial?.(prevMat);
+      prevMat.dispose();
     },
     rebuildTable(nextTable: LeafTable) {
       if (disposed) return;
@@ -1406,11 +1677,33 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
 
       const clearBuf = st.mode === "32bit" ? gpuBuf(st.visDepthAttr!) : gpuBuf(st.visAttr!);
       const stateGpu = gpuBuf(stateAttr);
+      const lightDrawArgsGpu = gpuBuf(lightDrawArgsAttr);
+      const activeTilesGpu = gpuBuf(st.activeTilesAttr);
+      if (!st.bindClear) {
+        st.bindClear = dev.createBindGroup({
+          layout: st.pipeClear!.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+            { binding: st.mode === "32bit" ? 9 : 7, resource: { buffer: activeTilesGpu } },
+            { binding: st.mode === "32bit" ? 11 : 9, resource: { buffer: clearBuf } },
+          ],
+        });
+      }
       if (activeN <= 0 || !drawLeaves) {
-        const enc = dev.createCommandEncoder({ label: "far-leaves-clear-empty" });
-        enc.clearBuffer(stateGpu);
-        enc.clearBuffer(clearBuf);
-        dev.queue.submit([enc.finish()]);
+        dev.queue.writeBuffer(stateGpu, 0, zeroState);
+        if (st.hasDirtyTiles) {
+          const enc = dev.createCommandEncoder({ label: "far-leaves-clear-empty" });
+          const pClr = enc.beginComputePass({ label: "leaves clear" });
+          pClr.setPipeline(st.pipeClear!);
+          pClr.setBindGroup(0, st.bindClear);
+          pClr.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 36);
+          pClr.end();
+          enc.copyBufferToBuffer(zeroLightDrawArgsB!, 0, lightDrawArgsGpu, 0, zeroLightDrawArgs.byteLength);
+          dev.queue.submit([enc.finish()]);
+          st.hasDirtyTiles = false;
+        } else {
+          dev.queue.writeBuffer(lightDrawArgsGpu, 0, zeroLightDrawArgs);
+        }
         return;
       }
 
@@ -1490,9 +1783,10 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         bindTreePrepSrc.frame !== frameGpu ||
         bindTreePrepSrc.species !== speciesGpu ||
         bindTreePrepSrc.jobs !== jobsGpu ||
-        bindTreePrepSrc.state !== stateGpu
+        bindTreePrepSrc.state !== stateGpu ||
+        bindTreePrepSrc.dispatch !== placeDispatchGpu
       ) {
-        bindTreePrepSrc = { trees: treesGpu, frame: frameGpu, species: speciesGpu, jobs: jobsGpu, state: stateGpu };
+        bindTreePrepSrc = { trees: treesGpu, frame: frameGpu, species: speciesGpu, jobs: jobsGpu, state: stateGpu, dispatch: placeDispatchGpu };
         bindTreePrep = dev.createBindGroup({
           layout: treePrepPipe!.getBindGroupLayout(0),
           entries: [
@@ -1503,28 +1797,28 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
             { binding: 4, resource: { buffer: varMetaB! } },
             { binding: 5, resource: { buffer: jobsGpu } },
             { binding: 6, resource: { buffer: stateGpu } },
+            { binding: 7, resource: { buffer: placeDispatchGpu } },
           ],
         });
       }
-      if (!bindPlaceArgs || !bindPlaceArgsSrc || bindPlaceArgsSrc.state !== stateGpu || bindPlaceArgsSrc.dispatch !== placeDispatchGpu) {
-        bindPlaceArgsSrc = { state: stateGpu, dispatch: placeDispatchGpu };
-        bindPlaceArgs = dev.createBindGroup({
-          layout: placeArgsPipe!.getBindGroupLayout(0),
+      if (!st.bindTileCompact) {
+        st.bindTileCompact = dev.createBindGroup({
+          layout: tileCompactPipe!.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: stateGpu } },
-            { binding: 1, resource: { buffer: placeDispatchGpu } },
+            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+            { binding: 1, resource: { buffer: st.tileHitB! } },
+            { binding: 2, resource: { buffer: activeTilesGpu } },
+            { binding: 3, resource: { buffer: stateGpu } },
+            { binding: 4, resource: { buffer: lightDrawArgsGpu } },
           ],
         });
       }
-      if (!bindWorkArgs || !bindWorkArgsSrc || bindWorkArgsSrc.state !== stateGpu) {
-        bindWorkArgsSrc = { state: stateGpu };
-        bindWorkArgs = dev.createBindGroup({
-          layout: workArgsPipe!.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: stateGpu } },
-            { binding: 1, resource: { buffer: workArgsB! } },
-          ],
-        });
+      // Reset state counters + place indirect args before `enc0` (`lightDrawArgsGpu` is reset
+      // inside `enc0` after sparse `tileClear` consumes the previous frame's active tile list).
+      dev.queue.writeBuffer(stateGpu, 0, zeroState);
+      dev.queue.writeBuffer(placeDispatchGpu, 0, zeroDispatch);
+      if (!st.hasDirtyTiles) {
+        dev.queue.writeBuffer(lightDrawArgsGpu, 0, zeroLightDrawArgs);
       }
 
       // Optional GPU profiling tag support (zero overhead when absent).
@@ -1532,35 +1826,31 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       const prevTag = prof?.tag;
 
       try {
-        // Pass 1+2: clear + GPU treePrep + placeArgs.
+        // Pass 1 (`enc0`): sparse active-tile visibility clear + `treePrep` in ONE compute pass.
         if (prof) prof.tag = "leaves-prep";
         const enc0 = dev.createCommandEncoder({ label: "leaves prep" });
-        enc0.clearBuffer(stateGpu);
-        enc0.clearBuffer(clearBuf);
         const pPrep = enc0.beginComputePass({ label: "leaves treePrep" });
+        if (st.hasDirtyTiles) {
+          pPrep.setPipeline(st.pipeClear!);
+          pPrep.setBindGroup(0, st.bindClear);
+          pPrep.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 36);
+        }
         pPrep.setPipeline(treePrepPipe!);
         pPrep.setBindGroup(0, bindTreePrep);
         pPrep.dispatchWorkgroups(Math.ceil(activeN / 64));
         pPrep.end();
-        const pArgs = enc0.beginComputePass({ label: "leaves placeArgs" });
-        pArgs.setPipeline(placeArgsPipe!);
-        pArgs.setBindGroup(0, bindPlaceArgs);
-        pArgs.dispatchWorkgroups(1);
-        pArgs.end();
+        if (st.hasDirtyTiles) {
+          enc0.copyBufferToBuffer(zeroLightDrawArgsB!, 0, lightDrawArgsGpu, 0, zeroLightDrawArgs.byteLength);
+        }
         dev.queue.submit([enc0.finish()]);
 
-        // Pass 3: TSL indirect `place` compute kernel.
+        // Pass 2: TSL indirect `place` compute kernel (also updates `state[8]` raster indirect count).
         if (prof) prof.tag = "leaves-place";
         renderer.compute(placeCompute);
 
-        // Pass 4+5+6: workArgs + raster (64-bit or 32-bit 2-pass) + deferred light.
+        // Pass 3 (`enc1`): raster (marks exact 32×32 active tiles) + `tileCompact` + active-tile `light` in ONE pass.
         const enc1 = dev.createCommandEncoder({ label: "leaves" });
         if (prof) prof.tag = "leaves-raster";
-        const pWArgs = enc1.beginComputePass({ label: "leaves args" });
-        pWArgs.setPipeline(workArgsPipe!);
-        pWArgs.setBindGroup(0, bindWorkArgs);
-        pWArgs.dispatchWorkgroups(1);
-        pWArgs.end();
 
         const colGpu = gpuBuf(st.colAttr);
         if (st.mode === "64bit") {
@@ -1574,6 +1864,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                 { binding: 2, resource: { buffer: leafB! } },
                 { binding: 3, resource: { buffer: visGpu } },
                 { binding: 4, resource: { buffer: stateGpu } },
+                { binding: 8, resource: { buffer: st.tileHitB! } },
               ],
             });
           }
@@ -1584,15 +1875,23 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                 { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
                 { binding: 1, resource: { buffer: outGpu } },
                 { binding: 2, resource: { buffer: leafB! } },
+                { binding: 4, resource: { buffer: stateGpu } },
                 { binding: 5, resource: { buffer: visGpu } },
                 { binding: 6, resource: { buffer: colGpu } },
+                { binding: 7, resource: { buffer: activeTilesGpu } },
               ],
             });
           }
           const c = enc1.beginComputePass({ label: "leaves write" });
           c.setPipeline(st.pipe64!);
           c.setBindGroup(0, st.bind64);
-          c.dispatchWorkgroupsIndirect(workArgsB!, 0);
+          c.dispatchWorkgroupsIndirect(stateGpu, 32);
+          c.setPipeline(tileCompactPipe!);
+          c.setBindGroup(0, st.bindTileCompact);
+          c.dispatchWorkgroups(Math.ceil(st.numTileVec4 / 128));
+          c.setPipeline(st.pipeLight!);
+          c.setBindGroup(0, st.bindLight);
+          c.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 0);
           c.end();
         } else {
           const depthGpu = gpuBuf(st.visDepthAttr!);
@@ -1606,6 +1905,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                 { binding: 2, resource: { buffer: leafB! } },
                 { binding: 3, resource: { buffer: depthGpu } },
                 { binding: 4, resource: { buffer: stateGpu } },
+                { binding: 10, resource: { buffer: st.tileHitB! } },
               ],
             });
           }
@@ -1629,43 +1929,46 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                 { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
                 { binding: 1, resource: { buffer: outGpu } },
                 { binding: 2, resource: { buffer: leafB! } },
+                { binding: 4, resource: { buffer: stateGpu } },
                 { binding: 6, resource: { buffer: colGpu } },
                 { binding: 7, resource: { buffer: depthGpu } },
                 { binding: 8, resource: { buffer: whoGpu } },
+                { binding: 9, resource: { buffer: activeTilesGpu } },
               ],
             });
           }
-          const c1 = enc1.beginComputePass({ label: "leaves write32d" });
-          c1.setPipeline(st.pipe32d!);
-          c1.setBindGroup(0, st.bind32d);
-          c1.dispatchWorkgroupsIndirect(workArgsB!, 0);
-          c1.end();
-          const c2 = enc1.beginComputePass({ label: "leaves write32w" });
-          c2.setPipeline(st.pipe32w!);
-          c2.setBindGroup(0, st.bind32w);
-          c2.dispatchWorkgroupsIndirect(workArgsB!, 0);
-          c2.end();
+          const c = enc1.beginComputePass({ label: "leaves write32" });
+          c.setPipeline(st.pipe32d!);
+          c.setBindGroup(0, st.bind32d);
+          c.dispatchWorkgroupsIndirect(stateGpu, 32);
+          c.setPipeline(st.pipe32w!);
+          c.setBindGroup(0, st.bind32w);
+          c.dispatchWorkgroupsIndirect(stateGpu, 32);
+          c.setPipeline(tileCompactPipe!);
+          c.setBindGroup(0, st.bindTileCompact);
+          c.dispatchWorkgroups(Math.ceil(st.numTileVec4 / 128));
+          c.setPipeline(st.pipeLight!);
+          c.setBindGroup(0, st.bindLight);
+          c.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 0);
+          c.end();
         }
-
-        if (prof) prof.tag = "leaves-light";
-        const l = enc1.beginComputePass({ label: st.mode === "32bit" ? "leaves light32" : "leaves light" });
-        l.setPipeline(st.pipeLight!);
-        l.setBindGroup(0, st.bindLight!);
-        l.dispatchWorkgroups(Math.ceil(st.w / 8), Math.ceil(st.h / 8));
-        l.end();
         dev.queue.submit([enc1.finish()]);
+        st.hasDirtyTiles = true;
       } finally {
         if (prof) prof.tag = prevTag;
       }
     },
     async stats(): Promise<FarLeavesStats> {
       const st = screen!;
+      const totalTiles = Math.ceil(st.w / TILE_SIZE) * Math.ceil(st.h / TILE_SIZE);
       if (!dev) {
         return {
           batches: 0,
           twigs: 0,
           jobs: 0,
           chunks: 0,
+          activeTiles: 0,
+          totalTiles,
           maxTwigs,
           maxWorks,
           tableSize: curTableSize,
@@ -1682,6 +1985,8 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         twigs: a[1],
         jobs: a[2],
         chunks: a[3],
+        activeTiles: Math.min(a[4], totalTiles),
+        totalTiles,
         maxTwigs,
         maxWorks,
         tableSize: curTableSize,
@@ -1701,8 +2006,9 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       freeAttr(outAttr);
       freeAttr(stateAttr);
       freeAttr(placeDispatchAttr);
-      for (const b of [uniformBuf, workArgsB, varMetaB, leafB]) b?.destroy();
-      uniformBuf = workArgsB = varMetaB = leafB = null;
+      freeAttr(lightDrawArgsAttr);
+      for (const b of [uniformBuf, varMetaB, leafB, zeroLightDrawArgsB]) b?.destroy();
+      uniformBuf = varMetaB = leafB = zeroLightDrawArgsB = null;
       ctx.disposeOwned?.();
     },
   };
