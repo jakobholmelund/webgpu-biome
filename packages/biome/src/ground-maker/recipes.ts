@@ -6,6 +6,10 @@ const GREY_WOOD = ["#5f5042", "#75675a", "#4b3d31", "#87796a"] as const;
 const twigs = (many: number, more: Partial<SticksFall> = {}): SticksFall => ({ fall: "sticks", many, long: [0.05, 0.28], thick: [0.0016, 0.007], tones: GREY_WOOD, ...more });
 const SCREE = ["#807c77", "#93908b", "#6b6864", "#8a7f73"] as const;
 const CINDER = ["#45403e", "#524a46", "#37322f", "#6d4334"] as const;
+/** What takes the red out of the pictured cones: one that has lain in the wet is brown. */
+export const CONE = "#a6ac9a";
+/** Feather moss in the shade: a deeper green than in the light its picture was taken in. */
+const MOSS = ["#606a31", "#707837", "#505b2c"] as const;
 const LOAM = { as: "soil", tone: "#3b2e23", tone2: "#4d3c2d" } as const;
 
 export const GROUND_RECIPES = {
@@ -63,27 +67,30 @@ export const GROUND_RECIPES = {
       { fall: "moss", of: "feather", deep: 0.7, patch: { cells: 3, share: 0.22, sharp: 0.7 } },
     ],
   },
+  // (What has lain a winter is no longer rust: rain takes the red out of a needle, and light bleaches it grey.
+  // `rustyNeedles` in under.ts gives the orange both floors had before.)
   pineFloor: {
     id: "pineFloor", name: "Under Scots pines", size: 1.2,
-    bed: { as: "soil", tone: "#43301f", tone2: "#54402c", broad: 0.02, fine: 0.008, crumbs: { cover: 0.4, size: [0.002, 0.007] } },
+    bed: { as: "soil", tone: "#392d22", tone2: "#493a2c", broad: 0.02, fine: 0.008, crumbs: { cover: 0.4, size: [0.002, 0.007] } },
     falls: [
-      { fall: "needles", deep: 2.6, long: [0.045, 0.07], wide: 0.0015, bunch: 2, tones: ["#7c4d2b", "#8f5f38", "#66401f", "#a37448"] },
-      { fall: "bits", of: "bark", pick: [0, 1, 2], many: 26, long: [0.012, 0.04], high: 0.12, as: "wood" }, twigs(9),
-      { fall: "bits", of: "cones", pick: [0, 1, 7], many: 6.5, long: [0.04, 0.058], high: 0.9, sink: [0.1, 0.25], as: "fruit", relief: 1.4 },
-      { fall: "needles", deep: 0.5, long: [0.045, 0.07], wide: 0.0015, bunch: 2, tones: ["#9a683b", "#b08253", "#80532f"] },
+      { fall: "needles", deep: 2.6, long: [0.045, 0.07], wide: 0.0015, bunch: 2, tones: ["#6b513b", "#7c6047", "#573f2d", "#8f7355"] },
+      { fall: "bits", of: "bark", pick: [0, 1, 2], many: 26, long: [0.012, 0.04], high: 0.12, as: "wood", tint: "#b4b4ac" }, twigs(9),
+      { fall: "moss", of: "feather", deep: 0.9, patch: { cells: 3, share: 0.1, sharp: 0.55 }, tones: MOSS },
+      { fall: "bits", of: "cones", pick: [0, 1, 7], many: 6.5, long: [0.04, 0.058], high: 0.9, sink: [0.1, 0.25], as: "fruit", relief: 1.4, tint: CONE },
+      { fall: "needles", deep: 0.5, long: [0.045, 0.07], wide: 0.0015, bunch: 2, tones: ["#8a6d51", "#a08667", "#71563f"] },
     ],
   },
   spruceFloor: {
     id: "spruceFloor", name: "Under spruces", size: 1.2,
-    bed: { as: "soil", tone: "#3a2a1c", tone2: "#4a3826", broad: 0.024, fine: 0.01, crumbs: { cover: 0.5, size: [0.002, 0.007] } },
+    bed: { as: "soil", tone: "#30271f", tone2: "#403429", broad: 0.024, fine: 0.01, crumbs: { cover: 0.5, size: [0.002, 0.007] } },
     falls: [
-      { fall: "needles", deep: 1.7, long: [0.012, 0.022], wide: 0.0013, bunch: 1, tones: ["#6b4428", "#7d5432", "#54351e", "#8b603a"], drift: 0.4 },
-      { fall: "bits", of: "bark", pick: [3, 7, 0], many: 90, long: [0.005, 0.016], high: 0.12, as: "wood" }, twigs(34, { thick: [0.001, 0.005], long: [0.03, 0.2] }),
-      { fall: "needles", deep: 0.6, long: [0.012, 0.022], wide: 0.0013, bunch: 1, tones: ["#7d5432", "#97693f", "#a87c50"], patch: { cells: 4, share: 0.5, sharp: 0.2 } },
+      { fall: "needles", deep: 1.7, long: [0.012, 0.022], wide: 0.0013, bunch: 1, tones: ["#5b4331", "#6a4f3a", "#483325", "#786049"], drift: 0.4 },
+      { fall: "bits", of: "bark", pick: [3, 7, 0], many: 90, long: [0.005, 0.016], high: 0.12, as: "wood", tint: "#b4b4ac" }, twigs(34, { thick: [0.001, 0.005], long: [0.03, 0.2] }),
+      { fall: "needles", deep: 0.6, long: [0.012, 0.022], wide: 0.0013, bunch: 1, tones: ["#6e543e", "#836850", "#978065"], patch: { cells: 4, share: 0.5, sharp: 0.2 } },
       { fall: "leaves", of: ["birch", "beech"], deep: 0.03, rot: [0.1, 0.7], spots: [0.1, 0.9], limp: [0.4, 0.8] },
-      { fall: "moss", of: "feather", deep: 1.3, patch: { cells: 3, share: 0.36, sharp: 0.75 } },
-      { fall: "bits", of: "cones", pick: [2, 8], many: 3.6, long: [0.09, 0.13], high: 0.9, sink: [0.1, 0.25], as: "fruit", relief: 1.3 },
-      { fall: "needles", deep: 0.18, long: [0.012, 0.022], wide: 0.0013, bunch: 1, tones: ["#8f6038", "#a57548"] },
+      { fall: "moss", of: "feather", deep: 1.3, patch: { cells: 3, share: 0.42, sharp: 0.55 }, tones: MOSS, drift: 0.35 },
+      { fall: "bits", of: "cones", pick: [2, 8], many: 3.6, long: [0.09, 0.13], high: 0.9, sink: [0.1, 0.25], as: "fruit", relief: 1.3, tint: CONE },
+      { fall: "needles", deep: 0.18, long: [0.012, 0.022], wide: 0.0013, bunch: 1, tones: ["#7d6249", "#9b8266"] },
     ],
   },
   larchGold: {

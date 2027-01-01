@@ -7,7 +7,7 @@
 // the near shape makes moves every leaf after it, and the plant turns into another one as you walk away from it.
 
 import type { HerbCellName } from "../herbCells.ts";
-import { type Grower, HERB_SETUP, HERB_SHADE, type Pen, TAU, UP, type V3, add, along, course, cross, fork, squared, thinned, toward, turned, unit } from "../herbPen.ts";
+import { type Grower, HERB_SETUP, HERB_SHADE, type Pen, TAU, UP, type V3, add, along, chord, course, cross, fork, squared, thinned, toward, turned, unit } from "../herbPen.ts";
 import type { TROPIC_HABITS } from "./tropicSpecies.ts";
 
 const scaled = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
@@ -318,12 +318,13 @@ const pinnaLong = (s: number) => (s < 0.35 ? 0.6 + 0.4 * Math.sin((s / 0.35) * 1
  * fronds, the new ones still rolled up in the middle, the dead ones hanging round the trunk.
  */
 const treeFern: Grower = (pen, dice, tier) => {
+  pen.supple = false;
   const heading = dice() * TAU, tall = 1.95 + 0.75 * dice(), lean = toward(dice() * TAU, 0), trunk = course([0, -0.05, 0], unit(add(UP, lean, 0.12)), tall, 8, 0.12, dice, 0.05), girth = (t: number) => 0.078 + 0.06 * Math.max(0, 1 - t * 3.2) ** 2 + 0.018 * Math.max(0, t - 0.6) / 0.4, top = trunk[8];
   pen.shade = HERB_SHADE.stem; pen.tone = 0.5; pen.phase = heading;
   const bark = dice();
   if (tier === 0) skin(pen, trunk, girth, "trunkFern", { per: 1.1, sides: 9, steps: 11, from: bark, knobs: 0.09 }); else if (tier === 1) pen.band(thinned(trunk, 2), girth, "trunkFern"); else pen.band([trunk[0], trunk[8]], (t) => 0.1 - 0.018 * t, "trunkFern");
   // Stubs of the fronds that have gone.
-  for (let i = 0; i < 9; i++) { const rnd = fork(dice); if (tier) continue; const yaw = heading + i * 2.4, from = along(trunk, 0.66 + 0.33 * (i / 9)), out = add(from.at, toward(yaw, 0), 0.07); pen.tone = 0.3 + 0.5 * rnd(); pen.tube([out, add(out, toward(yaw, 0.9 + 0.3 * rnd()), 0.07 + 0.07 * rnd())], (t) => 0.017 - 0.006 * t, "trunkFern", 4); }
+  for (let i = 0; i < 9; i++) { const rnd = fork(dice); if (tier) continue; const yaw = heading + i * 2.4, from = chord(trunk, 0.66 + 0.33 * (i / 9)), out = add(from.at, toward(yaw, 0), 0.07); pen.tone = 0.3 + 0.5 * rnd(); pen.tube([out, add(out, toward(yaw, 0.9 + 0.3 * rnd()), 0.07 + 0.07 * rnd())], (t) => 0.017 - 0.006 * t, "trunkFern", 4); }
   const fronds = 18;
   for (let i = 0; i < fronds; i++) {
     const rnd = fork(dice), age = 1 - i / (fronds - 1), yaw = heading + i * 2.4 + (rnd() - 0.5) * 0.4, long = (2.0 + 0.45 * rnd()) * (i > fronds - 3 ? 0.72 : 1), bare = 0.13;
@@ -338,21 +339,21 @@ const treeFern: Grower = (pen, dice, tier) => {
       const pairs = 22, last = 10;
       for (let k = 0; k < pairs + last; k++) {
         // (Closer together towards the tip, as they grow shorter there; the last ones are too small to bend.)
-        const small = k >= pairs, s = small ? 0.84 + 0.16 * ((k - pairs + 0.4) / last) : 0.84 * ((k + 0.5) / pairs) ** 0.84, { at, way } = along(path, bare + (1 - bare) * s), side = yawAt(way), n = cross(side, way), l = reach * pinnaLong(s), on = -0.22 + 0.42 * Math.min(1, s * 2.6) + 0.75 * Math.max(0, s - 0.5);
+        const small = k >= pairs, s = small ? 0.84 + 0.16 * ((k - pairs + 0.4) / last) : 0.84 * ((k + 0.5) / pairs) ** 0.84, { at, way } = chord(path, bare + (1 - bare) * s), side = yawAt(way), n = cross(side, way), l = reach * pinnaLong(s), on = -0.22 + 0.42 * Math.min(1, s * 2.6) + 0.75 * Math.max(0, s - 0.5);
         for (const hand of [-1, 1]) {
           const wild = rnd();
           pen.tone = Math.min(1, tone + 0.16 * (wild - 0.5)); pen.sway = 0.012;
           pen.leaf(at, unit(add(add(scaled(side, hand * Math.cos(on)), way, Math.sin(on)), n, 0.16 - hang * 0.4 + 0.18 * (wild - 0.5))), n, { long: l * (0.94 + 0.1 * wild), wide: Math.max(l * 0.215, 0.02), cell: "pinnaFern", seg: small ? 1 : 2, cols: 1, sag: hang + 0.3 * wild });
         }
       }
-      const { at, way } = along(path, 0.99);
+      const { at, way } = chord(path, 0.99);
       pen.tone = tone;
       pen.leaf(at, way, cross(yawAt(way), way), { long: 0.06, wide: 0.02, cell: "pinnaFern", seg: 1, cols: 1 });
       continue;
     }
     // Farther off the whole frond is one bent picture (a flat one for those that stand upright in the middle).
     const seg = tier === 1 ? 6 : 2, cols = tier === 1 ? 4 : i < fronds - 2 ? 2 : 1, rows: V3[][] = [];
-    for (let q = 0; q <= seg; q++) { const { at, way } = along(path, q / seg), side = yawAt(way), n = cross(side, way); rows.push(Array.from({ length: cols + 1 }, (_, k) => { const c = (k / cols) * 2 - 1; return add(add(at, side, c * reach * 1.02), n, 0.1 * reach * Math.abs(c) - (hang + 0.1) * reach * c * c * 0.7); })); }
+    for (let q = 0; q <= seg; q++) { const { at, way } = chord(path, q / seg), side = yawAt(way), n = cross(side, way); rows.push(Array.from({ length: cols + 1 }, (_, k) => { const c = (k / cols) * 2 - 1; return add(add(at, side, c * reach * 1.02), n, 0.1 * reach * Math.abs(c) - (hang + 0.1) * reach * c * c * 0.7); })); }
     cloth(pen, rows, "frondFern", (t) => 0.02 * t);
   }
   // The next ones, rolled up in brown wool.
@@ -365,7 +366,7 @@ const treeFern: Grower = (pen, dice, tier) => {
     // (Far off each is one flat piece from the trunk to its tip: together they still make a skirt round it.)
     if (tier === 2) { strap(pen, path, yaw, wide, "frondFernDead", { seg: 1, cols: 1, lift: () => 0 }); continue; }
     const side: V3 = [-Math.sin(yaw), 0, Math.cos(yaw)], seg = tier ? 3 : 7, rows: V3[][] = [];
-    for (let q = 0; q <= seg; q++) { const { at, way } = along(path, q / seg), b = turned(side, way, turn * (q / seg)), n = cross(b, way); rows.push([-1, 0, 1].map((c) => add(add(at, b, c * wide), n, -0.35 * wide * Math.abs(c)))); }
+    for (let q = 0; q <= seg; q++) { const { at, way } = chord(path, q / seg), b = turned(side, way, turn * (q / seg)), n = cross(b, way); rows.push([-1, 0, 1].map((c) => add(add(at, b, c * wide), n, -0.35 * wide * Math.abs(c)))); }
     cloth(pen, rows, "frondFernDead", (t) => 0.03 * t);
   }
 };
@@ -379,6 +380,7 @@ function crozier(pen: Pen, foot: V3, yaw: number, high: number, coil: number, th
 
 /** Bird's-nest fern: whole, wavy, shining fronds in a funnel round a brown woolly heart, the oldest dead and hanging outside. */
 const birdsNestFern: Grower = (pen, dice, tier) => {
+  pen.supple = false;
   const heading = dice() * TAU, fronds = 29;
   pen.shade = HERB_SHADE.stem; pen.tone = 0.5; pen.phase = heading;
   if (tier < 2) pen.turnedBody([0, -0.03, 0], UP, 0.17, [[0, 0.12], [0.45, 0.125], [0.8, 0.085], [1, 0.03]], "trunkFern", tier ? 5 : 9, (t) => 0.1 + 0.25 * t, toward(heading, 0));

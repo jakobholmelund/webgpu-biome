@@ -18,6 +18,19 @@
 /** The alpha a mark's outline is taken at. */
 export const ALPHA_CUT = 0.5;
 
+const SRGB_TO_LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
+
+function linToSrgbByte(v: number): number {
+  return Math.min(255, Math.max(0, Math.round(Math.pow(Math.max(0, v), 1 / 2.2) * 255)));
+}
+
+/** One mip level of a square RGBA8 2D texture array (`layers` slices packed contiguously). */
+export interface ArrayMipLevel {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
 /** Some cells' mips drawn for themselves (`coverageMips`). */
 export interface DrawnMips {
   /** Mip 1, 2, ...: each the whole atlas at that mip's size; past the last, the cells are averaged on from it. */
@@ -74,11 +87,16 @@ export function coverageMips(px: Pixels, cell: number, cut = ALPHA_CUT, fill: nu
   const closed = fills ? closedCoverage(base, px.width, px.height, cell, cut) : kept;
   let level = 0;
   let want = kept;
-  // (The averaged alpha, unscaled, from which each next level is averaged: scaled alpha averaged would scale twice.)
+  // (The averaged linear RGB and alpha, unscaled, from which each next level is averaged.)
   let alpha = base;
   let w = px.width;
   let h = px.height;
-  let rgb = px.data;
+  let linRgb = new Float32Array(w * h * 3);
+  for (let n = 0; n < w * h; n++) {
+    linRgb[n * 3] = SRGB_TO_LIN[px.data[n * 4]];
+    linRgb[n * 3 + 1] = SRGB_TO_LIN[px.data[n * 4 + 1]];
+    linRgb[n * 3 + 2] = SRGB_TO_LIN[px.data[n * 4 + 2]];
+  }
   let size = cell;
   while (w > 1 || h > 1) {
     level++;
@@ -86,6 +104,7 @@ export function coverageMips(px: Pixels, cell: number, cut = ALPHA_CUT, fill: nu
     const nw = Math.max(1, w >> 1);
     const nh = Math.max(1, h >> 1);
     const data = new Uint8Array(nw * nh * 4);
+    const nextLin = new Float32Array(nw * nh * 3);
     const nextAlpha = new Float32Array(nw * nh);
     for (let j = 0; j < nh; j++) {
       const j0 = Math.min(h - 1, j * 2);
@@ -93,10 +112,31 @@ export function coverageMips(px: Pixels, cell: number, cut = ALPHA_CUT, fill: nu
       for (let i = 0; i < nw; i++) {
         const i0 = Math.min(w - 1, i * 2);
         const i1 = Math.min(w - 1, i * 2 + 1);
-        const o = (j * nw + i) * 4;
-        const q = [(j0 * w + i0), (j0 * w + i1), (j1 * w + i0), (j1 * w + i1)];
-        for (let ch = 0; ch < 3; ch++) data[o + ch] = Math.round((rgb[q[0] * 4 + ch] + rgb[q[1] * 4 + ch] + rgb[q[2] * 4 + ch] + rgb[q[3] * 4 + ch]) / 4);
-        nextAlpha[j * nw + i] = (alpha[q[0]] + alpha[q[1]] + alpha[q[2]] + alpha[q[3]]) / 4;
+        const dst = j * nw + i;
+        const o = dst * 4;
+        const q0 = j0 * w + i0;
+        const q1 = j0 * w + i1;
+        const q2 = j1 * w + i0;
+        const q3 = j1 * w + i1;
+        const a0 = alpha[q0];
+        const a1 = alpha[q1];
+        const a2 = alpha[q2];
+        const a3 = alpha[q3];
+        const aSum = a0 + a1 + a2 + a3;
+        if (aSum > 1e-5) {
+          for (let ch = 0; ch < 3; ch++) {
+            const v = (linRgb[q0 * 3 + ch] * a0 + linRgb[q1 * 3 + ch] * a1 + linRgb[q2 * 3 + ch] * a2 + linRgb[q3 * 3 + ch] * a3) / aSum;
+            nextLin[dst * 3 + ch] = v;
+            data[o + ch] = linToSrgbByte(v);
+          }
+        } else {
+          for (let ch = 0; ch < 3; ch++) {
+            const v = (linRgb[q0 * 3 + ch] + linRgb[q1 * 3 + ch] + linRgb[q2 * 3 + ch] + linRgb[q3 * 3 + ch]) * 0.25;
+            nextLin[dst * 3 + ch] = v;
+            data[o + ch] = linToSrgbByte(v);
+          }
+        }
+        nextAlpha[dst] = aSum * 0.25;
       }
     }
     size = size / 2;
@@ -111,6 +151,9 @@ export function coverageMips(px: Pixels, cell: number, cut = ALPHA_CUT, fill: nu
           if (!ownCells[rowCell + Math.floor(i / size)]) continue;
           const o = j * nw + i;
           for (let ch = 0; ch < 4; ch++) data[o * 4 + ch] = own.data[o * 4 + ch];
+          nextLin[o * 3] = SRGB_TO_LIN[own.data[o * 4]];
+          nextLin[o * 3 + 1] = SRGB_TO_LIN[own.data[o * 4 + 1]];
+          nextLin[o * 3 + 2] = SRGB_TO_LIN[own.data[o * 4 + 2]];
           nextAlpha[o] = own.data[o * 4 + 3] / 255;
         }
       }
@@ -167,11 +210,171 @@ export function coverageMips(px: Pixels, cell: number, cut = ALPHA_CUT, fill: nu
     }
     levels.push({ data, width: nw, height: nh });
     alpha = nextAlpha;
-    rgb = data;
+    linRgb = nextLin;
     w = nw;
     h = nh;
   }
   return levels;
+}
+
+/**
+ * Build full linear-light alpha-coverage-preserving mip chains for paired square RGBA8 leaf texture arrays
+ * (albedo + normal/blossom). Level 0 references `albedo`/`normal` directly with zero copy.
+ */
+export function buildLeafArrayMips(
+  albedo: Uint8Array,
+  normal: Uint8Array,
+  size: number,
+  layers: number,
+  cut = 0.22,
+): { albedo: ArrayMipLevel[]; normal: ArrayMipLevel[] } {
+  const S0 = Math.max(1, Math.floor(size));
+  const L = Math.max(1, Math.floor(layers));
+  const albLevels: ArrayMipLevel[] = [{ width: S0, height: S0, data: albedo }];
+  const nrmLevels: ArrayMipLevel[] = [{ width: S0, height: S0, data: normal }];
+  if (S0 <= 1) return { albedo: albLevels, normal: nrmLevels };
+
+  const total0 = S0 * S0 * L;
+  const kept = new Float32Array(L);
+  let linRgb = new Float32Array(total0 * 3);
+  let linNrm = new Float32Array(total0 * 4);
+  let alpha = new Float32Array(total0);
+
+  const q0 = S0 * S0;
+  for (let l = 0; l < L; l++) {
+    let over = 0;
+    const base = l * q0;
+    for (let i = 0; i < q0; i++) {
+      const idx = base + i;
+      const o = idx * 4;
+      const a = albedo[o + 3] / 255;
+      alpha[idx] = a;
+      if (a >= cut) over++;
+      linRgb[idx * 3] = SRGB_TO_LIN[albedo[o]];
+      linRgb[idx * 3 + 1] = SRGB_TO_LIN[albedo[o + 1]];
+      linRgb[idx * 3 + 2] = SRGB_TO_LIN[albedo[o + 2]];
+      linNrm[idx * 4] = normal[o] / 255;
+      linNrm[idx * 4 + 1] = normal[o + 1] / 255;
+      linNrm[idx * 4 + 2] = normal[o + 2] / 255;
+      linNrm[idx * 4 + 3] = normal[o + 3] / 255;
+    }
+    kept[l] = over / q0;
+  }
+
+  const bins = 1024;
+  const hist = new Uint32Array(bins);
+  let S = S0;
+  while (S > 1) {
+    const nS = Math.max(1, S >> 1);
+    const nq = nS * nS;
+    const nTotal = nq * L;
+    const albOut = new Uint8Array(nTotal * 4);
+    const nrmOut = new Uint8Array(nTotal * 4);
+    const nextLin = new Float32Array(nTotal * 3);
+    const nextNrm = new Float32Array(nTotal * 4);
+    const nextAlpha = new Float32Array(nTotal);
+
+    const qPrev = S * S;
+
+    for (let l = 0; l < L; l++) {
+      const sBase = l * qPrev;
+      const dBase = l * nq;
+      for (let j = 0; j < nS; j++) {
+        const j0 = Math.min(S - 1, j * 2);
+        const j1 = Math.min(S - 1, j * 2 + 1);
+        for (let i = 0; i < nS; i++) {
+          const i0 = Math.min(S - 1, i * 2);
+          const i1 = Math.min(S - 1, i * 2 + 1);
+          const dst = dBase + j * nS + i;
+          const o = dst * 4;
+          const p0 = sBase + j0 * S + i0;
+          const p1 = sBase + j0 * S + i1;
+          const p2 = sBase + j1 * S + i0;
+          const p3 = sBase + j1 * S + i1;
+          const a0 = alpha[p0];
+          const a1 = alpha[p1];
+          const a2 = alpha[p2];
+          const a3 = alpha[p3];
+          const aSum = a0 + a1 + a2 + a3;
+          nextAlpha[dst] = aSum * 0.25;
+
+          if (aSum > 1e-5) {
+            const inv = 1 / aSum;
+            for (let ch = 0; ch < 3; ch++) {
+              const v = (linRgb[p0 * 3 + ch] * a0 + linRgb[p1 * 3 + ch] * a1 + linRgb[p2 * 3 + ch] * a2 + linRgb[p3 * 3 + ch] * a3) * inv;
+              nextLin[dst * 3 + ch] = v;
+              albOut[o + ch] = linToSrgbByte(v);
+            }
+            for (let ch = 0; ch < 4; ch++) {
+              const v = (linNrm[p0 * 4 + ch] * a0 + linNrm[p1 * 4 + ch] * a1 + linNrm[p2 * 4 + ch] * a2 + linNrm[p3 * 4 + ch] * a3) * inv;
+              nextNrm[dst * 4 + ch] = v;
+              nrmOut[o + ch] = Math.min(255, Math.max(0, Math.round(v * 255)));
+            }
+          } else {
+            for (let ch = 0; ch < 3; ch++) {
+              const v = (linRgb[p0 * 3 + ch] + linRgb[p1 * 3 + ch] + linRgb[p2 * 3 + ch] + linRgb[p3 * 3 + ch]) * 0.25;
+              nextLin[dst * 3 + ch] = v;
+              albOut[o + ch] = linToSrgbByte(v);
+            }
+            for (let ch = 0; ch < 4; ch++) {
+              const v = (linNrm[p0 * 4 + ch] + linNrm[p1 * 4 + ch] + linNrm[p2 * 4 + ch] + linNrm[p3 * 4 + ch]) * 0.25;
+              nextNrm[dst * 4 + ch] = v;
+              nrmOut[o + ch] = Math.min(255, Math.max(0, Math.round(v * 255)));
+            }
+          }
+        }
+      }
+
+      if (nS >= 4) {
+        const target = kept[l];
+        let gamma = 1;
+        if (target > 0) {
+          hist.fill(0);
+          for (let i = 0; i < nq; i++) {
+            hist[Math.min(bins - 1, Math.floor(nextAlpha[dBase + i] * bins))]++;
+          }
+          const count = Math.max(1, Math.round(target * nq));
+          let seen = 0;
+          let b = bins - 1;
+          for (; b > 0; b--) {
+            seen += hist[b];
+            if (seen >= count) break;
+          }
+          const at = Math.min(0.96, Math.max((b + 0.5) / bins, 1 / 255));
+          // Target the lowest 8-bit alpha byte at or above `cut` so flat-alpha stripes never drop 1 LSB below cutoff.
+          const cutSafe = Math.ceil(cut * 255) / 255;
+          // Endpoint-preserving power curve (0 -> 0, 1 -> 1, at -> cutSafe) keeps opaque leaf interiors intact.
+          // Below 16x16 (`8x8`, `4x4`), never shrink alpha below unscaled `nextAlpha` so sub-texel cards stay solid.
+          const rawGamma = Math.log(cutSafe) / Math.log(at);
+          if (nS >= 16) {
+            gamma = Math.min(2.2, Math.max(0.35, rawGamma));
+          } else if (at < cutSafe) {
+            gamma = Math.min(1.0, Math.max(0.35, rawGamma));
+          }
+        }
+        for (let i = 0; i < nq; i++) {
+          const dst = dBase + i;
+          const a = Math.min(1, Math.max(0, nextAlpha[dst]));
+          albOut[dst * 4 + 3] = Math.min(255, Math.max(0, Math.round((gamma === 1 ? a : Math.pow(a, gamma)) * 255)));
+        }
+      } else {
+        // 2x2 and 1x1 mips: preserve exact unscaled mean alpha so far trees never collapse under trilinear filtering.
+        for (let i = 0; i < nq; i++) {
+          const dst = dBase + i;
+          albOut[dst * 4 + 3] = Math.min(255, Math.max(0, Math.round(Math.min(1, Math.max(0, nextAlpha[dst])) * 255)));
+        }
+      }
+    }
+
+    albLevels.push({ width: nS, height: nS, data: albOut });
+    nrmLevels.push({ width: nS, height: nS, data: nrmOut });
+    linRgb = nextLin;
+    linNrm = nextNrm;
+    alpha = nextAlpha;
+    S = nS;
+  }
+
+  return { albedo: albLevels, normal: nrmLevels };
 }
 
 /**

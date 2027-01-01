@@ -4,6 +4,7 @@
 import { DRY_HABITS, DRY_SPECIES, DRY_WOODY } from "./herbs/drySpecies.ts";
 import { TROPIC_HABITS, TROPIC_SPECIES, TROPIC_WOODY } from "./herbs/tropicSpecies.ts";
 import { WILD_HABITS, WILD_SPECIES, WILD_WOODY } from "./herbs/wildSpecies.ts";
+import { FOREST_HABITS, FOREST_WOODY } from "./herbs/forestSpecies.ts";
 
 export type FloraArchetype = "cushion" | "rosette" | "forb" | "fungi" | "deadwood" | "bracket" | "epiphyte";
 export const FLORA_ARCHETYPES: readonly FloraArchetype[] = ["cushion", "rosette", "forb", "fungi", "deadwood", "bracket", "epiphyte"];
@@ -35,10 +36,10 @@ const BASE_HABITS = [
   "umbel", "iris", "reed", "nettle", "spire", "bramble", "lily", "ivyCarpet", "mercury", "clover", "hazel", "rose",
   "daisy", "campion", "meadowsweet", "thistle", "dock",
 ] as const;
-export type FloraHabit = (typeof BASE_HABITS)[number] | keyof typeof DRY_HABITS | keyof typeof TROPIC_HABITS | keyof typeof WILD_HABITS;
-export const FLORA_HABITS: readonly FloraHabit[] = [...BASE_HABITS, ...(Object.keys({ ...DRY_HABITS, ...TROPIC_HABITS, ...WILD_HABITS }) as FloraHabit[])];
+export type FloraHabit = (typeof BASE_HABITS)[number] | keyof typeof DRY_HABITS | keyof typeof TROPIC_HABITS | keyof typeof WILD_HABITS | keyof typeof FOREST_HABITS;
+export const FLORA_HABITS: readonly FloraHabit[] = [...BASE_HABITS, ...(Object.keys({ ...DRY_HABITS, ...TROPIC_HABITS, ...WILD_HABITS, ...FOREST_HABITS }) as FloraHabit[])];
 /** The canes, trunks and stems of these stay through the winter; only their leaves go. */
-export const WOODY_HABITS: ReadonlySet<FloraHabit> = new Set<FloraHabit>(["bramble", "hazel", "rose", ...DRY_WOODY, ...TROPIC_WOODY, ...WILD_WOODY]);
+export const WOODY_HABITS: ReadonlySet<FloraHabit> = new Set<FloraHabit>(["bramble", "hazel", "rose", ...DRY_WOODY, ...TROPIC_WOODY, ...WILD_WOODY, ...FOREST_WOODY]);
 
 export interface FloraSpecies {
   id: string;
@@ -164,6 +165,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.78,
     maxRange: 95,
+    habit: "heather",
   },
   bellHeather: {
     id: "bellHeather",
@@ -182,6 +184,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.8,
     maxRange: 85,
+    habit: "bellHeather",
   },
   bilberry: {
     id: "bilberry",
@@ -200,6 +203,7 @@ export const FLORA_SPECIES = {
     pinnate: 1,
     stiffness: 0.72,
     maxRange: 75,
+    habit: "bilberry",
   },
   crowberry: {
     id: "crowberry",
@@ -218,6 +222,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.85,
     maxRange: 85,
+    habit: "crowberry",
   },
   bracken: {
     id: "bracken",
@@ -308,6 +313,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.38,
     maxRange: 55,
+    habit: "bluebell",
   },
   woodAnemone: {
     id: "woodAnemone",
@@ -326,6 +332,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.42,
     maxRange: 42,
+    habit: "woodAnemone",
   },
   ramsons: {
     id: "ramsons",
@@ -344,6 +351,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.5,
     maxRange: 50,
+    habit: "ramsons",
   },
   foxglove: {
     id: "foxglove",
@@ -525,6 +533,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.35,
     maxRange: 38,
+    habit: "woodSorrel",
   },
   cottonGrassTussock: {
     id: "cottonGrassTussock",
@@ -543,6 +552,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.44,
     maxRange: 62,
+    habit: "cottonGrassTussock",
   },
   royalFern: {
     id: "royalFern",
@@ -597,6 +607,7 @@ export const FLORA_SPECIES = {
     pinnate: 1,
     stiffness: 0.76,
     maxRange: 85,
+    habit: "cistusScrub",
   },
   cloudberry: {
     id: "cloudberry",
@@ -615,6 +626,7 @@ export const FLORA_SPECIES = {
     pinnate: 0,
     stiffness: 0.48,
     maxRange: 38,
+    habit: "cloudberry",
   },
   inkcap: {
     id: "inkcap",
@@ -963,7 +975,7 @@ export const FLORA_SPECIES = {
 
 const shipped: readonly FloraSpecies[] = Object.values(FLORA_SPECIES);
 /** The herbs, shrubs and water plants with a habit of their own. Apart from `ALL_FLORA_SPECIES`, which hosts plant one of each of: they would fetch every herb's pictures. */
-export const HERB_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => s.habit && s.id !== "foxglove");
+export const HERB_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => s.habit && s.id !== "foxglove" && !(s.habit in FOREST_HABITS));
 /** The 28 species a biome is made of. */
 export const ALL_FLORA_SPECIES: readonly FloraSpecies[] = shipped.filter((s) => !HERB_FLORA_SPECIES.includes(s));
 /** How many species one `createFlora` can draw: all that ship, and some of your own. */

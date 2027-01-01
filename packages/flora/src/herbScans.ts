@@ -63,7 +63,29 @@ export function herbSheetLevels(full: Uint8Array, side: number, cells: readonly 
     out.push(bytes);
     rgb = next; alpha = a2;
   }
-  return out;
+  return fillClear(out, side, cells);
+}
+
+/**
+ * What is clear takes the colour of what stands beside it, from the smallest size up. A canvas hands a clear texel back as black,
+ * whatever the file has there, and filtered over the cut-out's edge that black is a thin dark line round every pale petal.
+ */
+function fillClear(sizes: Uint8Array[], side: number, cells: readonly HerbCell[]): Uint8Array[] {
+  const last = sizes.length - 1;
+  for (const c of cells) if (c.mean) {
+    const s = side >> last, k = s / SHEET, to = c.mean.map((v) => TO_BYTE[Math.round(Math.min(1, v) * 4096)]);
+    for (let j = 0; j < c.h * k; j++) for (let i = 0; i < c.w * k; i++) { const o = ((Math.floor(c.y * k) + j) * s + Math.floor(c.x * k) + i) * 4; if (sizes[last][o + 3] < 8) for (let q = 0; q < 3; q++) sizes[last][o + q] = to[q]; }
+  }
+  for (let l = last - 1; l >= 0; l--) {
+    const s = side >> l, up = s >> 1, data = sizes[l], from = sizes[l + 1], [none, all] = l ? [2, 12] : [8, 72];
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
+      const o = (j * s + i) * 4, k = (data[o + 3] - none) / (all - none);
+      if (k >= 1) continue;
+      const p = ((j >> 1) * up + (i >> 1)) * 4, own = Math.max(0, k);
+      for (let q = 0; q < 3; q++) data[o + q] = Math.round(from[p + q] + (data[o + q] - from[p + q]) * own);
+    }
+  }
+  return sizes;
 }
 
 const dress = (tex: THREE.DataTexture, name: string, space: string) => {

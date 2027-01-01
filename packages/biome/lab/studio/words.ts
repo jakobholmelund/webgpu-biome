@@ -30,12 +30,13 @@ const TREE_SHELVES: [string, string[]][] = [
 ];
 const PLANT_SHELVES: [string, string[], Floor][] = [
   ["Ferns", ["ladyFern", "bracken", "royalFern", "swordFern", "hartstongueFern"], "leafMould"],
-  ["Woodland", ["foxglove", "cowParsley", "redCampion", "dogsMercury", "groundIvy", "bramble", "hazelSapling", "fireweed", "snowdrop"], "leafMould"],
+  ["Woodland", ["foxglove", "bluebell", "woodAnemone", "ramsons", "woodSorrel", "cowParsley", "redCampion", "dogsMercury", "groundIvy", "bramble", "hazelSapling", "fireweed", "snowdrop"], "leafMould"],
+  ["Heath and bog", ["bilberry", "crowberry", "cloudberry", "cottonGrassTussock"], "leafMould"],
   ["Meadow and wayside", ["oxeyeDaisy", "poppy", "cornflower", "yarrow", "whiteClover", "daffodil", "lupin", "lupinPink", "lupinWhite", "sunflower", "goldenrod", "spearThistle", "broadDock", "stingingNettle", "dogRose"], "meadowThatch"],
   ["Open water", ["waterLily", "lotus"], "water"],
   ["Wet ground", ["yellowFlag", "reedmace", "marshMarigold", "meadowsweet", "giantHorsetail", "horsetail"], "reedEdge"],
   ["Mountain and shore", ["edelweiss", "gentian", "thrift"], "scree"],
-  ["Dry land", ["saguaro", "pricklyPear", "barrelCactus", "agave", "agaveMast", "yucca", "aloe", "sagebrush", "lavender", "brittlebush", "tumbleweed"], "desertPavement"],
+  ["Dry land", ["saguaro", "pricklyPear", "barrelCactus", "agave", "agaveMast", "yucca", "aloe", "cistusScrub", "sagebrush", "lavender", "brittlebush", "tumbleweed"], "desertPavement"],
   ["Rainforest", ["monstera", "banana", "elephantEar", "treeFern", "birdsNestFern", "heliconia", "bamboo", "bromeliad", "calathea", "birdOfParadise"], "rainforest"],
 ];
 

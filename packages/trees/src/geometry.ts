@@ -85,6 +85,9 @@ export const tierShapesOf = (real: boolean): readonly TierShape[] => (real ? FIT
 /** Side subdivisions round the trunk foot when `stump` is active (`R * (1 - cos(pi / 40))` = 1.9 mm at R = 0.63 m). */
 export const STUMP_FOOT_SIDES = 40;
 
+/** Raile (1982, USDA FS NC-224 eq. 2) breast height (4.5 ft in metres). */
+export const RAILE_BH = 1.3716;
+
 /** A run of one variant's pieces in a buffer: what one indirect draw draws. */
 export interface Range {
   firstIndex: number;

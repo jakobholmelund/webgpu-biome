@@ -74,7 +74,7 @@ test("photographed ferns and foxgloves come only when asked for, and only in the
     const herbs = () => flora.object.getObjectByName("flora-herbs") !== undefined;
     assert.equal(blades() > 0, real, `${look}: ferns' leaflets`);
     assert.equal(herbs(), real, `${look}: a layer for herbs`);
-    flora.setInstances(rows, ALL_FLORA_SPECIES.slice(0, 3));
+    flora.setInstances(rows, ALL_FLORA_SPECIES.filter((s) => !s.habit).slice(0, 3));
     flora.setInstances(rows, species);
     assert.equal(herbs(), real, `${look}: a layer for herbs, once the species were given again`);
     assert.equal(flora.totalCount, 3, look);

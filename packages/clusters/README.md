@@ -20,7 +20,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   optimizeDeps: {
     include: ["three/webgpu", "three/tsl"],
-    exclude: ["webgpu-clusters", "webgpu-stage"],
+    exclude: ["webgpu-clusters", "webgpu-stage", "webgpu-clouds"],
   },
 });
 ```

@@ -32,9 +32,19 @@ header img { position: absolute; inset: 0; height: 100%; object-fit: cover; obje
 .name p { font-size: clamp(17px, 1.5vw, 21px); line-height: 1.4; color: var(--ink); }
 .name nav { display: flex; flex-wrap: wrap; gap: 10px; }
 #need { grid-column: 1 / -1; font-size: 16px; color: var(--lit); }
-.button { display: inline-grid; place-items: center; min-height: 48px; padding: 0 20px; border-radius: 14px; background: #f4f1e621; color: var(--ink); font-weight: 620; font-size: 16px; text-decoration: none; }
+.button { display: inline-grid; place-items: center; min-height: 48px; padding: 0 20px; border: 0; border-radius: 14px; background: #f4f1e621; color: var(--ink); font: 620 16px/1 ui-sans-serif, system-ui, sans-serif; text-decoration: none; cursor: pointer; }
 .button.main { background: var(--ink); color: var(--dark); }
 @media (hover: hover) { .button:hover { background: #f4f1e638; } .button.main:hover { background: #fffdf4; } }
+
+.make-cta { display: flex; flex-wrap: wrap; gap: 10px; }
+.place-maker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; padding: clamp(18px, 2.2vw, 28px); border-radius: 18px; background: var(--lift); border: 1px solid #f4f1e61a; }
+.place-maker label { display: grid; gap: 6px; font-size: 14px; color: var(--soft); }
+.place-maker label span { font-weight: 560; }
+.place-maker input[type="number"], .place-maker select { min-height: 42px; padding: 0 12px; border: 1px solid #f4f1e62b; border-radius: 11px; background: var(--dark); color: var(--ink); font: 500 15px/1.2 ui-sans-serif, system-ui, sans-serif; }
+.place-maker input[type="number"] { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.place-maker .place-check { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 36px; padding-top: 2px; color: var(--ink); cursor: pointer; }
+.place-maker .place-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+@media (max-width: 620px) { .place-maker { grid-template-columns: minmax(0, 1fr); } }
 
 /* A library's own page: a lower picture, so that its shelf shows under it. */
 .room { min-height: min(86vh, 1000px); min-height: min(86svh, 1000px); grid-template-rows: auto minmax(0, 1fr) auto; }

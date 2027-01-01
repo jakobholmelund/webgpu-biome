@@ -88,17 +88,15 @@ What each placement field does:
 
 ## The 83 kinds
 
-27 of them are in seven groups:
+16 of them are in five groups:
 
-- cushions, such as heather and bilberry
-- rosettes, such as lady fern and bracken
-- forbs, such as bluebell and ramsons
+- rosettes, such as lady fern, bracken and wood sedge
 - ground fungi, such as fly agaric and chanterelle
 - deadwood
 - bracket fungi
 - epiphytes, such as ivy and beard lichen
 
-and 56 are tall herbs, water plants, shrubs, cacti and ground covers, each with a growth `habit` of its own. Those of a northern wood and meadow:
+and 67 are herbs, water plants, shrubs, cacti and ground covers, each with a growth `habit` of its own. Those of a northern wood and meadow:
 
 | Species | Habit | What is drawn | Size (m) |
 | --- | --- | --- | --- |
@@ -119,6 +117,20 @@ and 56 are tall herbs, water plants, shrubs, cacti and ground covers, each with 
 | `meadowsweet` | `meadowsweet` | cream plumes over dark leaves | 1.1 high, 0.52 across |
 | `spearThistle` | `thistle` | spiny leaves, purple heads | 1.05 high, 0.6 across |
 | `broadDock` | `dock` | broad leaves, rusty seed spikes | 1 high, 0.56 across |
+
+Of woods, heaths and bogs:
+
+| Species | Habit | What is drawn | Size (m) |
+| --- | --- | --- | --- |
+| `bilberry` | `bilberry` | a thicket of green forked twigs, small oval leaves that redden in autumn, a bell and then a blue-black berry under a bloom | 0.36 high, 1.04 across |
+| `crowberry` | `crowberry` | a mat of needled shoots, brown underneath, shining black berries among them | 0.24 high, 1.16 across |
+| `bluebell` | `bluebell` | a tuft of narrow straps, nodding stems with their bells down one side, tips rolled back | 0.36 high, 0.48 across |
+| `woodAnemone` | `woodAnemone` | thin stems that each bear three cut leaves and one white star with yellow stamens | 0.2 high, 0.38 across |
+| `ramsons` | `ramsons` | broad smooth leaves, balls of white six-pointed stars | 0.34 high, 0.56 across |
+| `woodSorrel` | `woodSorrel` | a carpet of folded leaves, three hearts to each, white bells veined with lilac | 0.12 high, 0.32 across |
+| `cottonGrassTussock` | `cottonGrassTussock` | a tussock of hair-fine blades, white brushes on bare stems in June | 0.44 high, 0.72 across |
+| `cistusScrub` | `cistusScrub` | a round bush of felted grey leaves, crumpled pink flowers with golden middles | 0.56 high, 1.28 across |
+| `cloudberry` | `cloudberry` | a few wrinkled round leaves, one white flower to a stem, then one amber berry; red in autumn | 0.18 high, 0.4 across |
 
 <!-- more kinds -->
 Of dry land (`DRY_SPECIES`):
@@ -165,8 +177,8 @@ And wild flowers of meadows, mountains, coasts and wet ground (`WILD_SPECIES`):
 | `sunflower` | `sunflower` | one rough stem, heart-shaped leaves, a heavy head that nods | 2 high, 0.84 across |
 | `daffodil` | `daffodil` | a clump of straps, yellow trumpets that look out level | 0.38 high, 0.32 across |
 | `snowdrop` | `snowdrop` | a tuft of narrow leaves, one hanging bell to a stem | 0.16 high, 0.18 across |
-| `giantHorsetail` | `horsetail` | jointed stems with a whorl of rods at every joint | 1.4 high, 0.72 across |
-| `horsetail` | `horsetail` | the same, a third as high | 0.5 high, 0.3 across |
+| `giantHorsetail` | `giantHorsetail` | thick ivory stems, at every joint a toothed sheath and a level whorl of rods | 1.4 high, 0.72 across |
+| `horsetail` | `horsetail` | green jointed stems with a whorl of rods at every joint | 0.5 high, 0.3 across |
 | `lotus` | `lotus` | round leaves on stalks above the water, pink flowers, shower-head pods | 1.05 high, 1.5 across |
 | `thrift` | `thrift` | a tight cushion of needles, round pink heads on bare stalks | 0.18 high, 0.3 across |
 | `marshMarigold` | `marshMarigold` | a low clump of glossy round leaves, golden cups | 0.26 high, 0.44 across |

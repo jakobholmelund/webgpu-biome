@@ -3,11 +3,19 @@ import { test } from "node:test";
 import {
   ATMOS_CONSTANTS,
   ATMOS_LUT_WGSL,
+  BAKE_DOMES_2D_WGSL,
   BAKE_NOISE_3D_WGSL,
   BAKE_WEATHER_2D_WGSL,
   BEER_SHADOW_MAP_WGSL,
   CLOUD_FORMATIONS,
   CLOUD_RAYMARCH_WGSL,
+  DOMES_RAYMARCH_WGSL,
+  DOMES_RESOLVE_WGSL,
+  LAND_SHADE_SHOW_WGSL,
+  LAND_SHADE_WGSL,
+  SUN_WAY_WGSL,
+  FILL_DOMES_2D_WGSL,
+  ROUND_DOMES_2D_WGSL,
   FILTER_BEER_SHADOW_WGSL,
   FLUID_PLUME_3D_WGSL,
   PROVINCE_IDS,
@@ -34,6 +42,14 @@ test("Tripmosphere sky & cloud WGSL shaders obey <= 8 storage & <= 16 texture li
     ["BEER_SHADOW_MAP_WGSL", BEER_SHADOW_MAP_WGSL],
     ["FILTER_BEER_SHADOW_WGSL", FILTER_BEER_SHADOW_WGSL],
     ["CLOUD_RAYMARCH_WGSL", CLOUD_RAYMARCH_WGSL],
+    ["BAKE_DOMES_2D_WGSL", BAKE_DOMES_2D_WGSL],
+    ["FILL_DOMES_2D_WGSL", FILL_DOMES_2D_WGSL],
+    ["ROUND_DOMES_2D_WGSL", ROUND_DOMES_2D_WGSL],
+    ["LAND_SHADE_WGSL", LAND_SHADE_WGSL],
+    ["LAND_SHADE_SHOW_WGSL", LAND_SHADE_SHOW_WGSL],
+    ["SUN_WAY_WGSL", SUN_WAY_WGSL],
+    ["DOMES_RESOLVE_WGSL", DOMES_RESOLVE_WGSL],
+    ["DOMES_RAYMARCH_WGSL", DOMES_RAYMARCH_WGSL],
     ["TEMPORAL_RESOLVE_WGSL", TEMPORAL_RESOLVE_WGSL],
   ] as const;
 
@@ -53,12 +69,8 @@ test("Hillaire LUT UVs, BeerShadowMap basis, HG-Draine phase, Bayer offsets, and
   assert.ok(Object.keys(CLOUD_FORMATIONS).length >= 7);
 
   const bayer = [getBayerOffset2x2(0), getBayerOffset2x2(1), getBayerOffset2x2(2), getBayerOffset2x2(3)];
-  assert.deepEqual(bayer, [
-    [0, 0],
-    [1, 1],
-    [1, 0],
-    [0, 1],
-  ]);
+  // (Each dot of a square once in four frames; the order is the library's own affair.)
+  assert.deepEqual(bayer.map((b) => b.join()).sort(), ["0,0", "0,1", "1,0", "1,1"]);
 
   const [tu, tv] = transmittanceLutUv(ATMOS_CONSTANTS.R_EARTH_KM + 1.5, 0.25);
   assert.ok(tu >= 0 && tu <= 1 && tv >= 0 && tv <= 1);

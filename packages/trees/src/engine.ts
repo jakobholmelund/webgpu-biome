@@ -21,7 +21,7 @@
 import { leastCrownRadius } from "./age.ts";
 import * as THREE from "three/webgpu";
 import { branchSky, facingNormal, shootSky, transmittedSky } from "./cambium/shootLight.ts";
-import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraProjectionMatrix, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupId, Discard, uintBitsToFloat, floatBitsToUint, packUnorm2x16, unpackUnorm2x16 } from "three/tsl";
+import { Fn, If, Loop, abs, acos, asin, atan, dFdx, dFdy, fwidth, int, ivec2, atomicAdd, atomicLoad, atomicMax, atomicStore, attribute, bitXor, cameraPosition, cameraProjectionMatrix, cameraWorldMatrix, clamp, computeKernel, context, cos, cross, dot, exp, exp2, float, floor, fract, instanceIndex, length, localId, log2, mat3, max, min, mix, mod, mrt, normalize, positionGeometry, positionWorld, pow, screenCoordinate, select, shiftRight, sign, sin, smoothstep, sqrt, step, storage, texture, texture3D, textureLoad, uint, uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, workgroupArray, workgroupBarrier, workgroupId, Discard, uintBitsToFloat, floatBitsToUint, packUnorm2x16, unpackUnorm2x16 } from "three/tsl";
 import {
   type BakedPineShootsOptions,
   type BakedPineShootsStats,
@@ -43,12 +43,12 @@ function makeDabPixels(): Pixels {
 }
 import { leafAtlasPixels, leafCell } from "./leaves.ts";
 import { LEAN_CROWN_SLOPE, LIGHT_CELLS, type LightVolume, SIGMA_MAX, bakeLight, dirToFit, fitToWorld, getQuantizedLight, leafAreaIndex, packLightAtlas, skyAt, sunThrough, worldToCrownFit } from "./light.ts";
-import { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesMode, buildLeafTable, checkFarLeavesDetail, resolveFarLeavesDetail } from "./leafTable.ts";
+import { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesMode, LEAF_ALPHA_CUT, buildLeafTable, checkFarLeavesDetail, resolveFarLeavesDetail } from "./leafTable.ts";
 import { type FarLeavesController, type FarLeavesGradeFn, type FarLeavesStats, createFarLeaves, readTextureArrayLayers } from "./farLeaves.ts";
 import { crownLobes, lobeCount, withLobes } from "./lobes.ts";
 import { LEAF_SHARE, LEAF_SIZE_OF, MARK_CELL, MARK_KINDS, PAINTERLY_COLS, PAINTERLY_DENSITIES, PAINTERLY_ROWS, PAINTERLY_VARIANTS, SCULPTED_COLS, SCULPTED_ROWS, SHEET_CELL, SHEET_COLS, SHEET_ROWS, painterlyAtlasPixels, sculptedAtlasPixels, sheetAtlasPixels } from "./marks.ts";
 import { evalTreeSpeciesPhenology } from "./phenology.ts";
-import { ALPHA_CUT, type DrawnMips, type Pixels, coverageMips } from "./mips.ts";
+import { ALPHA_CUT, type ArrayMipLevel, type DrawnMips, type Pixels, buildLeafArrayMips, coverageMips } from "./mips.ts";
 import { LOOK_LOBES, LOOK_STYLES, type TreeLook, type TreeStyle } from "./styles.ts";
 import { once, packDirection, packHalves, packTens, unpackDirection, unpackHalves, unpackTens } from "./packets.ts";
 import { encodeHalfBits, halfAttribute, halfAttributeFromBits, halfAttributeJoined, halfLaid, heldHalf, indexAttribute, indexAttributeJoined } from "./half.ts";
@@ -1235,18 +1235,18 @@ function resampleLeafSheet256(srcAlb: Pixels, srcNrm: Pixels, tufts?: LeafSet): 
   if (tufts?.stars) drawStars(tufts, S, albedo, normal);
   else if (tufts) clusterTufts(tufts, S, albedo, normal);
 
-  // (Under the transparent ground: the leaves' own mean colour, so every mip of the sheet keeps it. Only a fringe
-  // of it was filled, and each mip below took in more of the ground behind, darker and browner.)
+  // (Under the transparent ground: the leaves' own mean colour in linear light, so every mip keeps its luminance.)
   const mean = [0, 0, 0];
   let covered = 0;
   for (let o = 0; o < albedo.length; o += 4) {
     const a = albedo[o + 3];
     if (a <= 28) continue;
     covered += a;
-    for (let c = 0; c < 3; c++) mean[c] += albedo[o + c] * a;
+    for (let c = 0; c < 3; c++) mean[c] += Math.pow(albedo[o + c] / 255, 2.2) * a;
   }
   if (covered > 0) {
-    for (let o = 0; o < albedo.length; o += 4) if (albedo[o + 3] <= 28) for (let c = 0; c < 3; c++) albedo[o + c] = Math.round(mean[c] / covered);
+    const fill = mean.map((sum) => Math.min(255, Math.max(0, Math.round(Math.pow(sum / covered, 1 / 2.2) * 255))));
+    for (let o = 0; o < albedo.length; o += 4) if (albedo[o + 3] <= 28) for (let c = 0; c < 3; c++) albedo[o + c] = fill[c];
   }
   return { albedo, normal };
 }
@@ -2908,7 +2908,73 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   const isPalm = grown.map((g) => !!g.palm);
   const engineMaxBones = Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES)));
   const boneRigs = cookedGeom?.boneRigs ?? grown.map((g) => buildTreeBoneRig(g, { maxBones: engineMaxBones }));
+  let maxRigDepth = 0;
+  for (const r of boneRigs) {
+    const d = new Int32Array(r.count);
+    for (let i = 0; i < r.count; i++) {
+      d[i] = r.parent[i] < 0 ? 0 : d[r.parent[i]] + 1;
+      if (d[i] > maxRigDepth) maxRigDepth = d[i];
+    }
+  }
+  const rigDepthEnd = Math.max(1, maxRigDepth + 1);
   if (!cookedGeom) yield;
+  let activeRenderer: THREE.WebGPURenderer | null = null;
+  const makeLeafArrayTexPair = (
+    albData: Uint8Array,
+    nrmData: Uint8Array,
+    size: number,
+    layers: number,
+  ): [THREE.DataArrayTexture, THREE.DataArrayTexture] => {
+    const mips = buildLeafArrayMips(albData, nrmData, size, layers, LEAF_ALPHA_CUT);
+    const makeOne = (data: Uint8Array, chain: readonly ArrayMipLevel[]) => {
+      const tex = new THREE.DataArrayTexture(data, size, size, layers);
+      tex.format = THREE.RGBAFormat;
+      tex.type = THREE.UnsignedByteType;
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      (tex as THREE.DataArrayTexture & { mipmapsAutoUpdate: boolean }).mipmapsAutoUpdate = false;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      let extraMips: readonly ArrayMipLevel[] | null = chain.slice(1);
+      const dropMips = () => {
+        extraMips = null;
+        tex.removeEventListener("dispose", dropMips);
+      };
+      tex.addEventListener("dispose", dropMips);
+      freedOnceUploaded(tex);
+      const prevOnUpdate = tex.onUpdate;
+      tex.onUpdate = (t) => {
+        const mList = extraMips;
+        extraMips = null;
+        tex.removeEventListener("dispose", dropMips);
+        if (mList?.length && activeRenderer) {
+          const backend = activeRenderer.backend as unknown as {
+            device?: GPUDevice;
+            get?: (obj: unknown) => { texture?: GPUTexture } | undefined;
+          } | undefined;
+          const dev = backend?.device;
+          const gpuTex = backend?.get?.(tex)?.texture;
+          if (dev?.queue?.writeTexture && gpuTex) {
+            for (let i = 0; i < mList.length; i++) {
+              const m = mList[i];
+              dev.queue.writeTexture(
+                { texture: gpuTex, mipLevel: i + 1, origin: { x: 0, y: 0, z: 0 } },
+                m.data as Uint8Array<ArrayBuffer>,
+                { bytesPerRow: m.width * 4, rowsPerImage: m.height },
+                { width: m.width, height: m.height, depthOrArrayLayers: layers },
+              );
+            }
+          }
+        }
+        if (prevOnUpdate) prevOnUpdate(t);
+      };
+      return tex;
+    };
+    return [makeOne(albData, mips.albedo), makeOne(nrmData, mips.normal)];
+  };
   const windRigs = cookedGeom?.windRigs ?? plan.variants.map((v, i) => computeVariantWindRig(grown[i], species[v.species]));
   if (!cookedGeom) yield;
   const packedRigs = cookedGeom?.packedRigs ?? boneRigs.map((rig, i) => packVariantBoneRig(rig, grown[i], isPalm[i], species[plan.variants[i].species].architecture));
@@ -3256,6 +3322,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   /** Whether each tree set by `setTrees` keeps its own surface roots; before that, as the set was made. */
   let movedOwnRoots: Uint8Array | null = null;
   const ownRootsOf = (i: number): boolean => Boolean(movedOwnRoots ? movedOwnRoots[i] : i < baseOwnRoots.length && baseOwnRoots[i]);
+  let occluderCount = 0;
+  let rebuildOccluders = () => {};
   const syncTreeRow5Flags = () => {
     let flagsChanged = false;
     for (let i = 0; i < activeN; i++) {
@@ -3274,7 +3342,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         flagsChanged = true;
       }
     }
-    if (flagsChanged) treeAttr.needsUpdate = true;
+    if (flagsChanged) {
+      treeAttr.needsUpdate = true;
+      rebuildOccluders();
+    }
   };
 
   // ---- The pieces, and their draws. ----
@@ -3683,103 +3754,149 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return uint(clamp(metricF, 0, 1).mul(HIZ_MAX_UINT));
   };
 
-  const hizCanopySplat = Fn(() => {
-    const id = instanceIndex;
-    If(id.lessThan(uActiveCount), () => {
-      If(treesR.element(id.mul(TREE_ROWS).add(5)).y.greaterThan(1.5), () => {
-        const r0 = treesR.element(id.mul(TREE_ROWS));
-        const r1 = treesR.element(id.mul(TREE_ROWS).add(1));
-        const r3 = treesR.element(id.mul(TREE_ROWS).add(3));
-        const v = uint(r3.w);
-        const vrow = variantsR.element(v.mul(3).add(1));
-        const sp = uint(vrow.z);
-        const kExt = speciesR.element(sp.mul(SPECIES_ROWS).add(3)).x;
-        const retention = speciesR.element(sp.mul(SPECIES_ROWS).add(9)).z;
-        const tanY = uProjInfo.z;
-        const tanX = tanY.mul(uProjInfo.w);
+  const setDispatch = (node: unknown, x: number, y = 1, z = 1) => {
+    const n = node as { dispatchSize: [number, number, number] };
+    const cur = n.dispatchSize;
+    if (!cur || cur[0] !== x || cur[1] !== y || cur[2] !== z) n.dispatchSize = [x, y, z];
+  };
+  const occluderIdsAttr = new THREE.StorageBufferAttribute(new Uint32Array(Math.max(1, cap)), 1);
+  const occluderIdsR = storage(occluderIdsAttr, "uint", Math.max(1, cap)).toReadOnly();
+  const uOccluderCount = uniform(0, "uint");
+  rebuildOccluders = () => {
+    const dst = occluderIdsAttr.array as Uint32Array;
+    let n = 0;
+    for (let i = 0; i < activeN; i++) {
+      if ((treeData[(i * TREE_ROWS + 5) * 4 + 1] ?? 0) < 1.5) continue;
+      const v = Math.max(0, Math.min(V1 - 1, Math.floor(treeData[(i * TREE_ROWS + 3) * 4 + 3] ?? 0)));
+      const sp = Math.max(0, Math.min(speciesCount - 1, Math.floor(variantData[v * 12 + 6] ?? 0)));
+      const kExt = speciesData[(sp * SPECIES_ROWS + 3) * 4] ?? 0;
+      const retention = speciesData[(sp * SPECIES_ROWS + 9) * 4 + 2] ?? 0;
+      const trunkR = treeData[(i * TREE_ROWS + 1) * 4 + 3] ?? 0;
+      const leanX = treeData[(i * TREE_ROWS + 3) * 4] ?? 0;
+      const leanZ = treeData[(i * TREE_ROWS + 3) * 4 + 1] ?? 0;
+      if ((kExt >= 0.45 && retention >= 0.75) || (trunkR >= 0.35 && Math.hypot(leanX, leanZ) < 0.08)) {
+        dst[n++] = i;
+      }
+    }
+    occluderCount = n;
+    uOccluderCount.value = n;
+    occluderIdsAttr.needsUpdate = true;
+  };
+  rebuildOccluders();
+  let prevMaxPromotedSlot = -1;
 
-        // Conservative dense evergreen crown core occluders (`k >= 0.45`, retained foliage >= 0.75).
-        If(kExt.greaterThanEqual(float(0.45)).and(retention.greaterThanEqual(float(0.75))), () => {
-          const cy = r0.y.add(r1.y).add(r1.x.sub(r1.y).mul(0.42));
-          const crownHalf = r1.x.sub(r1.y).mul(0.5);
-          const halfW = r1.z.mul(0.44);
-          const halfH = min(crownHalf.mul(0.46), r1.z.mul(1.15));
-          const rDepth = r1.z.mul(0.65);
-          const d = vec3(r0.x, cy, r0.z).sub(uCam);
-          const dist = length(d);
-          const zc = dot(d, uCamFwd);
-          If(halfW.greaterThan(0.2).and(halfH.greaterThan(0.2)).and(dist.lessThan(uDetail.w)).and(zc.sub(rDepth).greaterThan(uProjInfo.x)), () => {
-            const xc = dot(d, uCamRight);
-            const yc = dot(d, uCamUp);
-            const zFar = zc.add(rDepth);
-            const uCenter = float(0.5).add(xc.div(zc.mul(tanX).mul(2)));
-            const vCenter = float(0.5).sub(yc.div(zc.mul(tanY).mul(2)));
-            const halfU = halfW.div(zFar.mul(tanX).mul(2));
-            const halfV = halfH.div(zFar.mul(tanY).mul(2));
-            const u0 = clamp(uCenter.sub(halfU), 0, 1);
-            const u1 = clamp(uCenter.add(halfU), 0, 1);
-            const v0 = clamp(vCenter.sub(halfV), 0, 1);
-            const v1 = clamp(vCenter.add(halfV), 0, 1);
-            If(u1.greaterThan(u0).and(v1.greaterThan(v0)), () => {
-              const x0 = uint(clamp(floor(u0.mul(HIZ_BASE_W)), 0, HIZ_BASE_W - 1)).toVar();
-              const x1 = uint(clamp(floor(u1.mul(HIZ_BASE_W)), 0, HIZ_BASE_W - 1)).toVar();
-              const y0 = uint(clamp(floor(v0.mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
-              const y1 = uint(clamp(floor(v1.mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
-              const spanW = x1.sub(x0).add(uint(1)).toVar();
-              const totalCells = spanW.mul(y1.sub(y0).add(uint(1))).toVar();
-              If(totalCells.lessThanEqual(uint(4096)), () => {
-                const metric = toHizMetric(zFar).toVar();
-                namedUIntLoop("ci", totalCells, (ci) => {
-                  const dy = ci.div(spanW);
-                  const dx = ci.sub(dy.mul(spanW));
-                  const px = x0.add(dx);
-                  const py = y0.add(dy);
-                  atomicMax(hizStore.element(py.mul(uint(HIZ_BASE_W)).add(px)), metric);
+  const hizCanopySplat = computeKernel(
+    Fn(() => {
+      const occIdx = workgroupId.x;
+      If(occIdx.lessThan(uOccluderCount), () => {
+        const id = occluderIdsR.element(occIdx);
+        If(treesR.element(id.mul(TREE_ROWS).add(5)).y.greaterThan(1.5), () => {
+          const r0 = treesR.element(id.mul(TREE_ROWS));
+          const r1 = treesR.element(id.mul(TREE_ROWS).add(1));
+          const r3 = treesR.element(id.mul(TREE_ROWS).add(3));
+          const v = uint(r3.w);
+          const vrow = variantsR.element(v.mul(3).add(1));
+          const sp = uint(vrow.z);
+          const kExt = speciesR.element(sp.mul(SPECIES_ROWS).add(3)).x;
+          const retention = speciesR.element(sp.mul(SPECIES_ROWS).add(9)).z;
+          const tanY = uProjInfo.z;
+          const tanX = tanY.mul(uProjInfo.w);
+
+          // Conservative dense evergreen crown core occluders (`k >= 0.45`, retained foliage >= 0.75).
+          If(kExt.greaterThanEqual(float(0.45)).and(retention.greaterThanEqual(float(0.75))), () => {
+            const cy = r0.y.add(r1.y).add(r1.x.sub(r1.y).mul(0.42));
+            const crownHalf = r1.x.sub(r1.y).mul(0.5);
+            const halfW = r1.z.mul(0.44);
+            const halfH = min(crownHalf.mul(0.46), r1.z.mul(1.15));
+            const rDepth = r1.z.mul(0.65);
+            const d = vec3(r0.x, cy, r0.z).sub(uCam);
+            const dist = length(d);
+            const zc = dot(d, uCamFwd);
+            If(halfW.greaterThan(0.2).and(halfH.greaterThan(0.2)).and(dist.lessThan(uDetail.w)).and(zc.sub(rDepth).greaterThan(uProjInfo.x)), () => {
+              const xc = dot(d, uCamRight);
+              const yc = dot(d, uCamUp);
+              const zFar = zc.add(rDepth);
+              const uCenter = float(0.5).add(xc.div(zc.mul(tanX).mul(2)));
+              const vCenter = float(0.5).sub(yc.div(zc.mul(tanY).mul(2)));
+              const halfU = halfW.div(zFar.mul(tanX).mul(2));
+              const halfV = halfH.div(zFar.mul(tanY).mul(2));
+              const u0 = clamp(uCenter.sub(halfU), 0, 1);
+              const u1 = clamp(uCenter.add(halfU), 0, 1);
+              const v0 = clamp(vCenter.sub(halfV), 0, 1);
+              const v1 = clamp(vCenter.add(halfV), 0, 1);
+              If(u1.greaterThan(u0).and(v1.greaterThan(v0)), () => {
+                const x0 = uint(clamp(floor(u0.mul(HIZ_BASE_W)), 0, HIZ_BASE_W - 1)).toConst();
+                const x1 = uint(clamp(floor(u1.mul(HIZ_BASE_W)), 0, HIZ_BASE_W - 1)).toConst();
+                const y0 = uint(clamp(floor(v0.mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toConst();
+                const y1 = uint(clamp(floor(v1.mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toConst();
+                const spanW = x1.sub(x0).add(uint(1)).toConst();
+                const totalCells = spanW.mul(y1.sub(y0).add(uint(1))).toConst();
+                If(totalCells.lessThanEqual(uint(4096)), () => {
+                  const metric = toHizMetric(zFar).toConst();
+                  const iters = totalCells.add(uint(31)).div(uint(32)).toConst();
+                  namedUIntLoop("ci", iters, (iter) => {
+                    const ci = iter.mul(uint(32)).add(localId.x);
+                    If(ci.lessThan(totalCells), () => {
+                      const dy = ci.div(spanW);
+                      const dx = ci.sub(dy.mul(spanW));
+                      const idxH = y0.add(dy).mul(uint(HIZ_BASE_W)).add(x0.add(dx));
+                      If(atomicLoad(hizStore.element(idxH)).lessThan(metric), () => {
+                        atomicMax(hizStore.element(idxH), metric);
+                      });
+                    });
+                  });
                 });
               });
             });
           });
-        });
 
-        // Thick upright foreground trunks (`trunkRadius >= 0.35 m`, minimal lean).
-        If(r1.w.greaterThanEqual(float(0.35)).and(length(r3.xy).lessThan(float(0.08))), () => {
-          const yBot = r0.y.add(0.4);
-          const yTop = r0.y.add(min(r1.y, r1.x.mul(0.48)));
-          const rT = r1.w.mul(0.42);
-          If(yTop.greaterThan(yBot.add(1.5)), () => {
-            const dBot = vec3(r0.x, yBot, r0.z).sub(uCam);
-            const dTop = vec3(r0.x, yTop, r0.z).sub(uCam);
-            const zb = dot(dBot, uCamFwd);
-            const zt = dot(dTop, uCamFwd);
-            If(zb.greaterThan(uProjInfo.x.add(rT)).and(zt.greaterThan(uProjInfo.x.add(rT))).and(zb.lessThan(float(90.0))), () => {
-              const xb = dot(dBot, uCamRight);
-              const xt = dot(dTop, uCamRight);
-              const yb = dot(dBot, uCamUp);
-              const yt = dot(dTop, uCamUp);
-              const zFarT = max(zb, zt).add(rT);
-              const uBot = float(0.5).add(xb.div(zb.mul(tanX).mul(2)));
-              const vBot = float(0.5).sub(yb.div(zb.mul(tanY).mul(2)));
-              const uTop = float(0.5).add(xt.div(zt.mul(tanX).mul(2)));
-              const vTop = float(0.5).sub(yt.div(zt.mul(tanY).mul(2)));
-              const halfUT = rT.div(zFarT.mul(tanX).mul(2));
-              const rxSpan = uint(floor(halfUT.mul(2.0).mul(HIZ_BASE_W))).toVar();
-              If(rxSpan.greaterThanEqual(uint(2)), () => {
-                const y0 = uint(clamp(floor(min(vTop, vBot).mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
-                const y1 = uint(clamp(floor(max(vTop, vBot).mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toVar();
-                const vTopPx = vTop.mul(HIZ_BASE_H);
-                const vBotPx = vBot.mul(HIZ_BASE_H);
-                const totalCellsT = y1.sub(y0).add(uint(1)).mul(rxSpan).toVar();
-                If(totalCellsT.lessThanEqual(uint(4096)), () => {
-                  const metricT = toHizMetric(zFarT).toVar();
-                  namedUIntLoop("ti", totalCellsT, (ti) => {
-                    const row = ti.div(rxSpan);
-                    const col = ti.sub(row.mul(rxSpan));
-                    const py = y0.add(row);
-                    const t = clamp(float(py).add(0.5).sub(vTopPx).div(max(float(1.0), vBotPx.sub(vTopPx))), 0, 1);
-                    const uCenterRow = mix(uTop, uBot, t);
-                    const pxF = floor(uCenterRow.sub(halfUT).mul(HIZ_BASE_W)).add(float(col));
-                    If(pxF.greaterThanEqual(0).and(pxF.lessThan(float(HIZ_BASE_W))), () => {
-                      atomicMax(hizStore.element(py.mul(uint(HIZ_BASE_W)).add(uint(pxF))), metricT);
+          // Thick upright foreground trunks (`trunkRadius >= 0.35 m`, minimal lean).
+          If(r1.w.greaterThanEqual(float(0.35)).and(length(r3.xy).lessThan(float(0.08))), () => {
+            const yBot = r0.y.add(0.4);
+            const yTop = r0.y.add(min(r1.y, r1.x.mul(0.48)));
+            const rT = r1.w.mul(0.42);
+            If(yTop.greaterThan(yBot.add(1.5)), () => {
+              const dBot = vec3(r0.x, yBot, r0.z).sub(uCam);
+              const dTop = vec3(r0.x, yTop, r0.z).sub(uCam);
+              const zb = dot(dBot, uCamFwd);
+              const zt = dot(dTop, uCamFwd);
+              If(zb.greaterThan(uProjInfo.x.add(rT)).and(zt.greaterThan(uProjInfo.x.add(rT))).and(zb.lessThan(float(90.0))), () => {
+                const xb = dot(dBot, uCamRight);
+                const xt = dot(dTop, uCamRight);
+                const yb = dot(dBot, uCamUp);
+                const yt = dot(dTop, uCamUp);
+                const zFarT = max(zb, zt).add(rT);
+                const uBot = float(0.5).add(xb.div(zb.mul(tanX).mul(2)));
+                const vBot = float(0.5).sub(yb.div(zb.mul(tanY).mul(2)));
+                const uTop = float(0.5).add(xt.div(zt.mul(tanX).mul(2)));
+                const vTop = float(0.5).sub(yt.div(zt.mul(tanY).mul(2)));
+                const halfUT = rT.div(zFarT.mul(tanX).mul(2));
+                const rxSpan = uint(floor(halfUT.mul(2.0).mul(HIZ_BASE_W))).toConst();
+                If(rxSpan.greaterThanEqual(uint(2)), () => {
+                  const y0 = uint(clamp(floor(min(vTop, vBot).mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toConst();
+                  const y1 = uint(clamp(floor(max(vTop, vBot).mul(HIZ_BASE_H)), 0, HIZ_BASE_H - 1)).toConst();
+                  const vTopPx = vTop.mul(HIZ_BASE_H);
+                  const vBotPx = vBot.mul(HIZ_BASE_H);
+                  const totalCellsT = y1.sub(y0).add(uint(1)).mul(rxSpan).toConst();
+                  If(totalCellsT.lessThanEqual(uint(4096)), () => {
+                    const metricT = toHizMetric(zFarT).toConst();
+                    const itersT = totalCellsT.add(uint(31)).div(uint(32)).toConst();
+                    namedUIntLoop("ti", itersT, (iter) => {
+                      const ti = iter.mul(uint(32)).add(localId.x);
+                      If(ti.lessThan(totalCellsT), () => {
+                        const row = ti.div(rxSpan);
+                        const col = ti.sub(row.mul(rxSpan));
+                        const py = y0.add(row);
+                        const t = clamp(float(py).add(0.5).sub(vTopPx).div(max(float(1.0), vBotPx.sub(vTopPx))), 0, 1);
+                        const uCenterRow = mix(uTop, uBot, t);
+                        const pxF = floor(uCenterRow.sub(halfUT).mul(HIZ_BASE_W)).add(float(col));
+                        If(pxF.greaterThanEqual(0).and(pxF.lessThan(float(HIZ_BASE_W))), () => {
+                          const idxT = py.mul(uint(HIZ_BASE_W)).add(uint(pxF));
+                          If(atomicLoad(hizStore.element(idxT)).lessThan(metricT), () => {
+                            atomicMax(hizStore.element(idxT), metricT);
+                          });
+                        });
+                      });
                     });
                   });
                 });
@@ -3788,8 +3905,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           });
         });
       });
-    });
-  })().compute(Math.max(1, cap));
+    })(),
+    [32, 1, 1],
+  );
+  setDispatch(hizCanopySplat, Math.max(1, occluderCount));
 
   const hizDepthSeed = Fn(() => {
     const k = instanceIndex;
@@ -3821,36 +3940,150 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
   const umin = (a: UInt, b: UInt): UInt => select(a.lessThan(b), a, b);
 
-  const hizDownsamplePasses = hiz.levels.slice(1).map((lv, idx) => {
-    const prev = hiz.levels[idx];
-    const count = lv.width * lv.height;
-    return Fn(() => {
-      const k = instanceIndex;
-      If(k.lessThan(uint(count)), () => {
-        const y = k.div(uint(lv.width));
-        const x = k.sub(y.mul(uint(lv.width)));
-        const x0 = uint(clamp(float(x).mul(2), 0, prev.width - 1));
-        const x1 = uint(clamp(float(x).mul(2).add(1), 0, prev.width - 1));
-        const y0 = uint(clamp(float(y).mul(2), 0, prev.height - 1));
-        const y1 = uint(clamp(float(y).mul(2).add(1), 0, prev.height - 1));
-        const load = (px: UInt, py: UInt) => atomicLoad(hizStore.element(uint(prev.offset).add(py.mul(uint(prev.width))).add(px)));
-        const m = umin(umin(load(x0, y0), load(x1, y0)), umin(load(x0, y1), load(x1, y1))).toVar();
-        if ((prev.width & 1) === 1) {
-          If(x.equal(uint(lv.width - 1)), () => {
-            const x2 = uint(clamp(float(x).mul(2).add(2), 0, prev.width - 1));
-            m.assign(umin(m, umin(load(x2, y0), load(x2, y1))));
+  const hizDownsamplePasses = (() => {
+    if (HIZ_BASE_W === 256 && HIZ_BASE_H === 128 && hiz.levels.length === 9) {
+      const [l0, l1, l2, l3, l4, l5, l6, l7, l8] = hiz.levels;
+      const workgroupU32 = (count: number) => workgroupArray("uint", count) as unknown as { element(idx: UInt): UInt };
+      // Pass 1: 256x128 -> 128x64 -> 64x32 -> 32x16 -> 16x8 in workgroup shared memory.
+      const sA = workgroupU32(128);
+      const sB = workgroupU32(32);
+      const p1 = computeKernel(
+        Fn(() => {
+          const lx = localId.x;
+          const ly = localId.y;
+          const wx = workgroupId.x;
+          const wy = workgroupId.y;
+          const x1 = wx.mul(uint(16)).add(lx);
+          const y1 = wy.mul(uint(8)).add(ly);
+          const load0 = (px: UInt, py: UInt) => atomicLoad(hizStore.element(py.mul(uint(l0.width)).add(px)));
+          const x0 = x1.mul(uint(2));
+          const y0 = y1.mul(uint(2));
+          const m1 = umin(umin(load0(x0, y0), load0(x0.add(uint(1)), y0)), umin(load0(x0, y0.add(uint(1))), load0(x0.add(uint(1)), y0.add(uint(1))))).toConst();
+          atomicStore(hizStore.element(uint(l1.offset).add(y1.mul(uint(l1.width))).add(x1)), m1);
+          sA.element(ly.mul(uint(16)).add(lx)).assign(m1);
+          workgroupBarrier();
+
+          If(lx.lessThan(uint(8)).and(ly.lessThan(uint(4))), () => {
+            const sx = lx.mul(uint(2));
+            const sy = ly.mul(uint(2));
+            const m2 = umin(
+              umin(sA.element(sy.mul(uint(16)).add(sx)), sA.element(sy.mul(uint(16)).add(sx.add(uint(1))))),
+              umin(sA.element(sy.add(uint(1)).mul(uint(16)).add(sx)), sA.element(sy.add(uint(1)).mul(uint(16)).add(sx.add(uint(1))))),
+            ).toConst();
+            const gx2 = wx.mul(uint(8)).add(lx);
+            const gy2 = wy.mul(uint(4)).add(ly);
+            atomicStore(hizStore.element(uint(l2.offset).add(gy2.mul(uint(l2.width))).add(gx2)), m2);
+            sB.element(ly.mul(uint(8)).add(lx)).assign(m2);
           });
-        }
-        if ((prev.height & 1) === 1) {
-          If(y.equal(uint(lv.height - 1)), () => {
-            const y2 = uint(clamp(float(y).mul(2).add(2), 0, prev.height - 1));
-            m.assign(umin(m, umin(load(x0, y2), load(x1, y2))));
+          workgroupBarrier();
+
+          If(lx.lessThan(uint(4)).and(ly.lessThan(uint(2))), () => {
+            const sx = lx.mul(uint(2));
+            const sy = ly.mul(uint(2));
+            const m3 = umin(
+              umin(sB.element(sy.mul(uint(8)).add(sx)), sB.element(sy.mul(uint(8)).add(sx.add(uint(1))))),
+              umin(sB.element(sy.add(uint(1)).mul(uint(8)).add(sx)), sB.element(sy.add(uint(1)).mul(uint(8)).add(sx.add(uint(1))))),
+            ).toConst();
+            const gx3 = wx.mul(uint(4)).add(lx);
+            const gy3 = wy.mul(uint(2)).add(ly);
+            atomicStore(hizStore.element(uint(l3.offset).add(gy3.mul(uint(l3.width))).add(gx3)), m3);
+            sA.element(ly.mul(uint(4)).add(lx)).assign(m3);
           });
-        }
-        atomicStore(hizStore.element(uint(lv.offset).add(k)), m);
-      });
-    })().compute(count);
-  });
+          workgroupBarrier();
+
+          If(lx.lessThan(uint(2)).and(ly.equal(uint(0))), () => {
+            const sx = lx.mul(uint(2));
+            const m4 = umin(
+              umin(sA.element(sx), sA.element(sx.add(uint(1)))),
+              umin(sA.element(uint(4).add(sx)), sA.element(uint(4).add(sx.add(uint(1))))),
+            ).toConst();
+            const gx4 = wx.mul(uint(2)).add(lx);
+            atomicStore(hizStore.element(uint(l4.offset).add(wy.mul(uint(l4.width))).add(gx4)), m4);
+          });
+        })(),
+        [16, 8, 1],
+      );
+      setDispatch(p1, 8, 8, 1);
+
+      // Pass 2: 16x8 -> 8x4 -> 4x2 -> 2x1 -> 1x1 in workgroup shared memory.
+      const sC = workgroupU32(32);
+      const sD = workgroupU32(8);
+      const p2 = computeKernel(
+        Fn(() => {
+          const lx = localId.x;
+          const ly = localId.y;
+          const load4 = (px: UInt, py: UInt) => atomicLoad(hizStore.element(uint(l4.offset).add(py.mul(uint(l4.width))).add(px)));
+          const x4 = lx.mul(uint(2));
+          const y4 = ly.mul(uint(2));
+          const m5 = umin(umin(load4(x4, y4), load4(x4.add(uint(1)), y4)), umin(load4(x4, y4.add(uint(1))), load4(x4.add(uint(1)), y4.add(uint(1))))).toConst();
+          atomicStore(hizStore.element(uint(l5.offset).add(ly.mul(uint(l5.width))).add(lx)), m5);
+          sC.element(ly.mul(uint(8)).add(lx)).assign(m5);
+          workgroupBarrier();
+
+          If(lx.lessThan(uint(4)).and(ly.lessThan(uint(2))), () => {
+            const sx = lx.mul(uint(2));
+            const sy = ly.mul(uint(2));
+            const m6 = umin(
+              umin(sC.element(sy.mul(uint(8)).add(sx)), sC.element(sy.mul(uint(8)).add(sx.add(uint(1))))),
+              umin(sC.element(sy.add(uint(1)).mul(uint(8)).add(sx)), sC.element(sy.add(uint(1)).mul(uint(8)).add(sx.add(uint(1))))),
+            ).toConst();
+            atomicStore(hizStore.element(uint(l6.offset).add(ly.mul(uint(l6.width))).add(lx)), m6);
+            sD.element(ly.mul(uint(4)).add(lx)).assign(m6);
+          });
+          workgroupBarrier();
+
+          If(lx.lessThan(uint(2)).and(ly.equal(uint(0))), () => {
+            const sx = lx.mul(uint(2));
+            const m7 = umin(
+              umin(sD.element(sx), sD.element(sx.add(uint(1)))),
+              umin(sD.element(uint(4).add(sx)), sD.element(uint(4).add(sx.add(uint(1))))),
+            ).toConst();
+            atomicStore(hizStore.element(uint(l7.offset).add(lx)), m7);
+            sC.element(lx).assign(m7);
+          });
+          workgroupBarrier();
+
+          If(lx.equal(uint(0)).and(ly.equal(uint(0))), () => {
+            const m8 = umin(sC.element(uint(0)), sC.element(uint(1)));
+            atomicStore(hizStore.element(uint(l8.offset)), m8);
+          });
+        })(),
+        [8, 4, 1],
+      );
+      setDispatch(p2, 1, 1, 1);
+      return [p1, p2];
+    }
+    return hiz.levels.slice(1).map((lv, idx) => {
+      const prev = hiz.levels[idx];
+      const count = lv.width * lv.height;
+      return Fn(() => {
+        const k = instanceIndex;
+        If(k.lessThan(uint(count)), () => {
+          const y = k.div(uint(lv.width));
+          const x = k.sub(y.mul(uint(lv.width)));
+          const x0 = uint(clamp(float(x).mul(2), 0, prev.width - 1));
+          const x1 = uint(clamp(float(x).mul(2).add(1), 0, prev.width - 1));
+          const y0 = uint(clamp(float(y).mul(2), 0, prev.height - 1));
+          const y1 = uint(clamp(float(y).mul(2).add(1), 0, prev.height - 1));
+          const load = (px: UInt, py: UInt) => atomicLoad(hizStore.element(uint(prev.offset).add(py.mul(uint(prev.width))).add(px)));
+          const m = umin(umin(load(x0, y0), load(x1, y0)), umin(load(x0, y1), load(x1, y1))).toVar();
+          if ((prev.width & 1) === 1) {
+            If(x.equal(uint(lv.width - 1)), () => {
+              const x2 = uint(clamp(float(x).mul(2).add(2), 0, prev.width - 1));
+              m.assign(umin(m, umin(load(x2, y0), load(x2, y1))));
+            });
+          }
+          if ((prev.height & 1) === 1) {
+            If(y.equal(uint(lv.height - 1)), () => {
+              const y2 = uint(clamp(float(y).mul(2).add(2), 0, prev.height - 1));
+              m.assign(umin(m, umin(load(x0, y2), load(x1, y2))));
+            });
+          }
+          atomicStore(hizStore.element(uint(lv.offset).add(k)), m);
+        });
+      })().compute(count);
+    });
+  })();
 
   // Physical shoot bounds and rendered vertices must undergo the same piecewise vertical fit.
   const heightFit = (size: Vec4, grownSize: Vec4) => {
@@ -3876,7 +4109,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     return select(stumpMode.greaterThan(0.5).and(stumpMode.lessThan(1.5)), stumpBend, regular);
   };
 
-  const cull = Fn(() => {
+  const cull = computeKernel(
+    Fn(() => {
     const id = instanceIndex;
     If(id.lessThan(uActiveCount), () => {
       const prevF2 = treeFrameW.element(id.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).toConst();
@@ -4095,8 +4329,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           });
         });
       });
-    });
-  })().compute(Math.max(1, cap));
+      });
+    })(),
+    [64, 1, 1],
+  );
+  setDispatch(cull, Math.max(1, Math.ceil(activeN / 64)));
 
   const treeAmbientWindStep = Fn(() => {
     const aSlot = instanceIndex;
@@ -4186,345 +4423,699 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     });
   })().compute(TREE_AMB_TOTAL);
 
-  const treeWindStep = Fn(() => {
-    const pSlot = instanceIndex;
-    If(pSlot.lessThan(uint(TREE_BONE_PROMOTED)), () => {
-      const slotOff = uint(TREE_BONE_OFFSET).add(pSlot.mul(uint(TREE_PROM_SLOT_STRIDE)));
-      const prevHdr = treeFrameW.element(slotOff).toVar();
-      const pMeta = uPromotedSlots.element(pSlot) as unknown as Vec4;
-      const activeProm = pMeta.x.greaterThan(0.5);
+  const boneParallelWind = engineMaxBones <= 64;
+  const namedWindLoop = (name: string, end: THREE.Node<"uint">, body: (idx: THREE.Node<"uint">) => void) =>
+    (
+      Loop as unknown as (
+        p: { start: THREE.Node<"uint">; end: THREE.Node<"uint">; type: "uint"; condition: string; name: string },
+        f: (inputs: Record<string, THREE.Node<"uint">>) => void,
+      ) => void
+    )({ start: uint(0), end, type: "uint", condition: "<", name }, (inputs) => body(inputs[name]));
 
-      If(activeProm, () => {
-        const safeOwner = uint(clamp(floor(pMeta.x.sub(1.0)), float(0), float(Math.max(0, cap - 1))));
-        const ownerR0 = treesR.element(safeOwner.mul(uint(TREE_ROWS)));
-        const ownerR1 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(1)));
-        const ownerR3 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(3)));
-        const ownerR5 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(5)));
+  const treeWindStep = boneParallelWind
+    ? (() => {
+        const wgV4 = (count: number) => workgroupArray("vec4", count) as unknown as { element(idx: UInt): Vec4 };
+        const wgU32 = (count: number) => workgroupArray("uint", count) as unknown as { element(idx: UInt): UInt };
+        // ~5.6 KB total shared SRAM (well within WebGPU 16 KB workgroup limit).
+        const shF = wgV4(64); // ownF.xyz in Stage A; reused for tailDisp.xyz in Stage C
+        const shC = wgV4(64); // childF.xyz in Stage B; reused for cumOmega.xyz in Stage C
+        const shM = wgV4(64); // ownM.xyz in Stage A -> mHere.xyz in Stage B
+        const shDM = wgV4(64); // childM.xyz in Stage B; reused for vec4(ax, az, deflect, 0) in Stage C
+        const shB = wgV4(64); // bVec.xyz in Stage A
+        const shParent = wgU32(64); // 0 = root, parent + 1 = non-root
+        const shDepth = wgU32(64); // tree depth computed by thread 0 in Stage B
 
-        const vIdx = uint(clamp(floor(ownerR3.w), float(0), float(Math.max(0, V1 - 1))));
-        const vr0 = variantsR.element(vIdx.mul(3));
-        const dirRow = variantsR.element(uint(V1 * 3).add(vIdx));
-        const rigOff = uint(dirRow.x);
-        const boneCount = uint(clamp(floor(dirRow.y), float(0), float(engineMaxBones)));
+        const k = computeKernel(
+          Fn(() => {
+            const pSlot = workgroupId.x;
+            const b = localId.x;
+            const validSlot = pSlot.lessThan(uint(TREE_BONE_PROMOTED)).toConst();
+            const safeSlot = umin(pSlot, uint(TREE_BONE_PROMOTED - 1)).toConst();
+            const slotOff = uint(TREE_BONE_OFFSET).add(safeSlot.mul(uint(TREE_PROM_SLOT_STRIDE))).toConst();
+            const pMeta = (uPromotedSlots.element(safeSlot) as unknown as Vec4).toConst();
+            const activeProm = validSlot.and(pMeta.x.greaterThan(0.5)).toConst();
+            const safeOwner = uint(clamp(floor(pMeta.x.sub(1.0)), float(0), float(Math.max(0, cap - 1)))).toConst();
+            const ownerR0 = treesR.element(safeOwner.mul(uint(TREE_ROWS))).toConst();
+            const ownerR1 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(1))).toConst();
+            const ownerR3 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(3))).toConst();
+            const ownerR5 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(5))).toConst();
+            const vIdx = uint(clamp(floor(ownerR3.w), float(0), float(Math.max(0, V1 - 1)))).toConst();
+            const vr0 = variantsR.element(vIdx.mul(3)).toConst();
+            const dirRow = variantsR.element(uint(V1 * 3).add(vIdx)).toConst();
+            const rigOff = uint(dirRow.x).toConst();
+            const boneCount = uint(clamp(floor(dirRow.y), float(0), float(engineMaxBones))).toConst();
+            const isActiveTree = activeProm.and(boneCount.greaterThan(uint(0))).toConst();
+            const isActiveBone = isActiveTree.and(b.lessThan(boneCount)).toConst();
 
-        If(boneCount.greaterThan(uint(0)), () => {
-          const sp = uint(variantsR.element(vIdx.mul(3).add(1)).z);
-          const stiff = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(2)).w, float(0), float(1));
-          const leafKind = speciesR.element(sp.mul(SPECIES_ROWS).add(3)).z;
-          const isPalmSp = min(speciesR.element(sp.mul(SPECIES_ROWS).add(7)).w, float(1));
-          const isNeedlePine = select(
-            abs(leafKind.sub(float(LEAF_KIND_ROWS.indexOf("needle")))).lessThan(0.5)
-              .or(abs(leafKind.sub(float(LEAF_KIND_ROWS.indexOf("pine")))).lessThan(0.5)),
-            float(1),
-            float(0),
-          );
-          const retention = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(9)).z, float(0), float(1));
-          const flexMul = float(1).sub(stiff.mul(0.52));
-          const freqMul = float(1).add(stiff.mul(0.28));
+            const prevHdr = select(activeProm, treeFrameW.element(slotOff), vec4(0, 0, 0, 0)).toConst();
+            const sp = uint(variantsR.element(vIdx.mul(3).add(1)).z).toConst();
+            const stiff = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(2)).w, float(0), float(1)).toConst();
+            const leafKind = speciesR.element(sp.mul(SPECIES_ROWS).add(3)).z.toConst();
+            const isPalmSp = min(speciesR.element(sp.mul(SPECIES_ROWS).add(7)).w, float(1)).toConst();
+            const isNeedlePine = select(
+              abs(leafKind.sub(float(LEAF_KIND_ROWS.indexOf("needle")))).lessThan(0.5)
+                .or(abs(leafKind.sub(float(LEAF_KIND_ROWS.indexOf("pine")))).lessThan(0.5)),
+              float(1),
+              float(0),
+            ).toConst();
+            const retention = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(9)).z, float(0), float(1)).toConst();
+            const flexMul = float(1).sub(stiff.mul(0.52)).toConst();
+            const freqMul = float(1).add(stiff.mul(0.28)).toConst();
 
-          const wDirW = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
-          const yawC = cos(ownerR0.w);
-          const yawS = sin(ownerR0.w);
-          const mirror = ownerR3.z;
-          const wDirVar = normalize(
-            vec2(wDirW.x.mul(yawC).sub(wDirW.y.mul(yawS)).mul(mirror), wDirW.y.mul(yawC).add(wDirW.x.mul(yawS))).add(vec2(1e-5, 0)),
-          );
-          const perpVar = vec2(wDirVar.y.negate(), wDirVar.x);
-          const gustTheta = evalWorldGustPhaseGpu(ownerR0.x, ownerR0.z, wDirW, uWindStep.y);
-          const shelterVal = world.windShelter ? clamp(world.windShelter(vec2(ownerR0.x, ownerR0.z)), float(0), float(1)) : float(1);
-          const fVec = evalLocalForcesGpu(ownerR0.x, ownerR0.z);
-          const locFVar = vec2(fVec.x.mul(yawC).sub(fVec.y.mul(yawS)).mul(mirror), fVec.y.mul(yawC).add(fVec.x.mul(yawS)));
-          const hasStump = ownerR5.z.greaterThan(0.5);
+            const wDirW = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0))).toConst();
+            const yawC = cos(ownerR0.w).toConst();
+            const yawS = sin(ownerR0.w).toConst();
+            const mirror = ownerR3.z.toConst();
+            const wDirVar = normalize(
+              vec2(wDirW.x.mul(yawC).sub(wDirW.y.mul(yawS)).mul(mirror), wDirW.y.mul(yawC).add(wDirW.x.mul(yawS))).add(vec2(1e-5, 0)),
+            ).toConst();
+            const perpVar = vec2(wDirVar.y.negate(), wDirVar.x).toConst();
+            const gustTheta = evalWorldGustPhaseGpu(ownerR0.x, ownerR0.z, wDirW, uWindStep.y).toConst();
+            const shelterVal = (world.windShelter ? clamp(world.windShelter(vec2(ownerR0.x, ownerR0.z)), float(0), float(1)) : float(1)).toConst();
+            const hasStump = ownerR5.z.greaterThan(0.5).toConst();
+            const ws = max(uWindStep.z, float(0)).toConst();
+            const dampMul = min(float(1.0), ws.mul(0.08)).toConst();
+            const hScale = max(pMeta.z, float(0.25)).toConst();
+            const hVar = max(vr0.x, float(0.5)).toConst();
+            const ownerVal = pMeta.x.toConst();
+            const blendW = clamp(pMeta.y, float(0), float(1)).toConst();
+            const newOwner = abs(prevHdr.w.sub(ownerVal)).greaterThan(0.5).toConst();
+            const dtEff = min(max(uWindStep.x, float(0)), float(0.05)).toConst();
+            const hStep = dtEff.mul(0.5).toConst();
 
-          const ws = max(uWindStep.z, float(0));
-          const dampMul = min(float(1.0), ws.mul(0.08));
-          const hScale = max(pMeta.z, float(0.25));
-          const hVar = max(vr0.x, float(0.5));
+            // Per-thread cached bone state (read ONCE in Stage A, reused in Stage C).
+            const bVecT = vec3(0, 0, 0).toVar();
+            const e1T = vec3(0, 0, 0).toVar();
+            const e2T = vec3(0, 0, 0).toVar();
+            const uBT = vec3(0, 0, 0).toVar();
+            const lenBT = float(0).toVar();
+            const prevStateT = vec4(0, 0, 0, 0).toVar();
+            const tyT = float(0).toVar();
+            const omegaT = float(0).toVar();
+            const complianceT = float(0).toVar();
+            const ordClassT = float(0).toVar();
+            const maxRadT = float(0.004).toVar();
+            const twistCompT = float(0).toVar();
+            const ambOmegaTrunkT = vec3(0, 0, 0).toVar();
+            const ambVelTrunkT = vec3(0, 0, 0).toVar();
+            const ambOmegaLimbT = vec3(0, 0, 0).toVar();
+            const ambVelLimbT = vec3(0, 0, 0).toVar();
 
-          // Sample matching ambient spring state so newly promoted trees start from ambient pose & velocity without popping.
-          const lagP = sqrt(max(ownerR1.x, float(0.25))).mul(0.15);
-          const ambSpatP = evalWorldGustPhaseGpu(ownerR0.x, ownerR0.z, wDirW, lagP.mul(0.32));
-          const pFAmb = fract(ambSpatP.div(Math.PI * 2)).mul(TREE_BONE_PHASE_BINS);
-          const aP0 = uint(floor(pFAmb)).mod(uint(TREE_BONE_PHASE_BINS));
-          const aP1 = aP0.add(uint(1)).mod(uint(TREE_BONE_PHASE_BINS));
-          const aAp = fract(pFAmb);
-          const baseAmbP = vIdx.mul(uint(TREE_BONE_PHASE_BINS));
-          const aOff0 = uint(TREE_AMB_OFFSET).add(baseAmbP.add(aP0).mul(uint(TREE_AMB_SLOT_STRIDE)));
-          const aOff1 = uint(TREE_AMB_OFFSET).add(baseAmbP.add(aP1).mul(uint(TREE_AMB_SLOT_STRIDE)));
-          const aSt0 = treeFrameW.element(aOff0);
-          const aSt1 = treeFrameW.element(aOff1);
-          const aL0 = treeFrameW.element(aOff0.add(uint(1)));
-          const aL1 = treeFrameW.element(aOff1.add(uint(1)));
+            const bOff = slotOff.add(uint(1)).add(b.mul(uint(3))).toConst();
 
-          const profInstP = evalWindHeightProfileGpu(ownerR1.x.mul(0.65));
-          const profVarP = evalWindHeightProfileGpu(hVar.mul(0.65));
-          const shelterHP = shelterVal.mul(pow(profInstP.div(max(profVarP, float(0.2))), float(1.7)));
-          const ambThT = mix(aSt0.x, aSt1.x, aAp).mul(shelterHP);
-          const ambThC = mix(aSt0.y, aSt1.y, aAp).mul(shelterHP);
-          const ambVT = mix(aSt0.z, aSt1.z, aAp).mul(shelterHP);
-          const ambVC = mix(aSt0.w, aSt1.w, aAp).mul(shelterHP);
-          const ambThL = mix(aL0.x, aL1.x, aAp).mul(shelterHP);
-          const ambVL = mix(aL0.y, aL1.y, aAp).mul(shelterHP);
-          const ambBT = wDirVar.mul(ambThT).add(perpVar.mul(ambThC));
-          const ambBV = wDirVar.mul(ambVT).add(perpVar.mul(ambVC));
-          const ambOmegaTrunk = vec3(ambBT.y, float(0), ambBT.x.negate());
-          const ambVelTrunk = vec3(ambBV.y, float(0), ambBV.x.negate());
-          const ambBL = wDirVar.mul(ambThL);
-          const ambBVL = wDirVar.mul(ambVL);
-          const ambOmegaLimb = vec3(ambBL.y, float(0), ambBL.x.negate());
-          const ambVelLimb = vec3(ambBVL.y, float(0), ambBVL.x.negate());
+            // Stage A: parallel per-bone load & aerodynamic force/moment computation.
+            If(isActiveBone, () => {
+              const fVec = evalLocalForcesGpu(ownerR0.x, ownerR0.z);
+              const locFVar = vec2(fVec.x.mul(yawC).sub(fVec.y.mul(yawS)).mul(mirror), fVec.y.mul(yawC).add(fVec.x.mul(yawS)));
 
-          const ownerVal = pMeta.x;
-          const blendW = clamp(pMeta.y, float(0), float(1));
-          const newOwner = abs(prevHdr.w.sub(ownerVal)).greaterThan(0.5);
-          const dtEff = min(max(uWindStep.x, float(0)), float(0.05));
-          const hStep = dtEff.mul(0.5);
+              const lagP = sqrt(max(ownerR1.x, float(0.25))).mul(0.15);
+              const ambSpatP = evalWorldGustPhaseGpu(ownerR0.x, ownerR0.z, wDirW, lagP.mul(0.32));
+              const pFAmb = fract(ambSpatP.div(Math.PI * 2)).mul(TREE_BONE_PHASE_BINS);
+              const aP0 = uint(floor(pFAmb)).mod(uint(TREE_BONE_PHASE_BINS));
+              const aP1 = aP0.add(uint(1)).mod(uint(TREE_BONE_PHASE_BINS));
+              const aAp = fract(pFAmb);
+              const baseAmbP = vIdx.mul(uint(TREE_BONE_PHASE_BINS));
+              const aOff0 = uint(TREE_AMB_OFFSET).add(baseAmbP.add(aP0).mul(uint(TREE_AMB_SLOT_STRIDE)));
+              const aOff1 = uint(TREE_AMB_OFFSET).add(baseAmbP.add(aP1).mul(uint(TREE_AMB_SLOT_STRIDE)));
+              const aSt0 = treeFrameW.element(aOff0);
+              const aSt1 = treeFrameW.element(aOff1);
+              const aL0 = treeFrameW.element(aOff0.add(uint(1)));
+              const aL1 = treeFrameW.element(aOff1.add(uint(1)));
 
-          const namedLoop = (name: string, end: THREE.Node<"uint">, body: (idx: THREE.Node<"uint">) => void) =>
-            (
-              Loop as unknown as (
-                p: { start: THREE.Node<"uint">; end: THREE.Node<"uint">; type: "uint"; condition: string; name: string },
-                f: (inputs: Record<string, THREE.Node<"uint">>) => void,
-              ) => void
-            )({ start: uint(0), end, type: "uint", condition: "<", name }, (inputs) => body(inputs[name]));
+              const profInstP = evalWindHeightProfileGpu(ownerR1.x.mul(0.65));
+              const profVarP = evalWindHeightProfileGpu(hVar.mul(0.65));
+              const shelterHP = shelterVal.mul(pow(profInstP.div(max(profVarP, float(0.2))), float(1.7)));
+              const ambThT = mix(aSt0.x, aSt1.x, aAp).mul(shelterHP);
+              const ambThC = mix(aSt0.y, aSt1.y, aAp).mul(shelterHP);
+              const ambVT = mix(aSt0.z, aSt1.z, aAp).mul(shelterHP);
+              const ambVC = mix(aSt0.w, aSt1.w, aAp).mul(shelterHP);
+              const ambThL = mix(aL0.x, aL1.x, aAp).mul(shelterHP);
+              const ambVL = mix(aL0.y, aL1.y, aAp).mul(shelterHP);
+              const ambBT = wDirVar.mul(ambThT).add(perpVar.mul(ambThC));
+              const ambBV = wDirVar.mul(ambVT).add(perpVar.mul(ambVC));
+              ambOmegaTrunkT.assign(vec3(ambBT.y, float(0), ambBT.x.negate()));
+              ambVelTrunkT.assign(vec3(ambBV.y, float(0), ambBV.x.negate()));
+              const ambBL = wDirVar.mul(ambThL);
+              const ambBVL = wDirVar.mul(ambVL);
+              ambOmegaLimbT.assign(vec3(ambBL.y, float(0), ambBL.x.negate()));
+              ambVelLimbT.assign(vec3(ambBVL.y, float(0), ambBVL.x.negate()));
 
-          // Stage 0: Clear child force (`+0`) and 3D moment (`+2`) accumulators, preserving spring state (`+1`).
-          namedLoop("bz", boneCount, (bz) => {
-            const zOff = slotOff.add(uint(1)).add(bz.mul(uint(3)));
-            treeFrameW.element(zOff).assign(vec4(0, 0, 0, 0));
-            treeFrameW.element(zOff.add(uint(2))).assign(vec4(0, 0, 0, 0));
-          });
+              const rOff = rigOff.add(b.mul(uint(BONE_RIG_VEC4_STRIDE)));
+              const row0 = variantsR.element(rOff);
+              const row1 = variantsR.element(rOff.add(uint(1)));
+              const row2 = variantsR.element(rOff.add(uint(2)));
+              const row3 = variantsR.element(rOff.add(uint(3)));
+              const prevState = treeFrameW.element(bOff.add(uint(1))).toConst();
+              prevStateT.assign(prevState);
 
-          // Stage 1: Outward -> Inward 3D leaf-sail drag & cross-product moment cascade (`boneCount - 1 .. 0`).
-          namedLoop("br", boneCount, (br) => {
-            const b = boneCount.sub(uint(1)).sub(br);
-            const rOff = rigOff.add(b.mul(uint(BONE_RIG_VEC4_STRIDE)));
-            const row0 = variantsR.element(rOff);
-            const row1 = variantsR.element(rOff.add(uint(1)));
-            const row2 = variantsR.element(rOff.add(uint(2)));
-            const row3 = variantsR.element(rOff.add(uint(3)));
-            const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
+              const parentF = row0.w;
+              const exposedSail = row1.w;
+              const woodArea = row2.x;
+              const meta = row2.w;
+              tyT.assign(row1.y);
+              omegaT.assign(min(row2.y.mul(freqMul), float(36.0)));
+              complianceT.assign(row2.z);
+              twistCompT.assign(row3.w);
 
-            const childF = treeFrameW.element(bOff).xyz.toVar();
-            const prevState = treeFrameW.element(bOff.add(uint(1))).toVar();
-            const childM = treeFrameW.element(bOff.add(uint(2))).xyz.toVar();
+              const hashCode = floor(meta.div(32.0));
+              const rem = meta.sub(hashCode.mul(32.0));
+              const ordClass = floor(rem.div(8.0));
+              const boneHash = hashCode.div(255.0);
+              ordClassT.assign(ordClass);
+              maxRadT.assign(max(float(0.004), rem.sub(ordClass.mul(8.0))));
 
-            const parentF = row0.w;
-            const exposedSail = row1.w;
-            const woodArea = row2.x;
-            const meta = row2.w;
+              const bVec = row1.xyz.sub(row0.xyz);
+              const basis = boneSwingBasisGpu(bVec) as unknown as { element: (col: number) => Vec3 };
+              const e1 = vec3(basis.element(0));
+              const e2 = vec3(basis.element(1));
+              const lenB = basis.element(2).x;
+              const uB = bVec.div(max(lenB, float(1e-5)));
+              bVecT.assign(bVec);
+              e1T.assign(e1);
+              e2T.assign(e2);
+              uBT.assign(uB);
+              lenBT.assign(lenB);
 
-            const hashCode = floor(meta.div(32.0));
-            const rem = meta.sub(hashCode.mul(32.0));
-            const ordClass = floor(rem.div(8.0));
-            const boneHash = hashCode.div(255.0);
+              const segFrac = clamp(lenB.div(hVar), float(0.02), float(0.35));
+              const ambVelSrc = select(ordClass.lessThan(0.5), ambVelTrunkT.mul(segFrac), select(ordClass.lessThan(1.5), ambVelLimbT.mul(0.35), vec3(0, 0, 0)));
+              const velPrev = select(newOwner, vec2(dot(ambVelSrc, e1), dot(ambVelSrc, e2)), prevState.zw);
 
-            const bVec = row1.xyz.sub(row0.xyz);
-            const basis = boneSwingBasisGpu(bVec) as unknown as { element: (col: number) => Vec3 };
-            const e1 = vec3(basis.element(0));
-            const e2 = vec3(basis.element(1));
-            const lenB = basis.element(2).x;
-            const segFrac = clamp(lenB.div(hVar), float(0.02), float(0.35));
-            const ambVelSrc = select(ordClass.lessThan(0.5), ambVelTrunk.mul(segFrac), select(ordClass.lessThan(1.5), ambVelLimb.mul(0.35), vec3(0, 0, 0)));
-            const velPrev = select(newOwner, vec2(dot(ambVelSrc, e1), dot(ambVelSrc, e2)), prevState.zw);
+              const weepK = clamp(uB.y.negate().sub(0.32).div(0.55), float(0), float(1));
+              const midB = row0.xyz.add(row1.xyz).mul(0.5);
+              const uBone = ws.mul(evalWindHeightProfileGpu(max(float(0.25), midB.y.mul(hScale))));
+              const qDyn = evalAeroPressureGpu(uBone);
+              const phaseB = gustTheta.add(midB.x.mul(wDirVar.x).add(midB.z.mul(wDirVar.y)).mul(0.35)).sub(midB.y.mul(weepK).mul(0.55));
+              const gustB = evalGustEnvelopeGpu(phaseB, boneHash.mul(0.5));
+              const gDrive = evalGustDriveGpu(gustB);
+              const turbAmp = select(
+                ordClass.greaterThanEqual(2.0),
+                float(0.24).mul(min(float(1), ws.div(4.5))),
+                float(0.05).mul(min(float(1), ws.div(6.0))),
+              );
+              const turbB = turbAmp.mul(sin(phaseB.mul(2.7).add(boneHash.mul(6.283185))));
+              const driveB = max(float(0.02), gDrive.add(turbB)).mul(shelterVal);
 
-            const uB = bVec.div(max(lenB, float(1e-5)));
-            const weepK = clamp(uB.y.negate().sub(0.32).div(0.55), float(0), float(1));
+              const swayAmp = select(ordClass.greaterThanEqual(2.0), float(0.16), select(ordClass.greaterThanEqual(1.0), float(0.11), float(0.04)));
+              const swayCross = swayAmp.mul(gDrive).mul(sin(phaseB.mul(1.93).add(boneHash.mul(6.283185)))).mul(shelterVal);
+              const intoWind = max(float(0), uB.x.mul(wDirVar.x).add(uB.z.mul(wDirVar.y)).negate());
+              const liftY = float(0.11).mul(gustB).add(float(0.2).mul(intoWind).mul(float(1).sub(weepK))).mul(qDyn).mul(driveB);
 
-            const midB = row0.xyz.add(row1.xyz).mul(0.5);
-            const uBone = ws.mul(evalWindHeightProfileGpu(max(float(0.25), midB.y.mul(hScale))));
-            const qDyn = evalAeroPressureGpu(uBone);
-            const phaseB = gustTheta.add(midB.x.mul(wDirVar.x).add(midB.z.mul(wDirVar.y)).mul(0.35)).sub(midB.y.mul(weepK).mul(0.55));
-            const gustB = evalGustEnvelopeGpu(phaseB, boneHash.mul(0.5));
-            const gDrive = evalGustDriveGpu(gustB);
-            const turbAmp = select(
-              ordClass.greaterThanEqual(2.0),
-              float(0.24).mul(min(float(1), ws.div(4.5))),
-              float(0.05).mul(min(float(1), ws.div(6.0))),
-            );
-            const turbB = turbAmp.mul(sin(phaseB.mul(2.7).add(boneHash.mul(6.283185))));
-            const driveB = max(float(0.02), gDrive.add(turbB)).mul(shelterVal);
+              const effArea = retention.mul(exposedSail).add(woodArea);
+              const acrossScale = ownerR1.z.div(max(vr0.z, float(0.05)));
+              const upScale = ownerR1.x.div(max(vr0.x, float(0.1)));
+              const midSx = midB.x.mul(acrossScale).mul(mirror);
+              const midSz = midB.z.mul(acrossScale);
+              const midWorld = vec3(
+                ownerR0.x.add(midSx.mul(yawC).add(midSz.mul(yawS))),
+                ownerR0.y.add(midB.y.mul(upScale)),
+                ownerR0.z.add(midSz.mul(yawC).sub(midSx.mul(yawS))),
+              );
+              const contactW = evalBoneContactForcesGpu(midWorld.x, midWorld.y, midWorld.z);
+              const contactVar = vec3(
+                contactW.x.mul(yawC).sub(contactW.z.mul(yawS)).mul(mirror),
+                contactW.y,
+                contactW.z.mul(yawC).add(contactW.x.mul(yawS)),
+              );
+              const wVelVec = e1.mul(velPrev.x).add(e2.mul(velPrev.y));
+              const tipVel = cross(wVelVec, bVec).mul(0.35);
+              const windVec3 = vec3(
+                wDirVar.x.mul(driveB).add(perpVar.x.mul(swayCross)).mul(qDyn).add(locFVar.x.mul(0.12)),
+                liftY,
+                wDirVar.y.mul(driveB).add(perpVar.y.mul(swayCross)).mul(qDyn).add(locFVar.y.mul(0.12)),
+              );
+              const ownF = windVec3.sub(tipVel.mul(dampMul)).mul(effArea).add(contactVar.mul(max(effArea, float(0.18))));
+              const cpVec = mix(bVec.mul(0.5), row3.xyz, retention);
+              const ownM = cross(cpVec, ownF);
 
-            const swayAmp = select(ordClass.greaterThanEqual(2.0), float(0.16), select(ordClass.greaterThanEqual(1.0), float(0.11), float(0.04)));
-            const swayCross = swayAmp.mul(gDrive).mul(sin(phaseB.mul(1.93).add(boneHash.mul(6.283185)))).mul(shelterVal);
-            const intoWind = max(float(0), uB.x.mul(wDirVar.x).add(uB.z.mul(wDirVar.y)).negate());
-            const liftY = float(0.11).mul(gustB).add(float(0.2).mul(intoWind).mul(float(1).sub(weepK))).mul(qDyn).mul(driveB);
-
-            const effArea = retention.mul(exposedSail).add(woodArea);
-            const acrossScale = ownerR1.z.div(max(vr0.z, float(0.05)));
-            const upScale = ownerR1.x.div(max(vr0.x, float(0.1)));
-            const midSx = midB.x.mul(acrossScale).mul(mirror);
-            const midSz = midB.z.mul(acrossScale);
-            const midWorld = vec3(
-              ownerR0.x.add(midSx.mul(yawC).add(midSz.mul(yawS))),
-              ownerR0.y.add(midB.y.mul(upScale)),
-              ownerR0.z.add(midSz.mul(yawC).sub(midSx.mul(yawS))),
-            );
-            const contactW = evalBoneContactForcesGpu(midWorld.x, midWorld.y, midWorld.z);
-            const contactVar = vec3(
-              contactW.x.mul(yawC).sub(contactW.z.mul(yawS)).mul(mirror),
-              contactW.y,
-              contactW.z.mul(yawC).add(contactW.x.mul(yawS)),
-            );
-            const wVelVec = e1.mul(velPrev.x).add(e2.mul(velPrev.y));
-            const tipVel = cross(wVelVec, bVec).mul(0.35);
-            const windVec3 = vec3(
-              wDirVar.x.mul(driveB).add(perpVar.x.mul(swayCross)).mul(qDyn).add(locFVar.x.mul(0.12)),
-              liftY,
-              wDirVar.y.mul(driveB).add(perpVar.y.mul(swayCross)).mul(qDyn).add(locFVar.y.mul(0.12)),
-            );
-            const ownF = windVec3.sub(tipVel.mul(dampMul)).mul(effArea).add(contactVar.mul(max(effArea, float(0.18))));
-
-            const cpVec = mix(bVec.mul(0.5), row3.xyz, retention);
-            const mHere = childM.mul(0.9).add(cross(cpVec, ownF)).add(cross(bVec, childF));
-
-            If(parentF.greaterThanEqual(-0.5), () => {
-              const pOff = slotOff.add(uint(1)).add(uint(max(parentF, float(0))).mul(uint(3)));
-              const curPF = treeFrameW.element(pOff).toVar();
-              const curPM = treeFrameW.element(pOff.add(uint(2))).toVar();
-              const totF = ownF.add(childF);
-              treeFrameW.element(pOff).assign(vec4(curPF.xyz.add(totF), curPF.w));
-              treeFrameW.element(pOff.add(uint(2))).assign(vec4(curPM.xyz.add(mHere), curPM.w));
+              shF.element(b).assign(vec4(ownF.x, ownF.y, ownF.z, 0));
+              shC.element(b).assign(vec4(0, 0, 0, 0));
+              shM.element(b).assign(vec4(ownM.x, ownM.y, ownM.z, 0));
+              shDM.element(b).assign(vec4(0, 0, 0, 0));
+              shB.element(b).assign(vec4(bVec.x, bVec.y, bVec.z, 0));
+              shParent.element(b).assign(select(parentF.greaterThanEqual(-0.5), uint(parentF.add(1.5)), uint(0)));
             });
+            workgroupBarrier();
 
-            treeFrameW.element(bOff).assign(vec4(dot(mHere, e1), dot(mHere, e2), dot(mHere, uB), 0));
-          });
-
-          // Stage 2 + 3: Root -> Tip symplectic springs + 3D SO(3) quaternion FK (`0 .. boneCount - 1`).
-          const deflectSum = float(0).toVar();
-          namedLoop("bf", boneCount, (bf) => {
-            const b = bf;
-            const rOff = rigOff.add(b.mul(uint(BONE_RIG_VEC4_STRIDE)));
-            const row0 = variantsR.element(rOff);
-            const row1 = variantsR.element(rOff.add(uint(1)));
-            const row2 = variantsR.element(rOff.add(uint(2)));
-            const row3 = variantsR.element(rOff.add(uint(3)));
-            const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
-
-            const m123 = treeFrameW.element(bOff).xyz.toVar();
-            const m12 = m123.xy;
-            const prevState = treeFrameW.element(bOff.add(uint(1))).toVar();
-            const parentF = row0.w;
-            const ty = row1.y;
-            const omega = min(row2.y.mul(freqMul), float(36.0));
-            const compliance = row2.z;
-            const meta = row2.w;
-
-            const bVec = row1.xyz.sub(row0.xyz);
-            const basis = boneSwingBasisGpu(bVec) as unknown as { element: (col: number) => Vec3 };
-            const e1 = vec3(basis.element(0));
-            const e2 = vec3(basis.element(1));
-            const lenB = basis.element(2).x;
-
-            const hashCode = floor(meta.div(32.0));
-            const rem = meta.sub(hashCode.mul(32.0));
-            const ordClass = floor(rem.div(8.0));
-            const maxRad = max(float(0.004), rem.sub(ordClass.mul(8.0)));
-
-            const pinned = hasStump.and(ordClass.lessThan(0.5)).and(ty.lessThanEqual(float(RAILE_BH + 0.02)));
-            const rawEq = m12.mul(compliance.mul(flexMul));
-            const eqLen = length(rawEq);
-            const softScale = select(eqLen.greaterThan(1e-6), float(1).div(float(1).add(eqLen.div(maxRad))), float(1));
-            const eq = select(pinned, vec2(0, 0), rawEq.mul(softScale));
-
-            const hasP = parentF.greaterThanEqual(-0.5);
-            const pOff = slotOff.add(uint(1)).add(uint(max(parentF, float(0))).mul(uint(3)));
-            const pRow0 = select(hasP, treeFrameW.element(pOff), vec4(0, 0, 0, 0)).toVar();
-            const pRow2 = select(hasP, treeFrameW.element(pOff.add(uint(2))), vec4(0, 0, 0, 0)).toVar();
-            const headDisp = pRow0.xyz;
-            const pCum = vec3(pRow0.w, pRow2.x, pRow2.y);
-            const pAcc = pRow2.zw;
-
-            const segFracF = clamp(lenB.div(hVar), float(0.02), float(0.35));
-            const ambOmSrc = select(ordClass.lessThan(0.5), ambOmegaTrunk.mul(segFracF), select(ordClass.lessThan(1.5), ambOmegaLimb.mul(0.35), vec3(0, 0, 0)));
-            const ambVSrc = select(ordClass.lessThan(0.5), ambVelTrunk.mul(segFracF), select(ordClass.lessThan(1.5), ambVelLimb.mul(0.35), vec3(0, 0, 0)));
-
-            const th1 = select(newOwner, dot(ambOmSrc, e1), prevState.x).toVar();
-            const th2 = select(newOwner, dot(ambOmSrc, e2), prevState.y).toVar();
-            const v1 = select(newOwner, dot(ambVSrc, e1), prevState.z).toVar();
-            const v2 = select(newOwner, dot(ambVSrc, e2), prevState.w).toVar();
-            const ax = float(0).toVar();
-            const az = float(0).toVar();
-
-            If(pinned, () => {
-              th1.assign(0);
-              th2.assign(0);
-              v1.assign(0);
-              v2.assign(0);
-            }).Else(() => {
-              If(dtEff.lessThanEqual(1e-5), () => {
-                th1.assign(eq.x);
-                th2.assign(eq.y);
-                v1.assign(0);
-                v2.assign(0);
-              }).Else(() => {
-                const isPend = ordClass.greaterThanEqual(2.0).and(bVec.y.lessThan(lenB.mul(-0.45)));
-                const zeta = select(
-                  isPend,
-                  float(0.18),
-                  select(
-                    ordClass.lessThan(0.5),
-                    select(
-                      isPalmSp.greaterThan(0.5),
-                      float(0.14),
-                      select(isNeedlePine.greaterThan(0.5), float(0.12), float(0.17).add(stiff.mul(0.05))),
-                    ),
-                    select(ordClass.lessThan(1.5), select(isNeedlePine.greaterThan(0.5), float(0.14), float(0.17)), float(0.16)),
-                  ),
-                );
-                const w2 = omega.mul(omega);
-                const d = zeta.mul(omega).mul(2.0);
-                const pAccC = clamp(pAcc, vec2(-12.0, -12.0), vec2(12.0, 12.0));
-                for (let s = 0; s < 2; s++) {
-                  ax.assign(w2.mul(eq.x.sub(th1)).sub(d.mul(v1)).sub(pAccC.x.mul(0.05)));
-                  az.assign(w2.mul(eq.y.sub(th2)).sub(d.mul(v2)).sub(pAccC.y.mul(0.05)));
-                  v1.addAssign(ax.mul(hStep));
-                  v2.addAssign(az.mul(hStep));
-                  th1.addAssign(v1.mul(hStep));
-                  th2.addAssign(v2.mul(hStep));
-                }
-                const thNorm = length(vec2(th1, th2));
-                const thLim = maxRad.mul(1.15);
-                If(thNorm.greaterThan(thLim), () => {
-                  const sc = thLim.div(thNorm);
-                  th1.mulAssign(sc);
-                  th2.mulAssign(sc);
-                  v1.mulAssign(0.5);
-                  v2.mulAssign(0.5);
+            // Stage B: inward force/moment cascade + depth computation in SRAM only (thread 0).
+            If(isActiveTree.and(b.equal(uint(0))), () => {
+              namedWindLoop("br", boneCount, (br) => {
+                const kb = boneCount.sub(uint(1)).sub(br);
+                const cf = shC.element(kb).xyz;
+                const cm = shDM.element(kb).xyz;
+                const of = shF.element(kb).xyz;
+                const om = shM.element(kb).xyz;
+                const bv = shB.element(kb).xyz;
+                const totF = of.add(cf);
+                const mHere = cm.mul(0.9).add(om).add(cross(bv, cf));
+                shM.element(kb).assign(vec4(mHere.x, mHere.y, mHere.z, 0));
+                const p1 = shParent.element(kb);
+                If(p1.greaterThan(uint(0)), () => {
+                  const p = p1.sub(uint(1));
+                  const cp = shC.element(p).xyz.add(totF);
+                  const dp = shDM.element(p).xyz.add(mHere);
+                  shC.element(p).assign(vec4(cp.x, cp.y, cp.z, 0));
+                  shDM.element(p).assign(vec4(dp.x, dp.y, dp.z, 0));
                 });
               });
+              namedWindLoop("kd", boneCount, (kd) => {
+                const p1 = shParent.element(kd);
+                const dVal = select(p1.greaterThan(uint(0)), shDepth.element(p1.sub(uint(1))).add(uint(1)), uint(0));
+                shDepth.element(kd).assign(dVal);
+              });
+            });
+            workgroupBarrier();
+
+            // Stage C: parallel spring precompute before reusing shF/shC/shDM.
+            const eqT = vec2(0, 0).toVar();
+            const thTwistT = float(0).toVar();
+            const myDepthT = uint(0).toVar();
+            const myParent1T = uint(0).toVar();
+            const pinnedT = float(0).toVar();
+            const th1T = float(0).toVar();
+            const th2T = float(0).toVar();
+            const v1T = float(0).toVar();
+            const v2T = float(0).toVar();
+            const w2T = float(0).toVar();
+            const dT = float(0).toVar();
+            If(isActiveBone, () => {
+              const mHere = shM.element(b).xyz;
+              const m123 = vec3(dot(mHere, e1T), dot(mHere, e2T), dot(mHere, uBT));
+              const m12 = m123.xy;
+              const pinned = hasStump.and(ordClassT.lessThan(0.5)).and(tyT.lessThanEqual(float(RAILE_BH + 0.02)));
+              pinnedT.assign(select(pinned, float(1), float(0)));
+              const rawEq = m12.mul(complianceT.mul(flexMul));
+              const eqLen = length(rawEq);
+              const softScale = select(eqLen.greaterThan(1e-6), float(1).div(float(1).add(eqLen.div(maxRadT))), float(1));
+              eqT.assign(select(pinned, vec2(0, 0), rawEq.mul(softScale)));
+              const rawTwist = m123.z.mul(twistCompT.mul(flexMul)).mul(retention);
+              const maxTwist = max(float(0.003), maxRadT.mul(0.65));
+              thTwistT.assign(select(pinned.or(dtEff.lessThanEqual(1e-5)), float(0), rawTwist.div(float(1).add(abs(rawTwist).div(maxTwist)))));
+              myDepthT.assign(shDepth.element(b));
+              myParent1T.assign(shParent.element(b));
+
+              const segFracF = clamp(lenBT.div(hVar), float(0.02), float(0.35));
+              const ambOmSrc = select(ordClassT.lessThan(0.5), ambOmegaTrunkT.mul(segFracF), select(ordClassT.lessThan(1.5), ambOmegaLimbT.mul(0.35), vec3(0, 0, 0)));
+              const ambVSrc = select(ordClassT.lessThan(0.5), ambVelTrunkT.mul(segFracF), select(ordClassT.lessThan(1.5), ambVelLimbT.mul(0.35), vec3(0, 0, 0)));
+              th1T.assign(select(newOwner, dot(ambOmSrc, e1T), prevStateT.x));
+              th2T.assign(select(newOwner, dot(ambOmSrc, e2T), prevStateT.y));
+              v1T.assign(select(newOwner, dot(ambVSrc, e1T), prevStateT.z));
+              v2T.assign(select(newOwner, dot(ambVSrc, e2T), prevStateT.w));
+
+              const isPend = ordClassT.greaterThanEqual(2.0).and(bVecT.y.lessThan(lenBT.mul(-0.45)));
+              const zeta = select(
+                isPend,
+                float(0.18),
+                select(
+                  ordClassT.lessThan(0.5),
+                  select(
+                    isPalmSp.greaterThan(0.5),
+                    float(0.14),
+                    select(isNeedlePine.greaterThan(0.5), float(0.12), float(0.17).add(stiff.mul(0.05))),
+                  ),
+                  select(ordClassT.lessThan(1.5), select(isNeedlePine.greaterThan(0.5), float(0.14), float(0.17)), float(0.16)),
+                ),
+              );
+              w2T.assign(omegaT.mul(omegaT));
+              dT.assign(zeta.mul(omegaT).mul(2.0));
+            });
+            workgroupBarrier();
+
+            // Stage C depth-wave spring + SO(3) FK across uniform constant-bound waves.
+            namedWindLoop("dw", uint(rigDepthEnd), (dw) => {
+              If(isActiveBone.and(myDepthT.equal(dw)), () => {
+                const hasP = myParent1T.greaterThan(uint(0));
+                const pIdx = select(hasP, myParent1T.sub(uint(1)), uint(0));
+                const headDisp = select(hasP, shF.element(pIdx).xyz, vec3(0, 0, 0));
+                const pCum = select(hasP, shC.element(pIdx).xyz, vec3(0, 0, 0));
+                const pAcc = select(hasP, shDM.element(pIdx).xy, vec2(0, 0));
+
+                const th1 = th1T.toVar();
+                const th2 = th2T.toVar();
+                const v1 = v1T.toVar();
+                const v2 = v2T.toVar();
+                const ax = float(0).toVar();
+                const az = float(0).toVar();
+
+                If(pinnedT.greaterThan(0.5), () => {
+                  th1.assign(0);
+                  th2.assign(0);
+                  v1.assign(0);
+                  v2.assign(0);
+                }).Else(() => {
+                  If(dtEff.lessThanEqual(1e-5), () => {
+                    th1.assign(eqT.x);
+                    th2.assign(eqT.y);
+                    v1.assign(0);
+                    v2.assign(0);
+                  }).Else(() => {
+                    const pAccC = clamp(pAcc, vec2(-12.0, -12.0), vec2(12.0, 12.0));
+                    for (let s = 0; s < 2; s++) {
+                      ax.assign(w2T.mul(eqT.x.sub(th1)).sub(dT.mul(v1)).sub(pAccC.x.mul(0.05)));
+                      az.assign(w2T.mul(eqT.y.sub(th2)).sub(dT.mul(v2)).sub(pAccC.y.mul(0.05)));
+                      v1.addAssign(ax.mul(hStep));
+                      v2.addAssign(az.mul(hStep));
+                      th1.addAssign(v1.mul(hStep));
+                      th2.addAssign(v2.mul(hStep));
+                    }
+                    const thNorm = length(vec2(th1, th2));
+                    const thLim = maxRadT.mul(1.15);
+                    If(thNorm.greaterThan(thLim), () => {
+                      const sc = thLim.div(thNorm);
+                      th1.mulAssign(sc);
+                      th2.mulAssign(sc);
+                      v1.mulAssign(0.5);
+                      v2.mulAssign(0.5);
+                    });
+                  });
+                });
+
+                const dOmega = e1T.mul(th1).add(e2T.mul(th2)).add(uBT.mul(thTwistT));
+                const cumOmega = select(hasP, composeRotVecGpu(pCum, dOmega), dOmega);
+                const tailDisp = headDisp.add(rotateVec3DispGpu(bVecT, cumOmega));
+                const deflect = length(vec2(th1, th2)).add(length(vec2(v1, v2)).mul(0.08));
+
+                shF.element(b).assign(vec4(tailDisp.x, tailDisp.y, tailDisp.z, 0));
+                shC.element(b).assign(vec4(cumOmega.x, cumOmega.y, cumOmega.z, 0));
+                shDM.element(b).assign(vec4(ax, az, deflect, 0));
+
+                treeFrameW.element(bOff).assign(vec4(tailDisp.x, tailDisp.y, tailDisp.z, cumOmega.x));
+                treeFrameW.element(bOff.add(uint(1))).assign(vec4(th1, th2, v1, v2));
+                treeFrameW.element(bOff.add(uint(2))).assign(vec4(cumOmega.y, cumOmega.z, ax, az));
+              });
+              workgroupBarrier();
             });
 
-            const bLenInv = float(1).div(max(lenB, float(1e-5)));
-            const uBf = bVec.mul(bLenInv);
-            const rawTwist = m123.z.mul(row3.w.mul(flexMul)).mul(retention);
-            const maxTwist = max(float(0.003), maxRad.mul(0.65));
-            const thTwist = select(pinned.or(dtEff.lessThanEqual(1e-5)), float(0), rawTwist.div(float(1).add(abs(rawTwist).div(maxTwist))));
-            const dOmega = e1.mul(th1).add(e2.mul(th2)).add(uBf.mul(thTwist));
-            const cumOmega = select(hasP, composeRotVecGpu(pCum, dOmega), dOmega);
-            const armDisp = rotateVec3DispGpu(bVec, cumOmega);
-            const tailDisp = headDisp.add(armDisp);
-            deflectSum.addAssign(length(vec2(th1, th2)).add(length(vec2(v1, v2)).mul(0.08)));
+            // Stage D: header & owner slot update (thread 0).
+            If(validSlot.and(b.equal(uint(0))), () => {
+              If(isActiveTree, () => {
+                const deflectSum = float(0).toVar();
+                namedWindLoop("ds", boneCount, (ds) => {
+                  deflectSum.addAssign(shDM.element(ds).z);
+                });
+                const gustCenter = evalGustDriveGpu(evalGustEnvelopeGpu(gustTheta, float(0)));
+                const nextPhase = mod(prevHdr.y.add(dtEff.mul(14.0)), float(Math.PI * 200));
+                treeFrameW.element(slotOff).assign(vec4(gustCenter, nextPhase, deflectSum, ownerVal));
 
-            treeFrameW.element(bOff).assign(vec4(tailDisp.x, tailDisp.y, tailDisp.z, cumOmega.x));
-            treeFrameW.element(bOff.add(uint(1))).assign(vec4(th1, th2, v1, v2));
-            treeFrameW.element(bOff.add(uint(2))).assign(vec4(cumOmega.y, cumOmega.z, ax, az));
-          });
+                const curF2 = treeFrameW.element(safeOwner.mul(uint(TREE_FRAME_ROWS)).add(uint(2)));
+                treeFrameW.element(safeOwner.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).assign(
+                  vec4(curF2.x, curF2.y, float(pSlot).add(1.0), blendW),
+                );
+              }).ElseIf(activeProm.not(), () => {
+                treeFrameW.element(slotOff).assign(vec4(0, 0, 0, 0));
+              });
+            });
+          })(),
+          [64, 1, 1],
+        );
+        setDispatch(k, TREE_BONE_PROMOTED);
+        return k;
+      })()
+    : (() => {
+        const k = computeKernel(
+          Fn(() => {
+            const pSlot = instanceIndex;
+            If(pSlot.lessThan(uint(TREE_BONE_PROMOTED)), () => {
+              const slotOff = uint(TREE_BONE_OFFSET).add(pSlot.mul(uint(TREE_PROM_SLOT_STRIDE)));
+              const prevHdr = treeFrameW.element(slotOff).toVar();
+              const pMeta = uPromotedSlots.element(pSlot) as unknown as Vec4;
+              const activeProm = pMeta.x.greaterThan(0.5);
+              If(activeProm, () => {
+                const safeOwner = uint(clamp(floor(pMeta.x.sub(1.0)), float(0), float(Math.max(0, cap - 1))));
+                const ownerR0 = treesR.element(safeOwner.mul(uint(TREE_ROWS)));
+                const ownerR1 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(1)));
+                const ownerR3 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(3)));
+                const ownerR5 = treesR.element(safeOwner.mul(uint(TREE_ROWS)).add(uint(5)));
+                const vIdx = uint(clamp(floor(ownerR3.w), float(0), float(Math.max(0, V1 - 1))));
+                const vr0 = variantsR.element(vIdx.mul(3));
+                const dirRow = variantsR.element(uint(V1 * 3).add(vIdx));
+                const rigOff = uint(dirRow.x);
+                const boneCount = uint(clamp(floor(dirRow.y), float(0), float(engineMaxBones)));
+                If(boneCount.greaterThan(uint(0)), () => {
+                  const sp = uint(variantsR.element(vIdx.mul(3).add(1)).z);
+                  const stiff = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(2)).w, float(0), float(1));
+                  const leafKind = speciesR.element(sp.mul(SPECIES_ROWS).add(3)).z;
+                  const isPalmSp = min(speciesR.element(sp.mul(SPECIES_ROWS).add(7)).w, float(1));
+                  const isNeedlePine = select(
+                    abs(leafKind.sub(float(LEAF_KIND_ROWS.indexOf("needle")))).lessThan(0.5)
+                      .or(abs(leafKind.sub(float(LEAF_KIND_ROWS.indexOf("pine")))).lessThan(0.5)),
+                    float(1),
+                    float(0),
+                  );
+                  const retention = clamp(speciesR.element(sp.mul(SPECIES_ROWS).add(9)).z, float(0), float(1));
+                  const flexMul = float(1).sub(stiff.mul(0.52));
+                  const freqMul = float(1).add(stiff.mul(0.28));
+                  const wDirW = normalize(vec2(uWind.x, uWind.y).add(vec2(1e-4, 0)));
+                  const yawC = cos(ownerR0.w);
+                  const yawS = sin(ownerR0.w);
+                  const mirror = ownerR3.z;
+                  const wDirVar = normalize(
+                    vec2(wDirW.x.mul(yawC).sub(wDirW.y.mul(yawS)).mul(mirror), wDirW.y.mul(yawC).add(wDirW.x.mul(yawS))).add(vec2(1e-5, 0)),
+                  );
+                  const perpVar = vec2(wDirVar.y.negate(), wDirVar.x);
+                  const gustTheta = evalWorldGustPhaseGpu(ownerR0.x, ownerR0.z, wDirW, uWindStep.y);
+                  const shelterVal = world.windShelter ? clamp(world.windShelter(vec2(ownerR0.x, ownerR0.z)), float(0), float(1)) : float(1);
+                  const fVec = evalLocalForcesGpu(ownerR0.x, ownerR0.z);
+                  const locFVar = vec2(fVec.x.mul(yawC).sub(fVec.y.mul(yawS)).mul(mirror), fVec.y.mul(yawC).add(fVec.x.mul(yawS)));
+                  const hasStump = ownerR5.z.greaterThan(0.5);
+                  const ws = max(uWindStep.z, float(0));
+                  const dampMul = min(float(1.0), ws.mul(0.08));
+                  const hScale = max(pMeta.z, float(0.25));
+                  const hVar = max(vr0.x, float(0.5));
+                  const lagP = sqrt(max(ownerR1.x, float(0.25))).mul(0.15);
+                  const ambSpatP = evalWorldGustPhaseGpu(ownerR0.x, ownerR0.z, wDirW, lagP.mul(0.32));
+                  const pFAmb = fract(ambSpatP.div(Math.PI * 2)).mul(TREE_BONE_PHASE_BINS);
+                  const aP0 = uint(floor(pFAmb)).mod(uint(TREE_BONE_PHASE_BINS));
+                  const aP1 = aP0.add(uint(1)).mod(uint(TREE_BONE_PHASE_BINS));
+                  const aAp = fract(pFAmb);
+                  const baseAmbP = vIdx.mul(uint(TREE_BONE_PHASE_BINS));
+                  const aOff0 = uint(TREE_AMB_OFFSET).add(baseAmbP.add(aP0).mul(uint(TREE_AMB_SLOT_STRIDE)));
+                  const aOff1 = uint(TREE_AMB_OFFSET).add(baseAmbP.add(aP1).mul(uint(TREE_AMB_SLOT_STRIDE)));
+                  const aSt0 = treeFrameW.element(aOff0);
+                  const aSt1 = treeFrameW.element(aOff1);
+                  const aL0 = treeFrameW.element(aOff0.add(uint(1)));
+                  const aL1 = treeFrameW.element(aOff1.add(uint(1)));
+                  const profInstP = evalWindHeightProfileGpu(ownerR1.x.mul(0.65));
+                  const profVarP = evalWindHeightProfileGpu(hVar.mul(0.65));
+                  const shelterHP = shelterVal.mul(pow(profInstP.div(max(profVarP, float(0.2))), float(1.7)));
+                  const ambThT = mix(aSt0.x, aSt1.x, aAp).mul(shelterHP);
+                  const ambThC = mix(aSt0.y, aSt1.y, aAp).mul(shelterHP);
+                  const ambVT = mix(aSt0.z, aSt1.z, aAp).mul(shelterHP);
+                  const ambVC = mix(aSt0.w, aSt1.w, aAp).mul(shelterHP);
+                  const ambThL = mix(aL0.x, aL1.x, aAp).mul(shelterHP);
+                  const ambVL = mix(aL0.y, aL1.y, aAp).mul(shelterHP);
+                  const ambBT = wDirVar.mul(ambThT).add(perpVar.mul(ambThC));
+                  const ambBV = wDirVar.mul(ambVT).add(perpVar.mul(ambVC));
+                  const ambOmegaTrunk = vec3(ambBT.y, float(0), ambBT.x.negate());
+                  const ambVelTrunk = vec3(ambBV.y, float(0), ambBV.x.negate());
+                  const ambBL = wDirVar.mul(ambThL);
+                  const ambBVL = wDirVar.mul(ambVL);
+                  const ambOmegaLimb = vec3(ambBL.y, float(0), ambBL.x.negate());
+                  const ambVelLimb = vec3(ambBVL.y, float(0), ambBVL.x.negate());
+                  const ownerVal = pMeta.x;
+                  const blendW = clamp(pMeta.y, float(0), float(1));
+                  const newOwner = abs(prevHdr.w.sub(ownerVal)).greaterThan(0.5);
+                  const dtEff = min(max(uWindStep.x, float(0)), float(0.05));
+                  const hStep = dtEff.mul(0.5);
 
-          const gustCenter = evalGustDriveGpu(evalGustEnvelopeGpu(gustTheta, float(0)));
-          const nextPhase = mod(prevHdr.y.add(dtEff.mul(14.0)), float(Math.PI * 200));
-          treeFrameW.element(slotOff).assign(vec4(gustCenter, nextPhase, deflectSum, ownerVal));
-
-          const curF2 = treeFrameW.element(safeOwner.mul(uint(TREE_FRAME_ROWS)).add(uint(2)));
-          treeFrameW.element(safeOwner.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).assign(
-            vec4(curF2.x, curF2.y, float(pSlot).add(1.0), blendW),
-          );
-        });
-      }).Else(() => {
-        treeFrameW.element(slotOff).assign(vec4(0, 0, 0, 0));
-      });
-    });
-  })().compute(TREE_BONE_PROMOTED);
+                  namedWindLoop("bz", boneCount, (bz) => {
+                    const zOff = slotOff.add(uint(1)).add(bz.mul(uint(3)));
+                    treeFrameW.element(zOff).assign(vec4(0, 0, 0, 0));
+                    treeFrameW.element(zOff.add(uint(2))).assign(vec4(0, 0, 0, 0));
+                  });
+                  namedWindLoop("br", boneCount, (br) => {
+                    const b = boneCount.sub(uint(1)).sub(br);
+                    const rOff = rigOff.add(b.mul(uint(BONE_RIG_VEC4_STRIDE)));
+                    const row0 = variantsR.element(rOff);
+                    const row1 = variantsR.element(rOff.add(uint(1)));
+                    const row2 = variantsR.element(rOff.add(uint(2)));
+                    const row3 = variantsR.element(rOff.add(uint(3)));
+                    const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
+                    const childF = treeFrameW.element(bOff).xyz.toVar();
+                    const prevState = treeFrameW.element(bOff.add(uint(1))).toVar();
+                    const childM = treeFrameW.element(bOff.add(uint(2))).xyz.toVar();
+                    const parentF = row0.w;
+                    const exposedSail = row1.w;
+                    const woodArea = row2.x;
+                    const meta = row2.w;
+                    const hashCode = floor(meta.div(32.0));
+                    const rem = meta.sub(hashCode.mul(32.0));
+                    const ordClass = floor(rem.div(8.0));
+                    const boneHash = hashCode.div(255.0);
+                    const bVec = row1.xyz.sub(row0.xyz);
+                    const basis = boneSwingBasisGpu(bVec) as unknown as { element: (col: number) => Vec3 };
+                    const e1 = vec3(basis.element(0));
+                    const e2 = vec3(basis.element(1));
+                    const lenB = basis.element(2).x;
+                    const segFrac = clamp(lenB.div(hVar), float(0.02), float(0.35));
+                    const ambVelSrc = select(ordClass.lessThan(0.5), ambVelTrunk.mul(segFrac), select(ordClass.lessThan(1.5), ambVelLimb.mul(0.35), vec3(0, 0, 0)));
+                    const velPrev = select(newOwner, vec2(dot(ambVelSrc, e1), dot(ambVelSrc, e2)), prevState.zw);
+                    const uB = bVec.div(max(lenB, float(1e-5)));
+                    const weepK = clamp(uB.y.negate().sub(0.32).div(0.55), float(0), float(1));
+                    const midB = row0.xyz.add(row1.xyz).mul(0.5);
+                    const uBone = ws.mul(evalWindHeightProfileGpu(max(float(0.25), midB.y.mul(hScale))));
+                    const qDyn = evalAeroPressureGpu(uBone);
+                    const phaseB = gustTheta.add(midB.x.mul(wDirVar.x).add(midB.z.mul(wDirVar.y)).mul(0.35)).sub(midB.y.mul(weepK).mul(0.55));
+                    const gustB = evalGustEnvelopeGpu(phaseB, boneHash.mul(0.5));
+                    const gDrive = evalGustDriveGpu(gustB);
+                    const turbAmp = select(
+                      ordClass.greaterThanEqual(2.0),
+                      float(0.24).mul(min(float(1), ws.div(4.5))),
+                      float(0.05).mul(min(float(1), ws.div(6.0))),
+                    );
+                    const turbB = turbAmp.mul(sin(phaseB.mul(2.7).add(boneHash.mul(6.283185))));
+                    const driveB = max(float(0.02), gDrive.add(turbB)).mul(shelterVal);
+                    const swayAmp = select(ordClass.greaterThanEqual(2.0), float(0.16), select(ordClass.greaterThanEqual(1.0), float(0.11), float(0.04)));
+                    const swayCross = swayAmp.mul(gDrive).mul(sin(phaseB.mul(1.93).add(boneHash.mul(6.283185)))).mul(shelterVal);
+                    const intoWind = max(float(0), uB.x.mul(wDirVar.x).add(uB.z.mul(wDirVar.y)).negate());
+                    const liftY = float(0.11).mul(gustB).add(float(0.2).mul(intoWind).mul(float(1).sub(weepK))).mul(qDyn).mul(driveB);
+                    const effArea = retention.mul(exposedSail).add(woodArea);
+                    const acrossScale = ownerR1.z.div(max(vr0.z, float(0.05)));
+                    const upScale = ownerR1.x.div(max(vr0.x, float(0.1)));
+                    const midSx = midB.x.mul(acrossScale).mul(mirror);
+                    const midSz = midB.z.mul(acrossScale);
+                    const midWorld = vec3(
+                      ownerR0.x.add(midSx.mul(yawC).add(midSz.mul(yawS))),
+                      ownerR0.y.add(midB.y.mul(upScale)),
+                      ownerR0.z.add(midSz.mul(yawC).sub(midSx.mul(yawS))),
+                    );
+                    const contactW = evalBoneContactForcesGpu(midWorld.x, midWorld.y, midWorld.z);
+                    const contactVar = vec3(
+                      contactW.x.mul(yawC).sub(contactW.z.mul(yawS)).mul(mirror),
+                      contactW.y,
+                      contactW.z.mul(yawC).add(contactW.x.mul(yawS)),
+                    );
+                    const wVelVec = e1.mul(velPrev.x).add(e2.mul(velPrev.y));
+                    const tipVel = cross(wVelVec, bVec).mul(0.35);
+                    const windVec3 = vec3(
+                      wDirVar.x.mul(driveB).add(perpVar.x.mul(swayCross)).mul(qDyn).add(locFVar.x.mul(0.12)),
+                      liftY,
+                      wDirVar.y.mul(driveB).add(perpVar.y.mul(swayCross)).mul(qDyn).add(locFVar.y.mul(0.12)),
+                    );
+                    const ownF = windVec3.sub(tipVel.mul(dampMul)).mul(effArea).add(contactVar.mul(max(effArea, float(0.18))));
+                    const cpVec = mix(bVec.mul(0.5), row3.xyz, retention);
+                    const mHere = childM.mul(0.9).add(cross(cpVec, ownF)).add(cross(bVec, childF));
+                    If(parentF.greaterThanEqual(-0.5), () => {
+                      const pOff = slotOff.add(uint(1)).add(uint(max(parentF, float(0))).mul(uint(3)));
+                      const curPF = treeFrameW.element(pOff).toVar();
+                      const curPM = treeFrameW.element(pOff.add(uint(2))).toVar();
+                      const totF = ownF.add(childF);
+                      treeFrameW.element(pOff).assign(vec4(curPF.xyz.add(totF), curPF.w));
+                      treeFrameW.element(pOff.add(uint(2))).assign(vec4(curPM.xyz.add(mHere), curPM.w));
+                    });
+                    treeFrameW.element(bOff).assign(vec4(dot(mHere, e1), dot(mHere, e2), dot(mHere, uB), 0));
+                  });
+                  const deflectSum = float(0).toVar();
+                  namedWindLoop("bf", boneCount, (bf) => {
+                    const b = bf;
+                    const rOff = rigOff.add(b.mul(uint(BONE_RIG_VEC4_STRIDE)));
+                    const row0 = variantsR.element(rOff);
+                    const row1 = variantsR.element(rOff.add(uint(1)));
+                    const row2 = variantsR.element(rOff.add(uint(2)));
+                    const row3 = variantsR.element(rOff.add(uint(3)));
+                    const bOff = slotOff.add(uint(1)).add(b.mul(uint(3)));
+                    const m123 = treeFrameW.element(bOff).xyz.toVar();
+                    const m12 = m123.xy;
+                    const prevState = treeFrameW.element(bOff.add(uint(1))).toVar();
+                    const parentF = row0.w;
+                    const ty = row1.y;
+                    const omega = min(row2.y.mul(freqMul), float(36.0));
+                    const compliance = row2.z;
+                    const meta = row2.w;
+                    const bVec = row1.xyz.sub(row0.xyz);
+                    const basis = boneSwingBasisGpu(bVec) as unknown as { element: (col: number) => Vec3 };
+                    const e1 = vec3(basis.element(0));
+                    const e2 = vec3(basis.element(1));
+                    const lenB = basis.element(2).x;
+                    const hashCode = floor(meta.div(32.0));
+                    const rem = meta.sub(hashCode.mul(32.0));
+                    const ordClass = floor(rem.div(8.0));
+                    const maxRad = max(float(0.004), rem.sub(ordClass.mul(8.0)));
+                    const pinned = hasStump.and(ordClass.lessThan(0.5)).and(ty.lessThanEqual(float(RAILE_BH + 0.02)));
+                    const rawEq = m12.mul(compliance.mul(flexMul));
+                    const eqLen = length(rawEq);
+                    const softScale = select(eqLen.greaterThan(1e-6), float(1).div(float(1).add(eqLen.div(maxRad))), float(1));
+                    const eq = select(pinned, vec2(0, 0), rawEq.mul(softScale));
+                    const hasP = parentF.greaterThanEqual(-0.5);
+                    const pOff = slotOff.add(uint(1)).add(uint(max(parentF, float(0))).mul(uint(3)));
+                    const pRow0 = select(hasP, treeFrameW.element(pOff), vec4(0, 0, 0, 0)).toVar();
+                    const pRow2 = select(hasP, treeFrameW.element(pOff.add(uint(2))), vec4(0, 0, 0, 0)).toVar();
+                    const headDisp = pRow0.xyz;
+                    const pCum = vec3(pRow0.w, pRow2.x, pRow2.y);
+                    const pAcc = pRow2.zw;
+                    const segFracF = clamp(lenB.div(hVar), float(0.02), float(0.35));
+                    const ambOmSrc = select(ordClass.lessThan(0.5), ambOmegaTrunk.mul(segFracF), select(ordClass.lessThan(1.5), ambOmegaLimb.mul(0.35), vec3(0, 0, 0)));
+                    const ambVSrc = select(ordClass.lessThan(0.5), ambVelTrunk.mul(segFracF), select(ordClass.lessThan(1.5), ambVelLimb.mul(0.35), vec3(0, 0, 0)));
+                    const th1 = select(newOwner, dot(ambOmSrc, e1), prevState.x).toVar();
+                    const th2 = select(newOwner, dot(ambOmSrc, e2), prevState.y).toVar();
+                    const v1 = select(newOwner, dot(ambVSrc, e1), prevState.z).toVar();
+                    const v2 = select(newOwner, dot(ambVSrc, e2), prevState.w).toVar();
+                    const ax = float(0).toVar();
+                    const az = float(0).toVar();
+                    If(pinned, () => {
+                      th1.assign(0); th2.assign(0); v1.assign(0); v2.assign(0);
+                    }).Else(() => {
+                      If(dtEff.lessThanEqual(1e-5), () => {
+                        th1.assign(eq.x); th2.assign(eq.y); v1.assign(0); v2.assign(0);
+                      }).Else(() => {
+                        const isPend = ordClass.greaterThanEqual(2.0).and(bVec.y.lessThan(lenB.mul(-0.45)));
+                        const zeta = select(
+                          isPend, float(0.18),
+                          select(
+                            ordClass.lessThan(0.5),
+                            select(isPalmSp.greaterThan(0.5), float(0.14), select(isNeedlePine.greaterThan(0.5), float(0.12), float(0.17).add(stiff.mul(0.05)))),
+                            select(ordClass.lessThan(1.5), select(isNeedlePine.greaterThan(0.5), float(0.14), float(0.17)), float(0.16)),
+                          ),
+                        );
+                        const w2 = omega.mul(omega);
+                        const d = zeta.mul(omega).mul(2.0);
+                        const pAccC = clamp(pAcc, vec2(-12.0, -12.0), vec2(12.0, 12.0));
+                        for (let s = 0; s < 2; s++) {
+                          ax.assign(w2.mul(eq.x.sub(th1)).sub(d.mul(v1)).sub(pAccC.x.mul(0.05)));
+                          az.assign(w2.mul(eq.y.sub(th2)).sub(d.mul(v2)).sub(pAccC.y.mul(0.05)));
+                          v1.addAssign(ax.mul(hStep));
+                          v2.addAssign(az.mul(hStep));
+                          th1.addAssign(v1.mul(hStep));
+                          th2.addAssign(v2.mul(hStep));
+                        }
+                        const thNorm = length(vec2(th1, th2));
+                        const thLim = maxRad.mul(1.15);
+                        If(thNorm.greaterThan(thLim), () => {
+                          const sc = thLim.div(thNorm);
+                          th1.mulAssign(sc); th2.mulAssign(sc); v1.mulAssign(0.5); v2.mulAssign(0.5);
+                        });
+                      });
+                    });
+                    const bLenInv = float(1).div(max(lenB, float(1e-5)));
+                    const uBf = bVec.mul(bLenInv);
+                    const rawTwist = m123.z.mul(row3.w.mul(flexMul)).mul(retention);
+                    const maxTwist = max(float(0.003), maxRad.mul(0.65));
+                    const thTwist = select(pinned.or(dtEff.lessThanEqual(1e-5)), float(0), rawTwist.div(float(1).add(abs(rawTwist).div(maxTwist))));
+                    const dOmega = e1.mul(th1).add(e2.mul(th2)).add(uBf.mul(thTwist));
+                    const cumOmega = select(hasP, composeRotVecGpu(pCum, dOmega), dOmega);
+                    const tailDisp = headDisp.add(rotateVec3DispGpu(bVec, cumOmega));
+                    deflectSum.addAssign(length(vec2(th1, th2)).add(length(vec2(v1, v2)).mul(0.08)));
+                    treeFrameW.element(bOff).assign(vec4(tailDisp.x, tailDisp.y, tailDisp.z, cumOmega.x));
+                    treeFrameW.element(bOff.add(uint(1))).assign(vec4(th1, th2, v1, v2));
+                    treeFrameW.element(bOff.add(uint(2))).assign(vec4(cumOmega.y, cumOmega.z, ax, az));
+                  });
+                  const gustCenter = evalGustDriveGpu(evalGustEnvelopeGpu(gustTheta, float(0)));
+                  const nextPhase = mod(prevHdr.y.add(dtEff.mul(14.0)), float(Math.PI * 200));
+                  treeFrameW.element(slotOff).assign(vec4(gustCenter, nextPhase, deflectSum, ownerVal));
+                  const curF2 = treeFrameW.element(safeOwner.mul(uint(TREE_FRAME_ROWS)).add(uint(2)));
+                  treeFrameW.element(safeOwner.mul(uint(TREE_FRAME_ROWS)).add(uint(2))).assign(
+                    vec4(curF2.x, curF2.y, float(pSlot).add(1.0), blendW),
+                  );
+                });
+              }).Else(() => {
+                treeFrameW.element(slotOff).assign(vec4(0, 0, 0, 0));
+              });
+            });
+          })(),
+          [64, 1, 1],
+        );
+        setDispatch(k, Math.max(1, Math.ceil(TREE_BONE_PROMOTED / 64)));
+        return k;
+      })();
 
   const finish = Fn(() => {
     const k = instanceIndex;
@@ -4578,6 +5169,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     /** What `hoisted` puts first in a vertex shader. */
     const early: THREE.Node[] = [id, r0, r1, r2, r3, r4, r5, vrow0, vrow1, speciesAt, ...rows, yawC, yawS];
     return { id, vrow0, vrow1, r0, r1, r2, r3, r4, r5, srow, yawC, yawS, tier: t, early };
+  };
+  const treeTransformById = (id: UInt): TreeRows => {
+    const row = (k: number) => treesR.element(id.mul(TREE_ROWS).add(k)).toConst();
+    const r0 = row(0);
+    const r1 = row(1);
+    const r3 = row(3);
+    const r5 = row(5);
+    const v = uint(r3.w);
+    const vrow0 = variantsR.element(v.mul(3)).toConst();
+    const yawC = cos(r0.w).toConst();
+    const yawS = sin(r0.w).toConst();
+    return { id, vrow0, r0, r1, r3, r5, yawC, yawS } as unknown as TreeRows;
   };
   /**
    * A vertex shader's position `at`, with the tree's rows (and `more`) read first, where the whole of the shader
@@ -7612,7 +8215,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     const rootVisW = storage(visAttr, "uint", cap);
     const rootVisR = storage(visAttr, "uint", cap).toReadOnly();
 
-    const cullPass = Fn(() => {
+    const cullPass = computeKernel(
+      Fn(() => {
       const idx = instanceIndex;
       If(idx.lessThan(uRootSegCount), () => {
         const s0 = rootSegR.element(idx.mul(uint(4)));
@@ -7637,8 +8241,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           const slot = atomicAdd(rootCountStore.element(uint(0)), uint(1));
           rootVisW.element(slot).assign(idx);
         });
-      });
-    })().compute(cap);
+        });
+      })(),
+      [64, 1, 1],
+    );
+    setDispatch(cullPass, Math.max(1, Math.ceil(activeRootSegs / 64)));
 
     const geom = new THREE.BufferGeometry();
     for (const [name, attr] of Object.entries(rootTemplate.attributes)) geom.setAttribute(name, attr);
@@ -7802,21 +8409,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       initAlbData.set(synth.albedo, layer * S * S * 4);
       initNrmData.set(synth.normal, layer * S * S * 4);
     });
-    const makeTwigLeafArrayTex = (data: Uint8Array) => {
-      const tex = new THREE.DataArrayTexture(data, S, S, L);
-      tex.format = THREE.RGBAFormat;
-      tex.type = THREE.UnsignedByteType;
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.magFilter = THREE.LinearFilter;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.generateMipmaps = true;
-      tex.anisotropy = 4;
-      tex.needsUpdate = true;
-      return freedOnceUploaded(tex);
-    };
-    let activeTwigLeafAlbedo = makeTwigLeafArrayTex(initAlbData);
-    let activeTwigLeafNormal = makeTwigLeafArrayTex(initNrmData);
+    let [activeTwigLeafAlbedo, activeTwigLeafNormal] = makeLeafArrayTexPair(initAlbData, initNrmData, S, L);
     const twigLeafNodes: { node: ReturnType<typeof texture>; normal: boolean }[] = [];
     const swapLeafTextures = (nextAlb: THREE.DataArrayTexture, nextNrm: THREE.DataArrayTexture) => {
       const prevAlb = activeTwigLeafAlbedo;
@@ -7985,7 +8578,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         select(dist.lessThan(82.0), uint(1), select(dist.lessThan(124.0), uint(2), uint(4))),
       ).toConst();
 
-    const treeGather = Fn(() => {
+    const treeGather = computeKernel(
+      Fn(() => {
       const id = instanceIndex;
       If(id.lessThan(uActiveCount), () => {
         const vIdx = uint(treesR.element(id.mul(TREE_ROWS).add(3)).w);
@@ -8110,7 +8704,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           });
         });
       });
-    })().compute(Math.max(1, cap));
+    })(),
+    [64, 1, 1],
+  );
+  setDispatch(treeGather, Math.max(1, Math.ceil(activeN / 64)));
 
     /**
      * How much of a slice there is for each tree, times `roomShare` of its distance (`keep` in `twigExpand`): without end where
@@ -8148,32 +8745,70 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
     })().compute(1);
 
+    const wgTwigCounts = workgroupArray("uint", TWIG_LODS).toAtomic() as unknown as { element(idx: UInt): UInt };
+    const wgTwigBases = workgroupArray("uint", TWIG_LODS) as unknown as { element(idx: UInt): UInt };
+
     const twigExpand = computeKernel(
       Fn(() => {
-        const chunkSlot = instanceIndex.div(uint(TWIG_CHUNK_SIZE));
-        const inChunk = instanceIndex.mod(uint(TWIG_CHUNK_SIZE));
+        const chunkSlot = workgroupId.x;
+        const inChunk = localId.x;
         // Close shoots use one contiguous queue. Its clamped indirect dispatch already
         // gives the exact number of chunks. Skipping the counters here leaves room for the
         // world transform within WebGPU's eight storage buffers per compute stage.
         const nearCount = setup.instanced ? uint(nearMaxChunks) : uint(stateOf(uint(0))).toConst();
         const farCount = setup.instanced ? uint(0) : uint(stateOf(uint(1))).toConst();
-        If(chunkSlot.lessThan(nearCount.add(farCount)), () => {
+        const validChunk = chunkSlot.lessThan(nearCount.add(farCount)).toConst();
+
+        // Barrier 0: clear workgroup atomic counters for this chunk's bucket.
+        If(inChunk.lessThan(uint(TWIG_LODS)), () => {
+          atomicStore(wgTwigCounts.element(inChunk), uint(0));
+        });
+        workgroupBarrier();
+
+        // Per-thread deferred emit records (max 1 emit per LOD slot; 0 in eLocal = none).
+        const eLocal = Array.from({ length: TWIG_LODS }, () => uint(0).toVar());
+        const eScale = Array.from({ length: TWIG_LODS }, () => float(0).toVar());
+        const ePBase = Array.from({ length: TWIG_LODS }, () => uint(0).toVar());
+        const outTreeId = float(0).toVar();
+        const outGlobalTwig = uint(0).toVar();
+        const outBucket = uint(0).toVar();
+
+        If(validChunk, () => {
           const chunkIdx = setup.instanced ? chunkSlot
             : select(chunkSlot.greaterThanEqual(nearCount), uint(nearMaxChunks).add(chunkSlot.sub(nearCount)), chunkSlot);
-          const ch = twigChunksR.element(chunkIdx);
+          const ch = twigChunksR.element(chunkIdx).toConst();
           const vIdx = uint(ch.y);
-          const vw = cambiumVarTwigsR.element(vIdx);
+          const vw = cambiumVarTwigsR.element(vIdx).toConst();
           const spLeafy = uint(vw.w);
           const leafyHere = isLeafy(uDrawLeaves.lessThan(0.5).or(speciesR.element(spLeafy.mul(SPECIES_ROWS).add(uint(9))).z.lessThan(0.001)));
           const own = (setup.instanced ? ch.z : select(leafyHere, min(ch.z, uLeafBand.w), ch.z)).toConst() as unknown as Float;
           const stride = twigStrideFor(own);
           const localTwig = uint(ch.w).add(inChunk).mul(stride);
+          const bucket = uint(vw.z).toConst();
+          outTreeId.assign(ch.x);
+          outBucket.assign(bucket);
+
+          // Warp-uniform whole-tree-inside-frustum fast path (all 64 threads share the exact same tree).
+          const wholeTreeIn = (setup.instanced
+            ? float(1).greaterThan(0)
+            : (() => {
+                const T0 = treeTransformById(uint(ch.x));
+                const centre = vec3(T0.r0.x, T0.r0.y.add(T0.r1.x.mul(0.5)), T0.r0.z);
+                const treeRad = length(vec2(T0.r1.z.mul(1.25), T0.r1.x.mul(0.6))).add(length(T0.r3.xy).mul(T0.r1.x)).add(float(1.0));
+                let treeLeast: Float = float(1e9);
+                for (let p = 0; p < 6; p++) {
+                  const plane = uPlanes.element(p) as unknown as Vec4;
+                  treeLeast = min(treeLeast, dot(plane.xyz, centre).add(plane.w));
+                }
+                return uTwigRoom.x.greaterThan(float(1e5)).or(treeLeast.greaterThan(treeRad));
+              })()).toConst();
+
           If(localTwig.lessThan(uint(vw.y)), () => {
-            const globalTwig = uint(vw.x).add(localTwig);
+            const globalTwig = uint(vw.x).add(localTwig).toConst();
+            outGlobalTwig.assign(globalTwig);
             const seedVar = cambiumTwigsR.element(globalTwig.mul(uint(5)).add(uint(2))).w;
             const spIdx = uint(vw.w);
             const S14 = speciesR.element(spIdx.mul(SPECIES_ROWS).add(uint(14)));
-            const bucket = uint(vw.z);
             const pv = umin(uint(floor(clamp(seedVar, 0, 0.9999).mul(3.0))), uint(2));
             const plainerFrom = uPlainerFrom.element(spIdx) as unknown as Vec2;
             const bare = uBareFrom ? fallen(spIdx, seedVar).toConst() : null;
@@ -8184,24 +8819,36 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             // A twig outside the picture being drawn is left out (`detail.twigTrim`): under a crown that is most of them. Its foot
             // stands where the drawing puts it, but for the wind, which is given room.
             const stillTwig = (setup.instanced ? float(1).greaterThan(0) : leafyHere.not().or(fract(seedVar.mul(29.7)).greaterThanEqual(wayOver(ch.z as unknown as Float)))) as THREE.Node<"bool">;
-            let inPicture = (_size: Float): THREE.Node<"bool"> => float(1).greaterThan(0);
+
+            const twRoom = float(1e9).toVar();
+            const twFootW = float(0).toVar();
+            const twSwayed = float(0).toVar();
+            const twStretch = float(1).toVar();
+            const twLong = float(1).toVar();
+            const twSpare = float(0).toVar();
             if (!setup.instanced) {
-              const T = treeById(0, uint(ch.x)), fit = fitOf(T);
-              const foot = cambiumTwigsR.element(globalTwig.mul(uint(5))).toConst();
-              const middle = toWorld(T, fit.point(foot.xyz)).toConst();
-              let least: Float = float(1e9);
-              for (let p = 0; p < 6; p++) { const plane = uPlanes.element(p) as unknown as Vec4; least = min(least, dot(plane.xyz, middle).add(plane.w)); }
-              const room = least.toConst(), share = fract(ch.y).toConst();
-              const swayed = select(share.greaterThan(0.99), float(1e6), share.mul(TWIG_SWAY_MOST).mul(max(float(1), length(foot.xyz).div(max(length(T.vrow0.xz), float(0.1))))));
-              const stretch = max(max(fit.across, fit.crownUp), max(fit.trunkUp, float(0.75))).mul(length(T.r3.xy).add(1)).toConst();
-              const long = (uShootReach.element(bucket) as unknown as Float).toConst();
-              const spare = uTwigRoom.x.add(uTwigRoom.y.mul(length(middle.sub(uCam)))).add(flutters).toConst();
-              inPicture = (size) => room.greaterThan(foot.w.mul(size.mul(long).add(max(size.sub(1), 0).mul(0.5))).add(swayed).mul(stretch).add(spare).negate());
+              If(wholeTreeIn.not().and(stillTwig), () => {
+                const T = treeTransformById(uint(ch.x)), fit = fitOf(T);
+                const foot = cambiumTwigsR.element(globalTwig.mul(uint(5))).toConst();
+                const middle = toWorld(T, fit.point(foot.xyz)).toConst();
+                let least: Float = float(1e9);
+                for (let p = 0; p < 6; p++) { const plane = uPlanes.element(p) as unknown as Vec4; least = min(least, dot(plane.xyz, middle).add(plane.w)); }
+                const share = fract(ch.y).toConst();
+                twRoom.assign(least);
+                twFootW.assign(foot.w);
+                twSwayed.assign(select(share.greaterThan(0.99), float(1e6), share.mul(TWIG_SWAY_MOST).mul(max(float(1), length(foot.xyz).div(max(length(T.vrow0.xz), float(0.1)))))));
+                twStretch.assign(max(max(fit.across, fit.crownUp), max(fit.trunkUp, float(0.75))).mul(length(T.r3.xy).add(1)));
+                twLong.assign(uShootReach.element(bucket) as unknown as Float);
+                twSpare.assign(uTwigRoom.x.add(uTwigRoom.y.mul(length(middle.sub(uCam)))).add(flutters));
+              });
             }
+            const inPicture = (size: Float): THREE.Node<"bool"> =>
+              setup.instanced
+                ? float(1).greaterThan(0)
+                : wholeTreeIn.or(twRoom.greaterThan(twFootW.mul(size.mul(twLong).add(max(size.sub(1), 0).mul(0.5))).add(twSwayed).mul(twStretch).add(twSpare).negate()));
 
             const emitLod = (lod: TwigLod, scaleComp: Float, protoOff: Float) => {
               const meta = uSliceLut.element(bucket.mul(uint(TWIG_LODS)).add(uint(lod))) as unknown as Vec4;
-              const mIdx = uint(meta.x);
               const cap = uint(meta.z);
               // A slice too small for all the trees in view thins them, the same twigs every frame, and the ones kept grow to
               // cover for them: the farther a tree the more (`roomShare`), so that they grow to one size in the picture and
@@ -8211,11 +8858,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 stateOf(bucket.mul(uint(TWIG_LODS)).add(uint(2 + lod))).mul(roomShare(roomDistance(own))), 0, 1).toConst();
               const stays = clamp(keep.sub(fract(seedVar.mul(89.3))).mul(10), 0, 1).toConst();
               const kept = select(keep.lessThan(1), stays.div(sqrt(keep)), float(1));
-              If(cap.greaterThan(uint(0)).and(stillTwig).and(kept.greaterThan(0.01)).and(inPicture(scaleComp.mul(kept))), () => {
-                const slot = atomicAdd(bucketCountsStore.element(mIdx), uint(1));
-                If(slot.lessThan(cap), () => {
-                  const pBase = uint(protoOff).add(pv.mul(uint(meta.w)));
-                  twigInstW.element(uint(meta.y).add(slot)).assign(vec4(ch.x, float(globalTwig), scaleComp.mul(kept), float(pBase)));
+              If(cap.greaterThan(uint(0)).and(stillTwig).and(kept.greaterThan(0.01)), () => {
+                If(inPicture(scaleComp.mul(kept)), () => {
+                  const localSlot = atomicAdd(wgTwigCounts.element(uint(lod)), uint(1));
+                  eLocal[lod].assign(localSlot.add(uint(1)));
+                  eScale[lod].assign(scaleComp.mul(kept));
+                  ePBase[lod].assign(uint(protoOff).add(pv.mul(uint(meta.w))));
                 });
               });
             };
@@ -8223,7 +8871,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             if (setup.instanced) {
               // Cull individual shoots before emitting vertices. Thin by actual distance to the
               // attachment, never by an integer stride that drops half a tree in one frame.
-              const T = treeById(0, uint(ch.x));
+              const T = treeTransformById(uint(ch.x));
               const root = cambiumTwigsR.element(globalTwig.mul(uint(5))).xyz;
               const fromEye = length(toWorld(T, fitOf(T).point(root)).sub(uCam));
               const weight = shootWeight(fromEye);
@@ -8283,6 +8931,30 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             });
           });
         });
+
+        // Barrier 1: flush one global atomicAdd per active LOD per 64-thread workgroup.
+        workgroupBarrier();
+        If(validChunk.and(inChunk.lessThan(uint(TWIG_LODS))), () => {
+          const c = atomicLoad(wgTwigCounts.element(inChunk));
+          If(c.greaterThan(uint(0)), () => {
+            const meta = uSliceLut.element(outBucket.mul(uint(TWIG_LODS)).add(inChunk)) as unknown as Vec4;
+            const mIdx = uint(meta.x);
+            wgTwigBases.element(inChunk).assign(atomicAdd(bucketCountsStore.element(mIdx), c));
+          });
+        });
+
+        // Barrier 2: scatter recorded emits into global twigInstW using workgroup base offsets.
+        workgroupBarrier();
+        for (let lod = 0; lod < TWIG_LODS; lod++) {
+          If(eLocal[lod].greaterThan(uint(0)), () => {
+            const meta = uSliceLut.element(outBucket.mul(uint(TWIG_LODS)).add(uint(lod))) as unknown as Vec4;
+            const cap = uint(meta.z);
+            const slot = wgTwigBases.element(uint(lod)).add(eLocal[lod].sub(uint(1)));
+            If(slot.lessThan(cap), () => {
+              twigInstW.element(uint(meta.y).add(slot)).assign(vec4(outTreeId, float(outGlobalTwig), eScale[lod], float(ePBase[lod])));
+            });
+          });
+        }
       })(),
       [TWIG_CHUNK_SIZE, 1, 1],
     );
@@ -8776,7 +9448,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       atomicStore(countsStore.element(instanceIndex), uint(0));
     })().compute(4);
 
-    const gather = Fn(() => {
+    const gather = computeKernel(
+      Fn(() => {
       const id = instanceIndex;
       If(id.lessThan(uActiveCount), () => {
         const vIdx = uint(treesR.element(id.mul(TREE_ROWS).add(3)).w);
@@ -8802,8 +9475,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             });
           });
         });
-      });
-    })().compute(Math.max(1, cap));
+        });
+      })(),
+      [64, 1, 1],
+    );
+    setDispatch(gather, Math.max(1, Math.ceil(activeN / 64)));
 
     const prepare = Fn(() => {
       dispatchStore.element(uint(0)).assign(umin(atomicLoad(countsStore.element(uint(0))), uint(maxChunks)));
@@ -9545,6 +10221,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   };
 
   const bakeImpostors = (renderer: THREE.WebGPURenderer) => {
+    activeRenderer = renderer;
     if (V === 0) return;
     const state = ensureBaker();
     const prevTarget = renderer.getRenderTarget();
@@ -10796,21 +11473,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
                 if (disposed) return false;
               }
             }
-            const makeLoadedArrayTex = (data: Uint8Array) => {
-              const tex = new THREE.DataArrayTexture(data, S, S, L);
-              tex.format = THREE.RGBAFormat;
-              tex.type = THREE.UnsignedByteType;
-              tex.colorSpace = THREE.NoColorSpace;
-              tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-              tex.magFilter = THREE.LinearFilter;
-              tex.minFilter = THREE.LinearMipmapLinearFilter;
-              tex.generateMipmaps = true;
-              tex.anisotropy = 4;
-              tex.needsUpdate = true;
-              return freedOnceUploaded(tex);
-            };
-            const loadedAlb = makeLoadedArrayTex(albBuf);
-            const loadedNrm = makeLoadedArrayTex(nrmBuf);
+            const [loadedAlb, loadedNrm] = makeLeafArrayTexPair(albBuf, nrmBuf, S, L);
             cambiumTwigState.swapLeafTextures(loadedAlb, loadedNrm);
             waitingMips = drawnMips.flatMap(({ layer, albedo, normal }) => [{ layer, levels: albedo, into: loadedAlb }, { layer, levels: normal, into: loadedNrm }]);
             scannedTwigLeavesLoaded = true;
@@ -11023,6 +11686,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       });
       speciesAttr.needsUpdate = true;
       const twigBloom = (flowered && cambiumTwigState !== null) || flowerState !== null;
+      if (dayChanged) {
+        rebuildOccluders();
+      }
       if (dayChanged || twigBloom) {
         const sig = usedSpecies.map((si) => {
           const r = Math.round(speciesData[(si * SPECIES_ROWS + 9) * 4 + 2] * 16);
@@ -11480,6 +12146,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       reachStale = true;
       lastCamX = Number.NaN;
       treeAttr.needsUpdate = true;
+      rebuildOccluders();
 
       const cpuState = WOOD_CPU_STATES.get(out);
       if (cpuState) cpuState.N = activeN;
@@ -11535,6 +12202,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       uVoxelHandoff.value.y = e;
     },
     syncClusterWind(renderer, camera, timeS) {
+      activeRenderer = renderer;
       if (disposed || activeN === 0 || V === 0) return null;
       syncPhenology();
       const cw = ensureClusterWind();
@@ -11589,8 +12257,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             dt: dtStep,
             instant: firstFrame || camJump,
           });
+          let maxSlot = -1;
           for (let s = 0; s < TREE_BONE_PROMOTED; s++) {
             const owner = slotAllocator.slotOwner[s];
+            if (owner >= 0 && s > maxSlot) maxSlot = s;
             (uPromotedSlots.array[s] as THREE.Vector4).set(
               owner >= 0 ? owner + 1 : 0,
               slotAllocator.slotSmoothBlend[s],
@@ -11598,10 +12268,18 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
               0,
             );
           }
+          const promDispatch = Math.max(maxSlot, prevMaxPromotedSlot) + 1;
+          prevMaxPromotedSlot = maxSlot;
+          uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), 0, 0);
+          if (effWindIdx >= 1) passes.push(treeAmbientWindStep);
+          if (promDispatch > 0) {
+            setDispatch(treeWindStep, boneParallelWind ? promDispatch : Math.max(1, Math.ceil(promDispatch / 64)));
+            passes.push(treeWindStep);
+          }
+        } else {
+          uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), 0, 0);
+          if (effWindIdx >= 1) passes.push(treeAmbientWindStep);
         }
-        uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), 0, 0);
-        if (effWindIdx >= 1) passes.push(treeAmbientWindStep);
-        if (effWindIdx === 2) passes.push(treeWindStep);
       } else {
         uWindCfg.value.set(effWindIdx, Math.max(0, detail.footDetailDist), 1, 0);
       }
@@ -11633,6 +12311,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       farLeavesState?.setGrade(farLeavesGrade);
     },
     update(renderer, camera, timeS, auxiliaryPass = false, pictureHeight) {
+      activeRenderer = renderer;
       if (!warnedDepth && !renderer.reversedDepthBuffer) {
         warnedDepth = true;
         console.warn("webgpu-trees: the renderer's depth is not reversed (reversedDepthBuffer: true): neighbouring crowns' leaves will flicker, their dabs lying closer in depth than it can tell apart.");
@@ -11729,10 +12408,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         uLeavesTo.value = 1e9;
         uLeafMend.value = 0;
       }
-      const occMode: OcclusionMode = isAux || !isPersp || (detail.occlusion === "depth" && !extDepthTex) ? "off" : detail.occlusion;
+      const rawOccMode: OcclusionMode = isAux || !isPersp || (detail.occlusion === "depth" && !extDepthTex) ? "off" : detail.occlusion;
+      const occMode: OcclusionMode = rawOccMode === "canopy" && (occluderCount === 0 || activeN <= 1) ? "off" : rawOccMode;
       const occIdx = OCCLUSION_MODES.indexOf(occMode);
       const windIdx = WIND_MODES.indexOf(detail.windMode);
       const effWindIdx = windIdx >= 0 ? windIdx : 2;
+      let maxSlotNow = prevMaxPromotedSlot;
       if (!isAux && !skipWindStep) {
         const dtStep = Number.isFinite(lastTimeS) && rawDt >= 0 ? Math.max(0, Math.min(0.05, rawDt)) : 0;
         const firstFrame = !windInitialized || rawDt < -1e-6;
@@ -11759,8 +12440,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
             dt: dtStep,
             instant: firstFrame || camJump,
           });
+          maxSlotNow = -1;
           for (let s = 0; s < TREE_BONE_PROMOTED; s++) {
             const owner = slotAllocator.slotOwner[s];
+            if (owner >= 0 && s > maxSlotNow) maxSlotNow = s;
             (uPromotedSlots.array[s] as THREE.Vector4).set(
               owner >= 0 ? owner + 1 : 0,
               slotAllocator.slotSmoothBlend[s],
@@ -11836,9 +12519,19 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (flowerState) for (const mesh of flowerState.meshes) mesh.visible = activeN > 0 && flowersOn;
 
       if (activeN > 0 && V > 0) {
+        const treeGroups = Math.max(1, Math.ceil(activeN / 64));
+        setDispatch(cull, treeGroups);
+        if (occMode === "canopy") setDispatch(hizCanopySplat, Math.max(1, occluderCount));
+        if (twigsOn && cambiumTwigState) setDispatch(cambiumTwigState.passes[1], treeGroups);
+        if (flowersOn && flowerState) setDispatch(flowerState.passes[1], treeGroups);
+        if (rootsOn) setDispatch(rootState.cull, Math.max(1, Math.ceil(activeRootSegs / 64)));
+        const promDispatch = effWindIdx === 2 && !skipWindStep ? Math.max(maxSlotNow, prevMaxPromotedSlot) + 1 : 0;
+        if (effWindIdx === 2 && !skipWindStep) prevMaxPromotedSlot = maxSlotNow;
+        if (promDispatch > 0) setDispatch(treeWindStep, boneParallelWind ? promDispatch : Math.max(1, Math.ceil(promDispatch / 64)));
+        const runWindBone = promDispatch > 0 ? 1 : 0;
         const splatOn = !shadowPassActive && show.far && show.leaves && effMode === "splat" && !!visState;
         const flBatch = Boolean(flReady && flActive?.canBatch && flDetail);
-        const key = `${occMode}:${splatOn ? 1 : 0}:${rootsOn ? 1 : 0}:${effWindIdx}:${twigsOn ? 1 : 0}:${flowersOn ? 1 : 0}:${shadowPassActive ? 1 : 0}:${skipWindStep ? 1 : 0}:${flBatch ? 1 : 0}`;
+        const key = `${occMode}:${splatOn ? 1 : 0}:${rootsOn ? 1 : 0}:${effWindIdx}:${twigsOn ? 1 : 0}:${flowersOn ? 1 : 0}:${shadowPassActive ? 1 : 0}:${skipWindStep ? 1 : 0}:${runWindBone}:${flBatch ? 1 : 0}`;
         let passes = passCache.get(key);
         if (!passes) {
           passes = [];
@@ -11849,7 +12542,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           }
           if (effWindIdx === 0 || skipWindStep) {
             passes.push(cull, finish);
-          } else if (effWindIdx === 1 || shadowPassActive) {
+          } else if (effWindIdx === 1 || shadowPassActive || !runWindBone) {
             passes.push(cull, treeAmbientWindStep, finish);
           } else {
             passes.push(cull, treeAmbientWindStep, treeWindStep, finish);
@@ -11907,6 +12600,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       looks = species.map(foliageLook);
       packSpecies();
       speciesAttr.needsUpdate = true;
+      rebuildOccluders();
       impDirty = true;
       reachStale = true;
     },
@@ -11982,7 +12676,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       hizCanopySplat.dispose();
       hizDepthSeed.dispose();
       for (const p of hizDownsamplePasses) p.dispose();
-      for (const a of [treeAttr, variantAttr, speciesAttr, lobeAttr, layerAttr, lightBoxAttr, visibleAttr, countAttr, treeFrameAttr, hizAttr, dabArgs, woodArgs, strokeArgs, sheetArgs, frondArgs, impArgs, rootCountAttr, rootArgs, rootState.segAttr, rootState.visAttr]) a.dispose();
+      for (const a of [treeAttr, variantAttr, speciesAttr, lobeAttr, layerAttr, lightBoxAttr, visibleAttr, countAttr, treeFrameAttr, hizAttr, occluderIdsAttr, dabArgs, woodArgs, strokeArgs, sheetArgs, frondArgs, impArgs, rootCountAttr, rootArgs, rootState.segAttr, rootState.visAttr]) a.dispose();
       rootTemplate.dispose();
       rootState.geom.dispose();
       rootState.mat.dispose();

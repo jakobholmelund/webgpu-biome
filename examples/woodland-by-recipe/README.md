@@ -51,4 +51,4 @@ The versions in [package.json](./package.json) are this repository's, and npm ha
 pnpm consumer:biome
 ```
 
-It packs `webgpu-biome` and the six libraries it stands on, installs the packs in a copy of this folder outside the workspace, type-checks and builds it, and checks that every picture of the libraries is in the build. With `--keep` after the command it keeps the copy and prints how to serve it.
+It packs `webgpu-biome` and the seven libraries it stands on, installs the packs in a copy of this folder outside the workspace, type-checks and builds it, and checks that every picture of the libraries is in the build. With `--keep` after the command it keeps the copy and prints how to serve it.

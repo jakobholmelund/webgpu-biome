@@ -93,6 +93,8 @@ export interface StonesFall extends Falls {
   tones: readonly string[];
   /** A pictured rock's face (one of `webgpu-rocks`' `ROCK_SCAN_IDS`) and how much of it shows. */
   rock?: string; own?: number;
+  /** Which way the picture's own grain runs: along each stone (left out), or one way over the whole ground, as in 0.2.0. */
+  grain?: "stone" | "ground";
   flecks?: number; bands?: number; rough?: number;
   /** Bubbles in it, as in a cinder (0..1). */
   pits?: number;

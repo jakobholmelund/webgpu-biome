@@ -25,12 +25,12 @@ pnpm install --frozen-lockfile
 
 | Folder | What is in it |
 | --- | --- |
-| `packages/` | The seven libraries, each with its source, its lab and its tests |
+| `packages/` | The eight libraries, each with its source, its lab and its tests |
 | `examples/` | Small apps that use the libraries as an outside project does |
 | `tooling/` | Scripts that all packages share |
 | `docs/` | Plans, records of past work, and the pictures that the READMEs show and the checks compare with |
 
-`webgpu-biome` uses the other six, and `webgpu-clusters` uses `webgpu-stage`. In the repository they use each other's source as it stands.
+`webgpu-biome` uses the other seven, `webgpu-clusters` uses `webgpu-stage`, and that uses `webgpu-clouds`. In the repository they use each other's source as it stands.
 
 ## The labs
 
@@ -44,6 +44,7 @@ Each lab is a page for looking at one library, with a control for every setting.
 | `pnpm lab:rocks` | <http://localhost:5176/lab/> |
 | `pnpm lab:flora` | <http://localhost:5177/lab/> |
 | `pnpm lab:clusters` | <http://localhost:5178/lab/> |
+| `pnpm lab:clouds` | <http://localhost:5179/lab/> |
 
 The site's grove, jungle, lake and studio need trees that are grown beforehand: see [webgpu-biome's README](packages/biome/README.md#the-lab-and-the-site-from-a-clone).
 
@@ -56,7 +57,7 @@ pnpm --filter webgpu-rocks typecheck
 pnpm --filter webgpu-rocks test
 ```
 
-If you changed shaders, what is sent to the graphics card, or a `dispose()`, also run `pnpm smoke:rocks` (`stage`, `trees`, `grass`, `rocks`, `flora`, `biome` or `clusters`). It opens the package's pages in a headless Chrome and fails on an error or a leak.
+If you changed shaders, what is sent to the graphics card, or a `dispose()`, also run `pnpm smoke:rocks` (`clouds`, `stage`, `trees`, `grass`, `rocks`, `flora`, `biome` or `clusters`). It opens the package's pages in a headless Chrome and fails on an error or a leak.
 
 | Command | What it does |
 | --- | --- |
@@ -82,9 +83,10 @@ Every picture or model that a package ships has a line in its `ASSETS.md` (for t
 
 For maintainers. The packages have versions of their own, and each is published after the ones it depends on:
 
-1. `webgpu-stage`
-2. `webgpu-clusters`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, `webgpu-trees`
-3. `webgpu-biome`
+1. `webgpu-clouds`
+2. `webgpu-stage`
+3. `webgpu-clusters`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, `webgpu-trees`
+4. `webgpu-biome`
 
 The steps:
 
@@ -92,7 +94,7 @@ The steps:
 2. Commit, and push to `main`.
 3. `pnpm release --plan` shows what npm does not have yet, in order, and the commands to publish it.
 4. `pnpm release` runs every check and shows what would be published. It publishes nothing. Read what it says stands in the way.
-5. `pnpm login`, then the libraries: `pnpm release --only stage,clusters,grass,rocks,flora,trees --publish`.
+5. `pnpm login`, then the libraries: `pnpm release --only clouds,stage,clusters,grass,rocks,flora,trees --publish`.
 6. When they are on npm, biome: `pnpm release --only biome --publish`. It takes a run of its own, because it is checked against the libraries as npm has them.
 7. Install the examples from npm as a reader would: `--plan` prints the commands for this too (`node tooling/consumer-check.mjs trees --as-written`, and so on).
 

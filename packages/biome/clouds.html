@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none';" />
+    <title>Biome Graphics: clouds and sky for three.js</title>
+    <meta name="description" content="Volumetric clouds, dusk, night, stars, crepuscular shafts, haze and reflections for three.js on WebGPU, measured openly against a path tracer." />
+    <meta name="theme-color" content="#141a15" />
+    <meta property="og:title" content="Biome Graphics: clouds and sky for three.js" />
+    <meta property="og:description" content="Volumetric clouds, dusk, night, stars, crepuscular shafts, haze and reflections for three.js on WebGPU, measured openly against a path tracer." />
+    <meta property="og:url" content="https://biome.graphics/clouds" />
+    <meta property="og:image" content="https://biome.graphics/share/clouds.jpg" />
+    <meta property="og:image:alt" content="Low sunset light streaming in shafts between cumulus clouds" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./lab/assets/front/icon.svg" />
+    <link rel="stylesheet" href="./lab/front.css" />
+    <link rel="stylesheet" href="./lab/clouds.css" />
+  </head>
+  <body class="clouds-page">
+    <header class="room clouds-hero">
+      <nav class="rooms" aria-label="Biome Graphics">
+        <a href="./">Biome Graphics</a>
+        <a href="./clouds.html" aria-current="page">Clouds</a>
+        <a href="./trees.html">Trees</a>
+        <a href="./flora.html">Flora</a>
+        <a href="./rocks.html">Rocks</a>
+        <a href="./ground.html">Ground</a>
+        <a href="./studio.html">Studio</a>
+      </nav>
+      <div class="hero-stage">
+        <img id="heroFallback" src="./lab/assets/clouds/hero.webp" width="1600" height="900" fetchpriority="high" alt="Sunset crepuscular light shafts fanning through volumetric cumulus clouds" />
+        <canvas id="heroCanvas" aria-label="Interactive volumetric clouds and sky preview"></canvas>
+        <div class="hero-controls" id="heroControls" hidden>
+          <div class="hero-weathers" id="heroWeathers" role="group" aria-label="Weather presets"></div>
+          <label class="hero-slider">Hour <input id="heroHour" type="range" min="0" max="24" step="0.1" value="18.6" /><span id="heroHourOut">18:36</span></label>
+          <button id="heroShafts" type="button" aria-pressed="true">Shafts</button>
+          <span class="hero-stat" id="heroStat">starting…</span>
+        </div>
+        <p class="hero-fallback-note" id="heroNote" hidden></p>
+      </div>
+      <div class="name">
+        <h1>Clouds</h1>
+        <p>Volumetric clouds, atmosphere, dusk, night, stars, light shafts, haze and reflections for three.js on WebGPU — measured openly against an exact path tracer.</p>
+        <nav aria-label="Start here">
+          <a class="button main" href="#bench">Measure on your GPU</a>
+          <a class="button" href="#use">Use it in three lines</a>
+          <a class="button" href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/clouds">Read the code</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section id="claims" aria-labelledby="claims-h">
+        <h2 id="claims-h">What we claim</h2>
+        <p class="lead" id="claimMeta">Loading measured report…</p>
+        <div class="metrics-grid" id="claimGrid"></div>
+        <div class="tables-row">
+          <div class="table-wrap">
+            <h3>Quality rungs (1920 × 1080)</h3>
+            <table id="qualityTable">
+              <thead><tr><th scope="col">Quality</th><th scope="col">Side ms</th><th scope="col">Side error</th><th scope="col">Under ms</th><th scope="col">Under error</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <h3>Bundle sizes (minified + gzip)</h3>
+            <table id="bundleTable">
+              <thead><tr><th scope="col">Entry</th><th scope="col">Library</th><th scope="col">Lazy stars</th><th scope="col">With three.js</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="views" aria-labelledby="views-h">
+        <h2 id="views-h">Ours beside the exact picture</h2>
+        <p class="lead">Drag the slider across any view (or focus it and use arrow keys). Switch on <strong>Difference ×5</strong> to inspect every small deviation in brightness and edge placement.</p>
+        <div class="views-grid" id="viewsGrid"></div>
+      </section>
+
+      <section id="weak" aria-labelledby="weak-h">
+        <h2 id="weak-h">Where it is not good</h2>
+        <p class="lead">The hardest cloud views are shown at the same size as the easy ones. Closed and thick broken decks bounce light many times, so even the path tracer carries Monte Carlo grain — part of each error figure comes from that reference uncertainty, and we do not know how much.</p>
+        <div class="views-grid" id="weakGrid"></div>
+      </section>
+
+      <section id="cost" aria-labelledby="cost-h">
+        <h2 id="cost-h">Cost by pass</h2>
+        <p class="lead">GPU milliseconds per pass at 1920 × 1080 (median of interleaved timestamped frames, overlap-corrected for tile-based GPUs).</p>
+        <div class="cost-legend" id="costLegend"></div>
+        <div class="cost-chart" id="costChart"></div>
+      </section>
+
+      <section id="exact" aria-labelledby="exact-h">
+        <h2 id="exact-h">What "exact" means</h2>
+        <p>Every reference image on this page comes from our own path tracer (<code>packages/clouds/lab/reference.ts</code>) tracing the exact same cloud density fields, phase functions, and atmosphere LUTs path by path. That measures how faithfully the real-time renderer draws <em>our</em> clouds — it does not prove that our clouds look like real photographs of the sky.</p>
+        <p>Every reported number below is read directly from <a href="./lab/assets/clouds/numbers.json"><code>numbers.json</code></a> generated by the build and yardstick tools.</p>
+      </section>
+
+      <section id="bench" aria-labelledby="bench-h">
+        <h2 id="bench-h">On your machine</h2>
+        <p class="lead">Runs six fixed views (<code>side</code>, <code>under</code>, <code>broken</code>, <code>evening</code>, <code>storm</code>, <code>inside</code>) at <code>1920 × 1080</code> with <code>quality: "high"</code> using both GPU timestamps (when available) and a universal wall-clock fence method <code>(T(48) − T(16)) / 32</code>. Nothing is sent anywhere — this page enforces <code>connect-src 'self'</code> and stores results only in memory.</p>
+        <div class="bench-controls">
+          <button id="benchRun" class="button main" type="button">Run benchmark (~1 min)</button>
+          <label class="card-label">Optional GPU label <input id="cardLabel" type="text" placeholder="e.g. RTX 4070 laptop" autocomplete="off" /></label>
+          <span class="bench-status" id="benchStatus">Ready.</span>
+        </div>
+        <div class="table-wrap" id="benchResultsWrap" hidden>
+          <table id="benchTable">
+            <thead><tr><th scope="col">View</th><th scope="col">Fence ms</th><th scope="col">Spread</th><th scope="col">Timestamp ms</th><th scope="col">Auto rung</th><th scope="col">Note</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div class="bench-actions">
+            <button id="benchCopy" class="button" type="button">Copy JSON</button>
+            <button id="benchSave" class="button" type="button">Save JSON</button>
+            <a class="button" href="https://github.com/jakobholmelund/webgpu-biome/issues/new" target="_blank" rel="noopener noreferrer">Open empty GitHub issue</a>
+          </div>
+          <p class="bench-note" id="benchSummary"></p>
+        </div>
+      </section>
+
+      <section id="repeat" aria-labelledby="repeat-h">
+        <h2 id="repeat-h">Do it again</h2>
+        <p class="lead">Reproduce every figure on this page from a local clone:</p>
+        <pre tabindex="0" aria-label="Commands to reproduce"><code>pnpm install
+node packages/clouds/tools/pack-check.mjs --json packages/clouds/.yardstick/s7/bundles.json
+node packages/clouds/tools/yardstick.mjs --publish packages/biome/lab/assets/clouds --bundles packages/clouds/.yardstick/s7/bundles.json</code></pre>
+        <p class="all"><a href="./lab/assets/clouds/numbers.json" download="clouds-numbers.json">Download numbers.json</a></p>
+      </section>
+
+      <section id="use" aria-labelledby="use-h" class="side">
+        <div>
+          <h2 id="use-h">Use it in your own page</h2>
+          <p><code>addSky</code> mounts the sky mesh, a cloud-shaded <code>DirectionalLight</code> driven by <code>lightOf</code>, and <code>scene.environmentNode</code> with zero extra setup. For full manual control use <code>createSky</code>; for lightweight games use <code>createCloudLayer</code>.</p>
+          <p>WebGPU only (desktop Chrome tested, r187). Perspective cameras only. No VR/stereo yet.</p>
+          <p class="all"><a href="https://www.npmjs.com/package/webgpu-clouds">webgpu-clouds on npm</a><a href="./credits.html">Credits &amp; star catalogue</a></p>
+        </div>
+        <div class="code">
+          <pre tabindex="0" aria-label="How to install it"><code>pnpm add webgpu-clouds three@^0.187.0</code></pre>
+          <!-- vite -->
+          <p>And this is a whole page's script:</p>
+          <pre tabindex="0" aria-label="The code"><code><!-- sample clouds --></code></pre>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p>Code is free to use under the MIT licence. Star catalogue: ESA/Gaia/DPAC (mag 3–5.5) and Wikidata (CC0, brighter stars). <a href="./credits.html">Credits</a>.</p>
+      <p>Biome Graphics runs in a browser with WebGPU, on a computer. Measured numbers are from our own hardware until visitors share verified JSON reports.</p>
+    </footer>
+    <script type="module" src="./lab/clouds.ts"></script>
+  </body>
+</html>

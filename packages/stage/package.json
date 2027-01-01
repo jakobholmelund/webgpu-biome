@@ -51,6 +51,9 @@
     "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib",
     "prepack": "pnpm run build:lib"
   },
+  "dependencies": {
+    "webgpu-clouds": "workspace:^"
+  },
   "devDependencies": {
     "@types/three": "^0.187.0",
     "three": "^0.187.0",

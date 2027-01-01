@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>webgpu-clouds</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #6f8fb0; font: 13px/1.4 system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; cursor: grab; }
+  form { position: fixed; left: 16px; bottom: 16px; padding: 12px 14px; display: grid; grid-template-columns: auto 170px; gap: 7px 12px; align-items: center; color: #fff; background: #0d1a28bb; border-radius: 10px; }
+  form input, form select { width: 100%; accent-color: #fff; }
+  p { position: fixed; inset: 0; margin: auto; height: 3em; text-align: center; color: #fff; }
+  .still form { display: none; }
+</style>
+<canvas></canvas>
+<form></form>
+<script type="module" src="./main.ts"></script>
+</html>

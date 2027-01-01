@@ -1,0 +1,76 @@
+{
+  "name": "webgpu-clouds",
+  "version": "0.1.0",
+  "description": "Volumetric clouds and the sky they stand in, for three.js on WebGPU: the full kind for a whole screen, and a light one for games.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jakobholmelund/webgpu-biome.git",
+    "directory": "packages/clouds"
+  },
+  "homepage": "https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/clouds#readme",
+  "bugs": "https://github.com/jakobholmelund/webgpu-biome/issues",
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "tsl",
+    "clouds",
+    "volumetric-clouds",
+    "sky",
+    "atmosphere",
+    "weather"
+  ],
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./shaders": "./src/shaders.ts"
+  },
+  "publishConfig": {
+    "main": "./lib/index.js",
+    "types": "./lib/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "import": "./lib/index.js"
+      },
+      "./shaders": {
+        "types": "./lib/shaders.d.ts",
+        "import": "./lib/shaders.js"
+      }
+    },
+    "access": "public"
+  },
+  "files": [
+    "lib",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "dev": "vite --open /lab/",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node tools/strip-wgsl.mjs lib && node ../../tooling/rewrite-dts-extensions.mjs lib",
+    "prepack": "pnpm run build:lib"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.7"
+  },
+  "peerDependencies": {
+    "three": ">=0.183.0",
+    "@types/three": ">=0.183.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/three": {
+      "optional": true
+    }
+  }
+}

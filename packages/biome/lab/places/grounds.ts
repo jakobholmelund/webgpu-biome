@@ -12,7 +12,7 @@ export interface PlaceGrounds {
 }
 export const POINTS = 1024;
 /** Raise it when the ground maker makes another ground of the same recipe (test/places.test.ts notices): what was made before then no longer counts. */
-export const MADE_BY = 1;
+export const MADE_BY = 2;
 
 /** What a made ground is known by: everything that decides how it comes out. */
 export function keyOf({ recipe, seed }: PlaceGrounds["of"][number]): string {

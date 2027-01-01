@@ -1,6 +1,6 @@
 // Shared WebGPU TSL atmosphere, sky dome, aerial perspective, cloud shadows, and 5-tap PCF sun shadow sampling.
 
-import { createCloudLayer, type CloudLayerOptions } from "./clouds/layer.ts";
+import { createCloudLayer, type CloudLayerOptions } from "webgpu-clouds";
 import * as THREE from "three/webgpu";
 import {
   Fn,
@@ -176,6 +176,10 @@ export function createTslAtmosphere(init: AtmosphereInit) {
   const sunViewScratch = new THREE.Vector3();
 
   const SUN_SHADOW_SIZE = init.shadowSize ?? 2048;
+  // Move the following sun shadow map by whole pairs of texels: GPUs rasterize in 2x2 quads
+  // and alpha-cutout foliage derivatives depend on quad alignment, so odd single-texel steps
+  // flicker leaf shadow edges as the camera moves.
+  const SUN_SHADOW_SNAP = Math.max(1, SUN_SHADOW_SIZE / 2);
   const SUN_SHADOW_HALF = init.shadowHalfM ?? 24;
   const sunShadowDepthTex = new THREE.DepthTexture(SUN_SHADOW_SIZE, SUN_SHADOW_SIZE);
   sunShadowDepthTex.name = "SunShadowDepthTexture";
@@ -346,7 +350,7 @@ export function createTslAtmosphere(init: AtmosphereInit) {
       sunDir: uSun.value,
       focus: shadowFocusIn,
       halfExtent: SUN_SHADOW_HALF,
-      resolution: SUN_SHADOW_SIZE,
+      resolution: SUN_SHADOW_SNAP,
       distance: 85,
       reversedDepth: REVERSED_DEPTH,
       outViewProj: uSunViewProj.value,

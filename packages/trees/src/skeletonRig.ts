@@ -7,7 +7,7 @@
 // and mirrors the exact GPU bottom-up wind solver (`stepTreeSkeletonCpu`) on CPU.
 
 import { type Fit, fitToWorld } from "./light.ts";
-import { RAILE_BH } from "./roots.ts";
+import { RAILE_BH } from "./geometry.ts";
 import { type Architecture } from "./species.ts";
 import { type GrownTree, type Skeleton } from "./tree.ts";
 import {
@@ -20,7 +20,7 @@ import {
   evalGustEnvelopeCpu,
   evalWindHeightProfileCpu,
   rotateVec3DispCpu,
-} from "./wind.ts";
+} from "./windMath.ts";
 
 /** Default per-variant bone cap: `256 * 32 B = 8,192 B`, well below WebGPU's 16 KB workgroup limit. */
 export const DEFAULT_MAX_TREE_BONES = 256;

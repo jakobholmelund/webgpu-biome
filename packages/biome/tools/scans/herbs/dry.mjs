@@ -5,7 +5,7 @@ export const SHEETS = {
     ["ribSaguaroA", "herb_dry_saguaro_ribs", 0, [0, 0, 128, 512], { strip: true, grey: 0.05, tint: [1.1, 1.12, 1.08], cut: [0, 0.0215, 1, 0.9785] }],
     ["ribSaguaroB", "herb_dry_saguaro_ribs", 1, [128, 0, 128, 512], { strip: true, grey: 0.05, tint: [1.1, 1.12, 1.08], cut: [0, 0.0215, 1, 0.9785] }],
     ["footSaguaro", "herb_dry_saguaro_ribs", 2, [256, 0, 128, 512], { strip: true, grey: 0.05, tint: [1.1, 1.12, 1.08], cut: [0, 0.0066, 1, 0.9934] }],
-    ["ribBarrel", "herb_dry_barrel_ribs", 0, [384, 0, 128, 512], { strip: true, grey: 0.36, cut: [0, 0.0215, 1, 0.9785] }],
+    ["ribBarrel", "herb_dry_barrel_ribs", 0, [384, 0, 128, 512], { strip: true, grey: 0.36, cut: [0, 0.0215, 1, 0.9785], bare: { red: 1.12, blue: 0.72, twin: true, keep: [0.858, 0.663, 0.468, 0.272, 0.077].map((v) => [0.48, v, 0.1, 0.034]) } }],
   ],
   drySpines: [
     // (Its spines fill the left half. Beside something opaque their free side would have a line of it along it from afar.)
@@ -17,10 +17,10 @@ export const SHEETS = {
     ["needleRed", "herb_dry_fringes", 1, [224, 0, 32, 128], { strip: true, grey: 0.36, cut: [0, 0.02, 1, 0.98] }],
   ],
   dryPads: [
-    ["padOld", "herb_dry_pads", 0, [0, 0, 256, 256], { grey: 0.15 }],
-    ["padYoung", "herb_dry_pads", 1, [256, 0, 256, 256], { grey: 0.15 }],
-    ["padBlue", "herb_dry_pads", 2, [0, 256, 256, 256], { grey: 0.15, tint: [1.08, 1, 0.86] }],
-    ["padDust", "herb_dry_pads", 3, [256, 256, 256, 256], { grey: 0.15 }],
+    ["padOld", "herb_dry_pads", 0, [0, 0, 256, 256], { grey: 0.15, shorn: 1.3 }],
+    ["padYoung", "herb_dry_pads", 1, [256, 0, 256, 256], { grey: 0.15, shorn: 1.16 }],
+    ["padBlue", "herb_dry_pads", 2, [0, 256, 256, 256], { grey: 0.15, shorn: 1.16, tint: [1.08, 1, 0.86] }],
+    ["padDust", "herb_dry_pads", 3, [256, 256, 256, 256], { grey: 0.15, shorn: 1.16 }],
   ],
   dryLeaves: [
     ["leafAgaveA", "herb_dry_agave", 0, [0, 0, 128, 512], { grey: 0.2, tint: [1.5, 1.42, 1.36] }],
@@ -51,7 +51,7 @@ export const SHEETS = {
     ["bellAloe", "herb_dry_aloe", 2, [0, 384, 64, 128], {}],
     ["stalkAloe", "herb_dry_aloe", 1, [64, 384, 64, 128], { strip: true, grey: 0.25, cut: [0, 0.565, 1, 0.67] }],
     ["headAloe", "herb_dry_aloe", 1, [128, 384, 128, 128], { cut: [0, 0, 1, 0.5456], tint: [1.12, 1.5, 1.6] }],
-    ["woolBarrel", "herb_dry_spines", "all", [384, 384, 64, 64], { fill: true, grey: 0.05, tint: [0.7, 0.94, 1.06], cut: [0.3773, 0.5353, 0.4116, 0.5835] }],
+    ["woolBarrel", "herb_dry_spines", "all", [384, 384, 64, 64], { fill: true, grey: 0.05, tint: [0.42, 0.5, 0.5], cut: [0.3773, 0.5353, 0.4116, 0.5835] }],
     ["stalkGreen", "herb_dry_fringes", 3, [448, 384, 32, 128], { strip: true, grey: 0.05, cut: [0, 0.02, 1, 0.98] }],
     ["stalkDry", "herb_dry_fringes", 4, [480, 384, 32, 128], { strip: true, grey: 0.05, cut: [0, 0.02, 1, 0.98] }],
   ],

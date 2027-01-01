@@ -1,4 +1,4 @@
-// Package boundary check: `webgpu-stage` `src/` imports only `three/webgpu`, `three/tsl`, `three/addons/*`, and itself.
+// Package boundary check: `webgpu-stage` `src/` imports only `three/webgpu`, `three/tsl`, `three/addons/*`, `webgpu-clouds`, and itself.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -25,9 +25,9 @@ const sources = (dir) =>
     .map((f) => join(dir, f));
 
 const isAllowedExternal = (spec) =>
-  spec === "three/webgpu" || spec === "three/tsl" || spec.startsWith("three/addons/");
+  spec === "three/webgpu" || spec === "three/tsl" || spec === "webgpu-clouds" || spec.startsWith("three/addons/");
 
-test("src imports only three/webgpu, three/tsl, three/addons/*, and itself (no bare three)", () => {
+test("src imports only three/webgpu, three/tsl, three/addons/*, webgpu-clouds, and itself (no bare three)", () => {
   const files = sources(SRC);
   assert.ok(files.length >= 7, "src has its stage modules");
   for (const file of files) {

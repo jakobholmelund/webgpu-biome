@@ -30,6 +30,14 @@ export interface ScannedWorld {
   ground?(xz: Vec2): Float;
   /** The ground's own colour there (linear, unlit), which the collar round a thing's foot takes. `leaves` is what it is without this: oak litter. */
   soil?(xz: Vec2, leaves: Vec3): Vec3;
+  /**
+   * The ground as it is drawn there: its colour (linear, unlit), and in `a` how high its bits stand (0..1). With it a thing
+   * goes into that ground at a ragged line one to three centimetres up, its bits against the stone and damp over them, and
+   * has no collar: `soil` is not asked. Without it, the collar.
+   */
+  floor?(xz: Vec2): Vec4;
+  /** How high what grows there stands (m), asked where `floor` is given: up to there a thing stands among blades, in their shade and a little earthy. Left out: nothing grows round it. */
+  grown?(xz: Vec2): Float;
   /** How many leaves fall there, times `environment.litter`: 1 under trees, 0 in the open. */
   litter?(xz: Vec2): Float;
   /** How much of the sun comes past clouds and far shade. */
@@ -56,6 +64,8 @@ export interface ScannedEnvironment {
   wetness: number;
   /** The water's height (m): what stands in it is wet to a hand over it. */
   waterLevel: number;
+  /** How much of the shine of what is wet stays on what lies under the water, 0 (default: what shines is the water's own surface, over it) to 1 (as up to 0.4). */
+  shineUnderWater: number;
 }
 
 export interface ScannedDetail {
@@ -117,7 +127,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
   group.name = "webgpu-rocks-scanned";
   const environment: ScannedEnvironment = {
     sun: new THREE.Vector3(0.4, 0.7, 0.4).normalize(), sunTint: new THREE.Vector3(1.14, 1.04, 0.86), shadeTint: new THREE.Vector3(0.47, 0.54, 0.64),
-    moss: 1, lichen: 0.6, litter: 0.6, wetness: 0, waterLevel: -999,
+    moss: 1, lichen: 0.6, litter: 0.6, wetness: 0, waterLevel: -999, shineUnderWater: 0,
   };
   const detail: ScannedDetail = { ...DEFAULT_SCANNED_DETAIL, ...options.detail };
 
@@ -143,7 +153,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
   const uDetail = uniform(new THREE.Vector4(1, 2, 0, 0));
   const uSun = uniform(environment.sun.clone()), uSunTint = uniform(environment.sunTint.clone()), uShade = uniform(environment.shadeTint.clone());
   /** (moss, lichen, litter, wetness) and the water's height */
-  const uEnv = uniform(new THREE.Vector4()), uWater = uniform(-999);
+  const uEnv = uniform(new THREE.Vector4()), uWater = uniform(-999), uDrowned = uniform(0);
 
   // First `D` indirect draws are opaque solid rocks (Early-Z / HSR intact); next `D` are only rocks actively crossfading.
   const D = assets.length * LEVELS;
@@ -409,18 +419,39 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const caught = smoothstep(0.62, 0.72, flatly.mul(world.litter ? uEnv.z.mul(world.litter(xz)) : uEnv.z).mul(0.75).add(fallen.a.mul(0.55)).sub(0.05)).mul(smoothstep(0, 0.1, flatly)).toConst();
       albedo.assign(mix(albedo, leaf, caught));
       n.assign(normalize(mix(n, vec3(0, 1, 0), caught.mul(0.6))));
-      const shaded = float(1).toVar(), bed = float(0).toVar();
+      const shaded = float(1).toVar(), bed = float(0).toVar(), among = float(0).toVar();
       if (world.ground) {
         const ragged = noise(vec3(at.x, seed, at.z).mul(5.1) as unknown as Vec3).mul(0.6).add(noise(vec3(at.x, seed, at.z).mul(15) as unknown as Vec3).mul(0.4));
-        const tall = clamp(vLong.w.mul(0.13), 0.001, 0.085).mul(vFaces.w).toConst();
-        const edge = tall.mul(ragged.mul(1.5).add(fallen.a.mul(0.5)).add(clamp(nWide.y, 0, 1).mul(0.5))).toConst();
-        bed.assign(smoothstep(edge, edge.mul(0.62).sub(0.004), over));
-        const earth = world.soil ? world.soil(run as unknown as Vec2, leaf as unknown as Vec3) : leaf;
-        // (Damp soil splashed and wicked up the stone over the litter.)
-        albedo.mulAssign(float(1).sub(smoothstep(tall.mul(3.2), 0, over).mul(0.42).mul(float(1).sub(moss.mul(0.7)))));
-        albedo.assign(mix(albedo, earth, bed));
-        n.assign(normalize(mix(n, vec3(0, 1, 0), bed.mul(0.8))));
-        shaded.assign(mix(float(0.42), float(1), smoothstep(-0.01, tall.mul(3).add(0.02), over)));
+        if (world.floor) {
+          // What lies against the stone is the ground's own: a needle or a pebble that stands higher reaches farther up it.
+          const there = world.floor(run as unknown as Vec2).toConst(), tall = clamp(vLong.w.mul(0.05), 0.002, 0.022).mul(vFaces.w).toConst();
+          const edge = tall.mul(ragged.mul(1.3).add(there.a.mul(1.2)).sub(0.45).add(clamp(nWide.y, 0, 1).mul(0.4))).toConst();
+          bed.assign(smoothstep(edge.add(0.002), edge.sub(0.003), over));
+          // (Damp drawn up out of the ground, higher here than there: a hand's breadth on a boulder.)
+          albedo.mulAssign(float(1).sub(smoothstep(tall.mul(ragged.mul(5).add(1)).add(0.004), 0, over).mul(0.4).mul(float(1).sub(moss.mul(0.7)))));
+          albedo.assign(mix(albedo, there.rgb.mul(there.a.mul(0.35).add(0.45)), bed));
+          n.assign(normalize(mix(n, vec3(0, 1, 0), bed.mul(0.4))));
+          shaded.assign(mix(float(0.55), float(1), smoothstep(-0.004, tall.mul(2.2).add(0.008), over)));
+          if (world.grown) {
+            const grown = world.grown.bind(world);
+            If(over.lessThan(0.8), () => {
+              const high = grown(run as unknown as Vec2).mul(ragged.mul(0.7).add(0.75)).toConst();
+              among.assign(smoothstep(high.max(0.01), high.mul(0.12), over).mul(smoothstep(0.03, 0.12, high)));
+            });
+            albedo.mulAssign(mix(vec3(1), vec3(0.74, 0.76, 0.56), among.mul(float(1).sub(moss.mul(0.6)))));
+            shaded.mulAssign(float(1).sub(among.mul(0.68)));
+          }
+        } else {
+          const tall = clamp(vLong.w.mul(0.13), 0.001, 0.085).mul(vFaces.w).toConst();
+          const edge = tall.mul(ragged.mul(1.5).add(fallen.a.mul(0.5)).add(clamp(nWide.y, 0, 1).mul(0.5))).toConst();
+          bed.assign(smoothstep(edge, edge.mul(0.62).sub(0.004), over));
+          const earth = world.soil ? world.soil(run as unknown as Vec2, leaf as unknown as Vec3) : leaf;
+          // (Damp soil splashed and wicked up the stone over the litter.)
+          albedo.mulAssign(float(1).sub(smoothstep(tall.mul(3.2), 0, over).mul(0.42).mul(float(1).sub(moss.mul(0.7)))));
+          albedo.assign(mix(albedo, earth, bed));
+          n.assign(normalize(mix(n, vec3(0, 1, 0), bed.mul(0.8))));
+          shaded.assign(mix(float(0.42), float(1), smoothstep(-0.01, tall.mul(3).add(0.02), over)));
+        }
       }
 
       // Wet: dark and tight-shining to a ragged hand's breadth over the water, and by `wetness` where rain lies.
@@ -437,7 +468,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       const hollow = mix(open, float(1), moss.mul(0.35)).mul(mix(float(1), tuftHollow, moss)).toConst();
       // (What lies deep sees less of the sun as well: a crack is dark though the shadow map is too coarse for it.)
       const deepShade = clamp(max(ndl, 0).add(hollow.mul(hollow).mul(2)).sub(0.75), 0, 1);
-      const past = (world.sun ? world.sun(xz, at.y) : float(1)).mul(world.sun3d ? world.sun3d(at as unknown as Vec3, nWide as unknown as Vec3) : float(1)).toConst();
+      const past = (world.sun ? world.sun(xz, at.y) : float(1)).mul(world.sun3d ? world.sun3d(at as unknown as Vec3, nWide as unknown as Vec3) : float(1)).mul(float(1).sub(among.mul(0.62))).toConst();
       const straight = max(ndl, 0).toConst(), round = clamp(ndl.add(0.35).div(1.35), 0, 1).mul(smoothstep(-0.3, 0.25, dot(nWide, uSun)));
       // Conserve diffuse micro-roughness shadowing when fine grain normal perturbation fades out past 9-26 m.
       const microConserve = mix(float(1).sub(gritty.mul(0.032)), float(1), near);
@@ -455,10 +486,11 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       // The shine: one GGX lobe of the sun, and the sky in what is wet.
       const h = normalize(uSun.add(view)), a2 = pow(rough, 4), ndh = clamp(dot(n, h), 0, 1), dd = ndh.mul(ndh).mul(a2.sub(1)).add(1);
       const fresnel = float(0.04).add(pow(float(1).sub(clamp(dot(view, h), 0, 1)), 5).mul(0.96)), kk = rough.add(1).mul(rough.add(1)).div(8);
-      const gleam = a2.div(dd.mul(dd)).mul(fresnel).div(ndv.mul(float(1).sub(kk)).add(kk).mul(straight.mul(float(1).sub(kk)).add(kk)).mul(4));
+      const dryland = max(smoothstep(uWater.sub(0.02), uWater.add(0.01), at.y), uDrowned).toConst();
+      const gleam = dryland.mul(a2).div(dd.mul(dd)).mul(fresnel).div(ndv.mul(float(1).sub(kk)).add(kk).mul(straight.mul(float(1).sub(kk)).add(kk)).mul(4));
       lit.addAssign(uSunTint.mul(min(gleam, 6)).mul(straight).mul(deepShade).mul(past).mul(float(1).sub(moss.mul(0.8))));
       const mirror = reflect(view.negate(), n), glance = float(0.04).add(pow(float(1).sub(ndv), 5).mul(0.96)).mul(max(film.mul(0.85), shine.mul(0.8).mul(float(1).sub(max(lichen, bed)))).add(0.06));
-      lit.addAssign(mix(mix(vec3(0.05, 0.06, 0.03), vec3(0.030, 0.028, 0.026), shine), uShade.mul(1.7), smoothstep(-0.1, 0.35, mirror.y)).mul(glance).mul(ho).mul(seen).mul(float(1).sub(moss)));
+      lit.addAssign(mix(mix(vec3(0.05, 0.06, 0.03), vec3(0.030, 0.028, 0.026), shine), uShade.mul(1.7), smoothstep(-0.1, 0.35, mirror.y)).mul(glance).mul(ho).mul(seen).mul(dryland).mul(float(1).sub(moss)));
       const tinted = world.tint ? lit.mul(world.tint(xz)) : lit;
       return vec4(world.air ? world.air(tinted as unknown as Vec3, at as unknown as Vec3) : tinted, 1);
       })() as unknown as Vec4;
@@ -556,7 +588,7 @@ export function createScannedRocks(options: ScannedRocksOptions): ScannedRocks {
       uView.value.set(view.tanHalfX, view.tanHalfY, view.pxPerMetreAt1m, detail.frustumCull ? 1 : 0);
       uDetail.value.set(detail.tolerance * (shadow ? detail.shadowTolerance : 1), detail.minScreenPx, count, shadow ? 1 : 0);
       uSun.value.copy(environment.sun).normalize(); uSunTint.value.copy(environment.sunTint); uShade.value.copy(environment.shadeTint);
-      uEnv.value.set(environment.moss, environment.lichen, environment.litter, environment.wetness); uWater.value = environment.waterLevel;
+      uEnv.value.set(environment.moss, environment.lichen, environment.litter, environment.wetness); uWater.value = environment.waterLevel; uDrowned.value = environment.shineUnderWater;
       renderer.compute([reset, cull]);
     },
     dispose() {

@@ -2,6 +2,25 @@
 
 Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1.2.
 
+## Unreleased
+
+### Changed
+
+- The volumetric sky is a library of its own now, `webgpu-clouds`, which this package depends on and installs. `createEndlessVolumetricSky` and all that belongs to it are still exported here. The `towers` differ a little from 0.2.0: they lean before the wind to a limit (after an hour they were all slices), and their light and their shadow come from the same cloud as the picture. For both kinds a wind that turns carries the clouds on from where they are, and the sun's disc is drawn sharp. An app's Vite settings need no change.
+- The ready grounds `spruceFloor` and `pineFloor`, and what `floorUnder` makes for conifers, are about half as strong in colour: dry needles are a greyish, dark reddish brown, with more moss under spruces. `rustyNeedles(recipe)` puts the orange of 0.2.0 back.
+- Stones that a ground recipe draws with a picture of rock have its grain along their own length. Until now the grain of every stone in a ground ran one way, which showed in banded rock. The same recipe and seed come out a little otherwise where they have such stones; `grain: "ground"` on a `stones` fall gives them as they were.
+
+### Added
+
+- `rustyNeedles`.
+- `GroundScans.colorOf`: one look at a layer's colour and height, for what stands in the ground and has some of it on.
+- `createGroundLitter`: `kinds` picks what is strewn, `pebbles` is a new kind, and `rock` gives its colours. Left out, it strews what it did.
+- `createEndlessVolumetricSky({ clouds: "domes" })`: fair-weather clouds with a flat, dark base and a lumpy top, many small ones toward the horizon, and fibres of ice high up. They take fewer texture reads a step than the old ones and no fluid pass, and 5 MB more for the weather map, which is made once at the start. The default is still `"towers"`.
+- The volumetric sky is sharper and steadier, of both kinds: what it keeps from earlier frames now follows the camera's travel and the wind, and is dropped at a cut. Near `domes` have fine lumps and frayed rims.
+- `transmission(position)` of the volumetric sky: how much of the sun comes through the clouds to a place, for a material. The `domes`' shadow is finer and does not crawl; what `beerShadowTex` holds of them has another layout than of the towers, so ask `transmission`.
+- `depth` in that sky's `update`: the depth of your scene, so that `domes` behind hills and woods are drawn only now and then.
+- What `update` of that sky takes besides, all three read by the domes alone: `sunOnClouds` (0 to 1, default 1), how much of the sun still reaches the clouds, for the hour after it has set; `land`, the colour of the land under them, which lights them from below; and `cloudLight` (default 1), how much of the sun they get beside what the blue is drawn with.
+
 ## 0.2.0
 
 A scene made with the same options looks different and costs a different amount to draw. Look at yours before you update.

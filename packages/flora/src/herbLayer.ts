@@ -11,11 +11,13 @@ import {
   sqrt, storage, texture, uint, uniformArray, uv, varyingProperty, vec2, vec3, vec4,
 } from "three/tsl";
 import type { FloraScanResolution } from "./atlas.ts";
+import { keepAlphaWhole } from "./cutEdge.ts";
 import type { FloraWorld } from "./engine.ts";
 import { DRY_YEAR } from "./herbs/drySpecies.ts";
+import { FOREST_RED, forestYear } from "./herbs/forestSpecies.ts";
 import { halfAttribute, indexAttribute } from "./half.ts";
 import { HERB_SHADE, HERB_SHADES, HERB_SETUP, growHerb, herbSheets } from "./herbs.ts";
-import { wildYear } from "./herbs/wildSpecies.ts";
+import { PETAL_AGE, TWO_TONED, wildYear } from "./herbs/wildSpecies.ts";
 import { type HerbAtlas, acquireHerbAtlas, placeholderHerbAtlas, planHerbAtlas } from "./herbScans.ts";
 import { warnOfLostDraws } from "./lostDraws.ts";
 import { cardOnly, freedOnceDrawn, letGoOfNodes } from "./release.ts";
@@ -79,6 +81,9 @@ export function herbTint(wanted: string, shipped: string): [number, number, numb
   return [k(p.r, q.r), k(p.g, q.g), k(p.b, q.b)];
 }
 
+/** What a leaf that turns red is, times how light it was: scarlet, or the darker crimson. */
+export const REDS = [[2.15, 0.44, 0.17], [1.55, 0.2, 0.15]] as const;
+
 /** How far into a spell of the year a day is: [first day, full, last full day, over], over the new year too. */
 const spell = (w: readonly [number, number, number, number] | undefined, day: number) => {
   const at = (d: number) => { if (!w) return 0; const u = Math.min(1, Math.max(0, d < w[2] ? (d - w[0]) / (w[1] - w[0]) : (w[3] - d) / (w[3] - w[2]))); return u * u * (3 - 2 * u); };
@@ -87,6 +92,8 @@ const spell = (w: readonly [number, number, number, number] | undefined, day: nu
 
 /** What there is of a herb on a day: how far it has grown, and the shares of its leaves, flowers and fruit; how yellow it is. */
 export function evalHerbYear(sp: Pick<FloraSpecies, "season" | "habit">, day: number): { scale: number; leaf: number; bloom: number; fruit: number; autumn: number } {
+  const forest = sp.habit && forestYear(sp.habit, sp.season, day);
+  if (forest) return forest;
   const own = sp.season === "evergreen" && sp.habit !== undefined ? DRY_YEAR[sp.habit] : undefined;
   if (own) return { scale: 1, leaf: 1, bloom: spell(own.bloom, day), fruit: spell(own.fruit, day), autumn: 0 };
   const s = (sp.habit && wildYear(sp.habit, day)) ?? evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY_HABITS.has(sp.habit);
@@ -137,9 +144,9 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
   const GROUPS = habits.length * HERB_VARIANTS, DRAWS = GROUPS * TIERS;
 
   const rowsOf = () => Array.from({ length: MAX_FLORA_SPECIES }, () => new THREE.Vector4());
-  // (tint of the leaves, give in the wind) (of the stems, first group) (of flowers and fruit, archetype)
+  // (tint of the leaves, give in the wind) (of the stems, first group) (of flowers and fruit, less than 0 for one of TWO_TONED; archetype)
   const leafRow = rowsOf(), stemRow = rowsOf(), headRow = rowsOf();
-  // (grown, leaves, flowers, fruit) (yellow, shown, range, heights off it keeps its best shape) (nominal radius and height, first and second change of distance)
+  // (grown, leaves, flowers, fruit) (yellow, or less than 0 red, shown, range, heights off it keeps its best shape) (nominal radius and height, first and second change of distance)
   const yearRow = rowsOf(), tellRow = rowsOf(), sizeRow = rowsOf();
   const uLeaf = uniformArray(leafRow, "vec4"), uStem = uniformArray(stemRow, "vec4"), uHead = uniformArray(headRow, "vec4"), uYear = uniformArray(yearRow, "vec4"), uTell = uniformArray(tellRow, "vec4"), uSize = uniformArray(sizeRow, "vec4");
   const row = (u: typeof uLeaf, i: THREE.Node<"int">) => u.element(i) as unknown as Vec4;
@@ -207,11 +214,11 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
   };
 
   const makeMaterial = () => {
-    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: !world?.air, alphaToCoverage: true });
+    const mat = keepAlphaWhole(new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: !world?.air, alphaToCoverage: true }));
     mat.name = "flora-herbs";
     const got = storage(outAttr, "vec4", capacity * TIERS * 2).toReadOnly();
     const vAt = varyingProperty("vec3", "vHerbAt"), vNormal = varyingProperty("vec3", "vHerbNormal"), vTint = varyingProperty("vec3", "vHerbTint");
-    // (shade, own number, sky seen, how much of a too thin stem is there; 1 to 2, how waxy the part is; 3 to 4, how dead) (this distance's pixels from, to; the plant's own number; yellow)
+    // (shade, own number, sky seen, how much of a too thin stem is there; 1 to 2, how waxy the part is; 3 to 4, how dead; 6 to 7, a flat picture of a twig, and how dead that is) (this distance's pixels from, to; the plant's own number; yellow, or less than 0 red)
     const vPart = varyingProperty("vec4", "vHerbPart"), vShare = varyingProperty("vec4", "vHerbShare");
 
     mat.positionNode = Fn(() => {
@@ -223,7 +230,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
 
       // Is this leaf, flower or berry there today?
       const isLeaf = shade.equal(HERB_SHADE.leaf), isHead = shade.equal(HERB_SHADE.flower).or(shade.equal(HERB_SHADE.heart)), isFruit = shade.equal(HERB_SHADE.fruit);
-      const there = select(isLeaf, year.y, select(isHead, year.z, select(isFruit, year.w, select(shade.equal(HERB_SHADE.seed), tell.x, float(1))))).mul(1.02).greaterThan(part.y.mul(0.98).add(0.02));
+      const there = select(isLeaf, year.y, select(isHead, year.z, select(isFruit, year.w, select(shade.equal(HERB_SHADE.seed), abs(tell.x), float(1))))).mul(1.02).greaterThan(part.y.mul(0.98).add(0.02));
 
       const away = length(base.sub(camPos)).toConst(), range = tell.z.mul(detail.x), d = changes(size, tell, a1.x).toConst();
       const to1 = smoothstep(d.x.mul(0.88), d.x.mul(1.12), away), to2 = smoothstep(d.y.mul(0.88), d.y.mul(1.12), away), keep = float(1).sub(smoothstep(range.mul(0.82), range, away));
@@ -262,7 +269,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         // (What stands higher than 2 m has larger leaves, and they swing slower.)
         const flap = sin(shared.wind.w.mul(speed.mul(0.55).add(4.5)).mul(min(sqrt(float(2).div(size.y)), float(1))).add(sway.y).add(seed.mul(30))).mul(sway.x).mul(press.mul(2.2)).mul(shelter);
         p.addAssign(n.mul(flap));
-        thin.assign(select(part.w.greaterThan(0.99), part.w.add(2), max(part.w.negate(), float(0)).add(1)));
+        thin.assign(select(part.w.greaterThan(0.99), part.w.add(2), max(part.w.negate(), float(0)).add(1))); // (SPRAY comes out as 6)
       });
       vAt.assign(base.add(p));
       vNormal.assign(n);
@@ -284,14 +291,19 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       // The cut-out's edge, half a pixel wide whatever the distance (a whole one lets the ground through a leaf of small
       // leaflets, and is right for the froth of a flower head); the card spreads it over its samples.
       const share = min(vPart.w, float(1)).toConst();
+      // (A flat picture of a leafy twig that the eye looks along is no twig but a comb of lines: it gives way to those that face it. A shadow asks nothing of the eye.
+      // A host that gathers frames has one sample to a dot and leaves dots out instead, others in each.)
+      const facingEye = select(vPart.w.greaterThan(5).and(shadowPass.lessThan(0.5)), smoothstep(float(0.08), float(0.2), abs(dot(normalize(cross(dpx, dpy)), normalize(camPos.sub(vAt))))), float(1)).toConst(), gathers = shared.pattern.greaterThan(0);
       const photoCut = clamp(photo.a.sub(0.4).div(max(soft.mul(select(isLeaf.or(isWater).or(isWool), float(0.5), float(1.1))), float(0.08))).add(0.5), float(0), float(1)).toConst();
       // Area-preserving stochastic coverage for sub-pixel bands/spines under temporal accumulation:
       // discard (1 - share) of pixels and keep surviving pixels at full cover so alphaToCoverage never double-attenuates;
       // without temporal accumulation (`shared.pattern == 0`), keep smooth MSAA alphaToCoverage (`cover = share`).
-      const thinStoch = shared.pattern.greaterThan(0).and(shadowPass.lessThan(0.5)).and(isStem.or(isSpine)).and(share.lessThan(0.995)).toConst();
-      const cover = select(isStem, select(thinStoch, float(1), share), photoCut.mul(select(isSpine.and(thinStoch.not()), share, float(1)))).toConst();
+      const thinStoch = gathers.and(shadowPass.lessThan(0.5)).and(isStem.or(isSpine)).and(share.lessThan(0.995)).toConst();
+      const cover = select(isStem, select(thinStoch, float(1), share), photoCut.mul(select(isSpine.and(thinStoch.not()), share, float(1)))).mul(select(gathers, float(1), facingEye)).toConst();
+      Discard(gathers.and(fract(pixel.mul(1.618).add(0.37)).greaterThanEqual(facingEye)));
       Discard(pixel.lessThan(vShare.x).or(pixel.greaterThanEqual(vShare.y)));
-      Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), float(0.45), float(0.01))));
+      // (A stem too thin for the shadow's dots darkens as many of them as it is wide: left out, a brush of fine rods would cast none.)
+      Discard(cover.lessThan(select(shadowPass.greaterThan(0.5), select(isStem, min(fract(pixel.mul(1.618).add(0.37)), float(0.45)), float(0.45)), float(0.01))));
       const stemHash = fract(screenCoordinate.x.mul(0.754877666).add(screenCoordinate.y.mul(0.569840291)).add(shared.pattern).add(vPart.y.mul(17.31)).add(vShare.z.mul(31.73)));
       Discard(thinStoch.and(stemHash.greaterThanEqual(share)));
       const out = vec3(0, 0, 0).toVar();
@@ -302,23 +314,26 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         const across = cross(dpy, face), along = cross(face, dpx), tu = across.mul(dux.x).add(along.mul(duy.x)), tv = across.mul(dux.y).add(along.mul(duy.y)), big = max(max(dot(tu, tu), dot(tv, tv)), float(1e-20)), rib = bumps.xy.sub(0.5).mul(1.5);
         const n = normalize(face.add(tu.mul(rib.x).add(tv.mul(rib.y)).div(sqrt(big)))).toConst();
 
-        const own = vPart.y, plant = vShare.z, yellow = vShare.w;
-        const waxy = select(vPart.w.greaterThan(2.5), float(0), clamp(vPart.w.sub(1), float(0), float(1))).toConst(), dead = clamp(vPart.w.sub(3), float(0), float(1)).toConst();
-        const raw = photo.rgb.mul(vTint).toVar();
+        const own = vPart.y, plant = vShare.z, yellow = abs(vShare.w), red = vShare.w.lessThan(0);
+        const waxy = select(vPart.w.greaterThan(2.5), float(0), clamp(vPart.w.sub(1), float(0), float(1))).toConst(), dead = clamp(select(vPart.w.greaterThan(5), vPart.w.sub(6), vPart.w.sub(3)), float(0), float(1)).toConst();
+        const twoToned = vTint.x.lessThan(0).toConst(), petal = max(photo.b.sub(max(photo.r, photo.g)), float(0)).toConst();
+        // (Of two colours: no two plants of one quite the same, some bluer and some redder.)
+        const raw = select(twoToned, photo.rgb.sub(vec3(0, 0, petal)).add(petal.mul(vTint.abs()).mul(mix(vec3(0.84, 0.97, 1.04), vec3(1.18, 0.95, 0.96), plant))), photo.rgb.mul(vTint)).toVar();
         // No two leaves the same: lighter and yellower, or darker and bluer; and no two plants.
         const shift = own.sub(0.5).mul(0.9).add(plant.sub(0.5).mul(0.5)).toConst(), vary = select(isFlower, float(0.25), float(1));
-        raw.mulAssign(mix(vec3(1, 1, 1), select(shift.greaterThan(0), vec3(1.32, 1.18, 0.86), vec3(0.72, 0.82, 0.98)), clamp(abs(shift).mul(1.5).mul(vary), float(0), float(1))));
+        raw.mulAssign(select(twoToned.and(isFlower), mix(vec3(...PETAL_AGE.old), vec3(1, 1, 1), smoothstep(float(0), float(PETAL_AGE.faded), own)), mix(vec3(1, 1, 1), select(shift.greaterThan(0), vec3(1.32, 1.18, 0.86), vec3(0.72, 0.82, 0.98)), clamp(abs(shift).mul(1.5).mul(vary), float(0), float(1)))));
         const light = dot(raw, vec3(0.2126, 0.7152, 0.0722));
-        raw.assign(mix(raw, light.mul(select(own.greaterThan(0.55), vec3(1.75, 1.05, 0.24), vec3(1.5, 0.86, 0.34))), clamp(yellow.mul(1.5).sub(own.mul(0.5)), float(0), float(0.92)).mul(select(isLeaf.or(isStem).or(isWater), float(1), float(0.5)))));
-        raw.assign(select(under.and(isLeaf), mix(raw, light.mul(vec3(1.05, 1.25, 0.82)), float(0.4).mul(float(1).sub(dead))), raw));
+        raw.assign(mix(raw, light.mul(select(own.greaterThan(0.55), select(red, vec3(...REDS[0]), vec3(1.75, 1.05, 0.24)), select(red, vec3(...REDS[1]), vec3(1.5, 0.86, 0.34)))), clamp(yellow.mul(1.5).sub(own.mul(0.5)), float(0), float(0.92)).mul(select(isStem.and(red), float(0.25), select(isLeaf.or(isStem).or(isWater), float(1), float(0.5))))));
+        raw.assign(select(under.and(isLeaf), mix(raw, light.mul(vec3(1.05, 1.25, 0.82)), float(0.4).mul(float(1).sub(dead)).mul(select(red, float(1).sub(yellow.mul(0.8)), float(1)))), raw));
         raw.assign(mix(raw, vec3(0.86, 0.9, 0.96), clamp(smoothstep(float(0.3), float(0.85), n.y).mul(shared.wetSnow.y), float(0), float(0.9))));
         const wet = clamp(shared.wetSnow.x, float(0), float(1)), albedo = raw.mul(float(1).sub(wet.mul(0.18))).toConst();
 
         const xz = vec2(vAt.x, vAt.z), open = vPart.z.mul(mix(float(0.55), float(1), bumps.z)).toConst();
         const sunHere = (world?.sun ? world.sun(xz) : float(1)).mul(world?.sun3d ? world.sun3d(vAt, face) : float(1)).toConst(), sky = world?.sky ? world.sky(xz) : float(1), leafTint = world?.tint ? world.tint(xz) : vec3(1, 1, 1);
         const wrap = select(isFlower, float(0.85), select(isStem.or(isLeaf).or(isWater), float(0.25), float(0.6))), facing = dot(n, shared.sun).toConst(), direct = clamp(facing.add(wrap).div(wrap.add(1)), float(0), float(1)).mul(mix(float(0.42), float(1), smoothstep(float(0.05), float(0.62), open)));
+        // (A petal in the shade is lit by its neighbours as well, or the sky alone turns every pink one violet.)
         // (An upright leaf sees half the sky, and through it comes some of what falls on its other side, yellower.)
-        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.8, 0.8, 0.76), select(isStem, select(isSkin, vec3(0.74, 0.7, 0.54), vec3(0.42, 0.42, 0.42)), select(isDry, vec3(0.72, 0.67, 0.46), vec3(0.72, 0.68, 0.6))))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
+        const skyFill = shared.shadeTint.mul(select(isLeaf, vec3(0.7, 0.72, 0.42), select(isFlower, vec3(0.92, 0.82, 0.64), select(isStem, select(isSkin, vec3(0.74, 0.7, 0.54), vec3(0.42, 0.42, 0.42)), select(isDry, vec3(0.72, 0.67, 0.46), vec3(0.72, 0.68, 0.6))))).add(max(n.y, float(0)).mul(vec3(0.5, 0.5, 0.42)))).mul(sky), dim = pow(vec3(open, open, open), max(vec3(0.3, 0.3, 0.3), vec3(1, 1, 1).sub(albedo.mul(0.6)))).toConst();
         const lit = albedo.mul(leafTint).mul(mix(skyFill, shared.sunTint, clamp(direct.mul(0.9).add(0.08).mul(sunHere), float(0), float(1)))).mul(dim).toVar();
         // Bare dry ground is pale: what stands on it is lit from below as well.
         const ground = select(isDry, max(shared.sun.y, float(0)).mul(float(0.5).sub(n.y.mul(0.5))), float(0)).mul(world?.sun ? world.sun(xz) : float(1));
@@ -369,6 +384,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
       tint(leafRow[i], sp.foliageColor, model.foliageColor, sp.habit === "lily" ? 0 : post ? 0.012 : Math.max(0.12, wind.drag) * (1 - 0.8 * sp.stiffness));
       tint(stemRow[i], sp.baseColor, model.baseColor, habits.indexOf(sp.habit) * HERB_VARIANTS);
       tint(headRow[i], sp.accentColor, model.accentColor, FLORA_ARCHETYPES.indexOf(post ? "deadwood" : sp.archetype));
+      if (TWO_TONED.has(sp.habit)) headRow[i].x *= -1;
       sizeRow[i].set(model.radius, model.height, 9 * near, 30 * near);
     });
     for (const u of [uLeaf, uStem, uHead, uSize]) u.needsUpdate = true;
@@ -409,7 +425,7 @@ export function createHerbLayer(shared: HerbShared, habits: readonly FloraHabit[
         if (!sp.habit) return;
         const y = evalHerbYear(sp, day), on = visible[sp.archetype];
         yearRow[i].set(y.scale, y.leaf, sp.accentShare > 0 ? y.bloom : 0, y.fruit);
-        tellRow[i].set(y.autumn, on ? 1 : 0, sp.maxRange, sp.habit && WOODY_HABITS.has(sp.habit) ? 4.5 : 2.5);
+        tellRow[i].set(FOREST_RED.has(sp.habit) ? -y.autumn : y.autumn, on ? 1 : 0, sp.maxRange, sp.habit && WOODY_HABITS.has(sp.habit) ? 4.5 : 2.5);
         any ||= on;
       });
       uYear.needsUpdate = true; uTell.needsUpdate = true;

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>webgpu-clouds — playground</title>
+    <style>
+      :root { color-scheme: dark; --ink: #f4f1e6; --soft: #c5cabb; --bar: rgba(12, 18, 24, 0.72); --line: rgba(244, 241, 230, 0.16); --hi: #ffd98a; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #101720; color: var(--ink); font: 13px/1.35 ui-sans-serif, system-ui, sans-serif; }
+      canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+      canvas:active { cursor: grabbing; }
+      .bar {
+        position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 1120px; margin: 0 auto;
+        padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line);
+        background: var(--bar); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+        display: grid; gap: 8px;
+      }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+      .weathers { display: flex; flex-wrap: wrap; gap: 4px; }
+      button, select {
+        font: inherit; color: var(--ink); background: rgba(244, 241, 230, 0.08);
+        border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; cursor: pointer;
+      }
+      button:hover, select:hover { background: rgba(244, 241, 230, 0.16); }
+      button[aria-pressed="true"] { background: var(--ink); color: #101720; border-color: var(--ink); font-weight: 600; }
+      label { display: inline-flex; align-items: center; gap: 6px; color: var(--soft); }
+      input[type="range"] { width: 110px; accent-color: var(--hi); }
+      .readout { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--soft); white-space: nowrap; }
+      .readout b { color: var(--ink); font-weight: 600; }
+      .fallback {
+        position: fixed; inset: 0; display: grid; place-items: center; text-align: center;
+        padding: 24px; background: #101720; color: var(--ink);
+      }
+      .fallback p { max-width: 48ch; color: var(--soft); }
+      .still .bar { display: none; }
+      @media (max-width: 680px) {
+        .bar { left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; }
+        input[type="range"] { width: 84px; }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <div class="bar" role="region" aria-label="Sky controls">
+      <div class="row">
+        <div class="weathers" id="weathers" role="group" aria-label="Weather presets"></div>
+        <button id="copy" type="button">Copy code</button>
+        <span class="readout" id="readout">loading…</span>
+      </div>
+      <div class="row">
+        <label>Hour <input id="hour" type="range" min="0" max="24" step="0.1" /><span id="hourOut">17:30</span></label>
+        <label>Wind <input id="windSpeed" type="range" min="0" max="30" step="1" /><span id="windOut">14 m/s</span></label>
+        <label>Dir <input id="windDir" type="range" min="0" max="360" step="5" /></label>
+        <label>Quality
+          <select id="quality">
+            <option value="auto">auto</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="ultra">ultra</option>
+          </select>
+        </label>
+        <label>Eye
+          <select id="eye">
+            <option value="14">14 m</option>
+            <option value="120">120 m</option>
+            <option value="2500">2500 m</option>
+            <option value="6000">6000 m</option>
+          </select>
+        </label>
+        <label>Vis
+          <select id="vis">
+            <option value="0">air default</option>
+            <option value="6000">6 km</option>
+            <option value="15000">15 km</option>
+            <option value="40000">40 km</option>
+            <option value="90000">90 km</option>
+          </select>
+        </label>
+        <button id="shafts" type="button" aria-pressed="true">Shafts</button>
+      </div>
+    </div>
+    <script type="module" src="./play.ts"></script>
+  </body>
+</html>

@@ -7,6 +7,7 @@
 // tests and GPU vertex shaders.
 
 import * as THREE from "three/webgpu";
+import { RAILE_BH } from "./geometry.ts";
 import { hash01 } from "./variants.ts";
 
 /** One host-supplied surface root: 2 to 4 points from trunk foot to tip in world metres. */
@@ -28,8 +29,7 @@ export const ROOT_STRIDE = 18;
 /** 4 vec4s (16 floats) per tapered-capsule root segment on GPU. */
 export const ROOT_SEG_FLOATS = 16;
 
-/** Raile (1982, USDA FS NC-224 eq. 2) breast height (4.5 ft in metres) and offset constant. */
-export const RAILE_BH = 1.3716;
+/** Raile (1982, USDA FS NC-224 eq. 2) offset constant (breast height `RAILE_BH` lives in geometry.ts so workers stay Three-free). */
 export const RAILE_FOOT = 0.3048;
 
 /** Subtle circumferential fluting amplitude inside the Raile envelope (keeps total sagitta + chord + flute <= 5 mm). */
@@ -38,7 +38,7 @@ export const STUMP_FLUTE_SPAN_INSET = 0.0014;
 
 // (Side subdivisions round the trunk foot when `stump` is active: held with the wood it shapes, geometry.ts, which a
 // worker builds without three.)
-export { STUMP_FOOT_SIDES } from "./geometry.ts";
+export { RAILE_BH, STUMP_FOOT_SIDES } from "./geometry.ts";
 
 /** Cross-section angular span of a host-root capsule segment: -35 deg to +215 deg (16 steps = 15.625 deg). */
 export const ROOT_SEG_ANGLE_STEPS = 20;

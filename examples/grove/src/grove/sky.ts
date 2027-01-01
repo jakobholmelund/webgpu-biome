@@ -2,12 +2,15 @@
 // (webgpu-biome's volumetricSky), given as a colour for any direction, so that the pond has them too.
 
 import * as THREE from "three/webgpu";
-import { abs, agxToneMapping, clamp, dot, exp, float, max, mix, normalize, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
-import { ATMOS_CONSTANTS, SKY_HDR_GAIN, computeBeerShadowBasis, createEndlessVolumetricSky, sampleSkyViewLutTsl } from "webgpu-biome";
+import { abs, clamp, dot, float, max, mix, normalize, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
+import { SKY_HDR_GAIN, createEndlessVolumetricSky, sampleSkyViewLutTsl } from "webgpu-biome";
 import type { lightAtHour } from "./hours.ts";
 
 type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
+
+/** Meadow, wood and bare rock from far above, all together. */
+export const GREEN_LAND = [0.09, 0.1, 0.07] as const;
 
 /** Read at every update. */
 export interface GroveDay {
@@ -15,6 +18,8 @@ export interface GroveDay {
   cover: number;
   /** Which day's clouds. */
   seed: number;
+  /** The colour of the land far about (linear): the clouds' undersides have some of it. */
+  land: readonly [number, number, number];
   /** The hour, by the clock (hours.ts). */
   clock: number;
   /** The day of the year. */
@@ -26,12 +31,12 @@ export interface GroveDay {
 type HourLight = ReturnType<typeof lightAtHour>;
 
 export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, day: GroveDay, wind: THREE.Vector3, first: HourLight) {
-  const sky = createEndlessVolumetricSky({ qualitySteps: 64, tidy: 1 });
+  const sky = createEndlessVolumetricSky({ qualitySteps: 64, clouds: "domes" });
   let pictureHeight: number | undefined, steps = 64;
-  const update = (seconds: number, light: HourLight) => sky.update(renderer, camera, {
+  const update = (seconds: number, light: HourLight, depth?: THREE.Texture) => sky.update(renderer, camera, {
     // (It stays where it is while a walker goes about: a hundred metres are nothing to a cloud.)
     timeS: seconds + day.later, camWorldX: 0, camWorldY: 2, camWorldZ: 0, sunDir: light.skySun, preset: light.preset, formationId: "fair-cumulus",
-    pictureHeight, steps, coverage: day.cover, valleyMist: 0, windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed,
+    pictureHeight, steps, depth, coverage: day.cover, valleyMist: 0, sunOnClouds: THREE.MathUtils.smoothstep(light.degrees, -4.5, 0.5), windAngleDeg: THREE.MathUtils.radToDeg(Math.atan2(-wind.y, -wind.x)), seed: day.seed, land: day.land,
   });
   update(0, first);
 
@@ -39,7 +44,6 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
   const seen = texture(sky.getReflectionState().hdrTex), open = texture(sky.skyViewTex);
   const ahead = uniform(new THREE.Vector3()), right = uniform(new THREE.Vector3()), up = uniform(new THREE.Vector3()), lens = uniform(new THREE.Vector2(1, 1));
   const exposure = uniform(first.sky), toward = uniform(new THREE.Vector3()), disc = uniform(new THREE.Vector3()), hue = uniform(first.hue), fade = uniform(0);
-  const shadow = texture(sky.beerShadowTex), across = uniform(new THREE.Vector4()), along = uniform(new THREE.Vector4());
   const follow = (light: HourLight) => {
     const s = sky.getReflectionState();
     seen.value = s.hdrTex;
@@ -51,18 +55,12 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
     hue.value = light.hue;
     toward.value.set(...light.toward);
     disc.value.set(...light.sun).multiplyScalar(9);
-    const basis = computeBeerShadowBasis(light.skySun);
-    across.value.set(...basis.right, 0.5 / basis.halfExtent);
-    along.value.set(...basis.up, 0.5 / basis.halfExtentV);
   };
   follow(first);
 
   /** How much of the sun comes through the clouds to a place. */
-  const transmission = (xz: Vec2): THREE.Node<"float"> => {
-    const at = vec3(xz.x, -ATMOS_CONSTANTS.CLOUD_MID_M, xz.y);
-    const uv = vec2(dot(at, across.xyz).mul(across.w).add(0.5), dot(at, along.xyz).mul(along.w).add(0.5));
-    return mix(float(0.1), float(1), exp(shadow.sample(uv).level(float(0)).z.mul(-0.6)));
-  };
+  // (A cloud that takes the sun gives back some of it, white and from all over: its shade on a meadow is no dusk.)
+  const transmission = (xz: Vec2): THREE.Node<"float"> => mix(float(0.2), float(1), sky.transmission(vec3(xz.x, 0, xz.y) as unknown as Vec3));
   return {
     /** The sky's colour in a direction, ready for the scene: its clouds where the walker's eye sees them, open sky past that. */
     color(d: Vec3): Vec3 {
@@ -72,7 +70,8 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
       const col = mix(sampleSkyViewLutTsl(open, vec3(d.x, max(d.y, 0.004), d.z)), seen.sample(clamp(uv, 0, 1)).level(float(0)).rgb.mul(SKY_HDR_GAIN), inside);
       // (The sun itself, brighter than the picture holds: what glows between leaves.)
       const face = smoothstep(0.99992, 0.99997, dot(d, toward)).mul(smoothstep(0.5, 0.95, transmission(vec2(0, 0))));
-      const seenAs = agxToneMapping(col, exposure) as unknown as Vec3;
+      // (Only its brightness: the film curve comes once, over the whole picture, in finish.ts. A second one here made every blue a milk.)
+      const seenAs = col.mul(exposure) as unknown as Vec3;
       // A low sun's sky: gold about the sun, rose across from it, and blue overhead.
       const side = dot(normalize(vec2(d.x, d.z).add(1e-4)), normalize(vec2(toward.x, toward.z))).mul(0.5).add(0.5);
       const rim = mix(vec3(1.2, 0.86, 1.22), vec3(1.66, 0.87, 0.36), smoothstep(0.4, 1, side)), top = vec3(0.42, 0.93, 1.95);
@@ -85,7 +84,8 @@ export function createGroveSky(renderer: THREE.WebGPURenderer, camera: THREE.Per
     mirrored(on: boolean) { fade.value = on ? 0.45 : 0; },
     /** How high its picture is to be (dots), and in how many steps a ray goes through the clouds. */
     use(high: number, stepsAlong: number) { pictureHeight = high; steps = stepsAlong; },
-    update(seconds: number, light: HourLight) { update(seconds, light); follow(light); },
+    /** depth: the scene's, as it was last drawn. */
+    update(seconds: number, light: HourLight, depth?: THREE.Texture) { update(seconds, light, depth); follow(light); },
     dispose() { sky.dispose(); },
   };
 }

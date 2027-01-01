@@ -10,7 +10,7 @@
 // Or grounds of your own, made by a `GroundMaker`: `layGrounds([meadow, path, scree])`, as many as you like.
 
 import * as THREE from "three/webgpu";
-import { dFdx, dFdy, dot, float, floor, fract, int, max, mix, normalize, pow, select, sin, smoothstep, sqrt, texture, vec2, vec3 } from "three/tsl";
+import { dFdx, dFdy, dot, float, floor, fract, int, max, mix, normalize, pow, select, sin, smoothstep, sqrt, texture, vec2, vec3, vec4 } from "three/tsl";
 import { freedOnceUploaded } from "./floor-scans.ts";
 import { type GroundScan, type PackedGround, packLayer } from "./ground-maker/finish.ts";
 
@@ -81,6 +81,8 @@ export interface GroundScans {
   normal: THREE.DataArrayTexture;
   /** For a fragment shader. Call it once in a material: it is ten to a dozen looks at the textures. */
   lay(o: GroundLay): GroundThere;
+  /** One look at a layer: its colour (linear), and how high it lies (a). For what stands in the ground and has some of it on. For a fragment shader. */
+  colorOf(layer: Float, xz: Vec2): Vec4;
   /** One look at how high a layer lies (0..1): for a shadow it throws, or a wheel's track. */
   heightOf(layer: Float, xz: Vec2): Float;
   dispose(): void;
@@ -167,6 +169,10 @@ function layersOf(data: Uint8Array[], size: number, wide: readonly number[]): Gr
   };
   return {
     albedo, normal, lay,
+    colorOf: (layer, xz) => {
+      const s = scaleOf(layer).toVar(), seen = (texture(albedo, xz.mul(s)).depth(int(layer)).grad(dFdx(xz).mul(s), dFdy(xz).mul(s)) as unknown as Vec4).toVar();
+      return vec4(pow(max(seen.rgb, vec3(0.002)), vec3(2.2)), up1(seen.a));
+    },
     heightOf: (layer, xz) => up1(texture(albedo, xz.mul(scaleOf(layer))).depth(int(layer)).level(float(0)).a),
     dispose() { albedo.dispose(); normal.dispose(); },
   };

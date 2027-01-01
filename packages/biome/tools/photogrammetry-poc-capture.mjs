@@ -41,6 +41,8 @@ async function startVite() {
     resolve: {
       dedupe: ["three"],
       alias: [
+        { find: /^webgpu-clouds$/, replacement: resolve(ROOT, "packages/clouds/src/index.ts") },
+        { find: /^webgpu-clouds\/shaders$/, replacement: resolve(ROOT, "packages/clouds/src/shaders.ts") },
         { find: /^webgpu-stage$/, replacement: resolve(ROOT, "packages/stage/src/index.ts") },
         { find: /^webgpu-trees$/, replacement: resolve(ROOT, "packages/trees/src/index.ts") },
         { find: /^webgpu-grass$/, replacement: resolve(ROOT, "packages/grass/src/index.ts") },

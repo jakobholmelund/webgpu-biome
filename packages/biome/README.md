@@ -12,7 +12,7 @@ Whole landscapes for [three.js](https://threejs.org) on WebGPU. One call lays ou
 pnpm add webgpu-biome three@^0.187.0
 ```
 
-The four libraries above come with it, and so do `webgpu-stage` and `webgpu-clusters`. Add one yourself when you import from it.
+The four libraries above come with it, and so do `webgpu-stage`, `webgpu-clouds` and `webgpu-clusters`. Add one yourself when you import from it.
 
 **With Vite, put this in `vite.config.js`.** It leaves the libraries out of the dev server's pre-bundling, so that each finds the pictures and workers beside it, and names three.js, so that it is loaded once only. Without it, trees lose their bark and the ground maker stops with an error:
 
@@ -22,7 +22,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   optimizeDeps: {
     include: ["three/webgpu", "three/tsl"],
-    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clusters"],
+    exclude: ["webgpu-biome", "webgpu-trees", "webgpu-grass", "webgpu-flora", "webgpu-rocks", "webgpu-stage", "webgpu-clouds", "webgpu-clusters"],
   },
 });
 ```
@@ -173,7 +173,7 @@ const all: Uint8Array = parsley.together(); // all of its levels in one file, by
 This runs in a browser.
 
 - **Trees**: `exportTreeGlb` of `webgpu-trees`, four levels, for 55 of its 59 kinds: all but the four palms. The studio has 53 of them on its shelf. [Its notes](https://github.com/jakobholmelund/webgpu-biome/blob/main/packages/trees/docs/EXPORT.md) say what is in a file and how to make a wind from it; plants keep to the same rules.
-- **Plants**: `plantGlb`, three levels, for 61 of the 83 kinds (`PLAIN_FLORA_SPECIES` in `webgpu-flora`). The other 22, such as heather, bluebell, the mushrooms, moss and ivy, are drawn in another way, and `plantGlb` says so.
+- **Plants**: `plantGlb`, three levels, for 72 of the 83 kinds (`PLAIN_FLORA_SPECIES` in `webgpu-flora`). The other 11, such as the mushrooms, moss and ivy, are drawn in another way, and `plantGlb` says so.
 - **Rocks and dead wood**: `rockGlb`, four levels. The grain, moss and lichen that the library adds as it draws are baked into the rock's pictures, and the file says where the rock came from.
 - **Grounds**: `groundGlb`, or its pictures alone: see above.
 

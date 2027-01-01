@@ -12,7 +12,7 @@ export const GROVE_PLACE: Place = {
   opens: { clock: OPENS, date: SUMMER },
   day: [FIRST, LAST],
   year: [YEAR_FIRST, YEAR_LAST],
-  clouds: { cover: 0.64, seed: 83 },
+  clouds: { cover: 0.64, seed: 131 },
   wind: WIND,
   views: [[2, 42, -14, 28, -3], [36, 34, 24, 20, 3], [33, 90, 14, 50, 1], [-34, 27, -20, 0, 2], [50, -44, 20, -10, -6], [20, 30, 4, 8, 1]],
   heightAt,

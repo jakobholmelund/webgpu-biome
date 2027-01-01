@@ -24,7 +24,7 @@
       <div class="name">
         <h1>Biome Graphics</h1>
         <p>Trees, plants, rocks, ground, water and sky for three.js on WebGPU. Walk through them here, or take them home as files.</p>
-        <nav aria-label="Start here"><a class="button main" href="./grove.html">Walk in the grove</a><a class="button" href="./studio.html">Open the studio</a></nav>
+        <nav aria-label="Start here"><a class="button main" href="./grove.html">Walk in the grove</a><a class="button" href="./grove.html?seed=7">Make a place</a><a class="button" href="./studio.html">Open the studio</a></nav>
         <p id="need" role="status" hidden></p>
       </div>
     </header>
@@ -40,10 +40,69 @@
         </div>
       </section>
 
+      <section aria-labelledby="make" class="side">
+        <div>
+          <h2 id="make">Make your own place</h2>
+          <p>Any number deals a valley of its own: mountain spruces, beech woods, high larches, heather pine or wet alders, from clear summer morning to rolling storms, light shafts and starry moonlit night.</p>
+          <p>Walk through it live, copy the address to share the exact same place, or take its recipe home as a file.</p>
+          <div class="make-cta">
+            <a class="button main" id="makeGo" href="./grove.html?seed=7">Walk in this place</a>
+            <button class="button" id="makeRoll" type="button">Deal another</button>
+          </div>
+        </div>
+        <form class="place-maker" id="placeMaker" aria-label="Choose a place to make">
+          <label><span>Number</span><input id="makeSeed" type="number" min="0" max="999999" step="1" value="7" /></label>
+          <label><span>Woods</span>
+            <select id="makeWoods">
+              <option value="mountain">Mountain (spruce, pine, birch)</option>
+              <option value="beech">Beech wood</option>
+              <option value="larch">High larch</option>
+              <option value="heath">Pine &amp; heather</option>
+              <option value="wet">Alder &amp; willow</option>
+            </select>
+          </label>
+          <label><span>Layout</span>
+            <select id="makeLayout">
+              <option value="">By number</option>
+              <option value="across">Across a lake</option>
+              <option value="shore">Along the shore</option>
+              <option value="high">High above the lake</option>
+              <option value="tarn">Tarn in the wood</option>
+              <option value="stream">Slow stream</option>
+              <option value="edge">Meadow edge</option>
+            </select>
+          </label>
+          <label><span>Weather</span>
+            <select id="makeWeather">
+              <option value="">Fair (default)</option>
+              <option value="clear">Clear</option>
+              <option value="fair">Fair cumulus</option>
+              <option value="broken">Broken rolls</option>
+              <option value="overcast">Overcast</option>
+              <option value="rain">Rain</option>
+              <option value="flocks">High flocks</option>
+              <option value="veiled">Veiled halo</option>
+              <option value="towers">Towers</option>
+              <option value="storm">Thunderstorm</option>
+            </select>
+          </label>
+          <label><span>Light</span>
+            <select id="makeTime">
+              <option value="">Opening hour</option>
+              <option value="6.2">Dawn</option>
+              <option value="13">Midday</option>
+              <option value="20.1">Sunset</option>
+              <option value="23.5">Starry night</option>
+            </select>
+          </label>
+          <label class="place-check"><input id="makeShafts" type="checkbox" /><span>Light shafts through clouds</span></label>
+        </form>
+      </section>
+
       <section aria-labelledby="things" class="side">
         <div>
           <h2 id="things">Take home a tree, a plant or a rock</h2>
-          <p>The studio has 53 kinds of tree, 61 plants and 41 rocks and pieces of dead wood. Trees and plants grow anew each time you ask, to the size, the shape and the day of the year you choose.</p>
+          <p>The studio has 53 kinds of tree, 72 plants and 41 rocks and pieces of dead wood. Trees and plants grow anew each time you ask, to the size, the shape and the day of the year you choose.</p>
           <p>What stands there is the file itself: a <code>.glb</code> with its pictures, for Blender, a game engine or your own page. Trees and plants also carry the numbers a wind shader needs. Take one level of detail or all of them.</p>
           <p class="all"><a href="./trees.html">All trees</a><a href="./flora.html">All plants</a><a href="./rocks.html">All rocks</a></p>
           <a class="button" href="./studio.html">Open the studio</a>
@@ -64,7 +123,7 @@
       <section aria-labelledby="use" class="side">
         <div>
           <h2 id="use">Grow it in your own page</h2>
-          <p>Each part is a package of its own, <a href="./trees.html"><code>webgpu-trees</code></a>, <a href="./flora.html"><code>webgpu-flora</code></a>, <a href="./rocks.html"><code>webgpu-rocks</code></a> and <a href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/grass"><code>webgpu-grass</code></a>, and <code>webgpu-biome</code> puts them together in one land with its soil, water, weather and seasons.</p>
+          <p>Each part is a package of its own, <a href="./clouds.html"><code>webgpu-clouds</code></a>, <a href="./trees.html"><code>webgpu-trees</code></a>, <a href="./flora.html"><code>webgpu-flora</code></a>, <a href="./rocks.html"><code>webgpu-rocks</code></a> and <a href="https://github.com/jakobholmelund/webgpu-biome/tree/main/packages/grass"><code>webgpu-grass</code></a>, and <code>webgpu-biome</code> puts them together in one land with its soil, water, weather and seasons.</p>
           <p class="all"><a href="https://www.npmjs.com/package/webgpu-biome">webgpu-biome on npm</a></p>
           <p>To start from a place that is already there, take the <a href="./grove.html">grove</a> as a folder: unpack it, run <code>pnpm install</code> and <code>pnpm dev</code>, and put your own things in it.</p>
           <a class="button" href="./grove-starter.zip" download>Download the grove, <!-- starter size --></a>

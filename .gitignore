@@ -10,3 +10,5 @@ acceptance-out/
 antigravity-trees/
 # An example installed where it stands makes one of these.
 examples/*/pnpm-lock.yaml
+# Pictures and numbers of the clouds measured (packages/clouds/tools/yardstick.mjs).
+.yardstick/

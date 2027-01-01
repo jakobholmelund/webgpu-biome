@@ -13,6 +13,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { REVERSED_DEPTH, initWebGpuRenderer, noiseTexture, pipelinesOf } from "webgpu-stage";
 import { type GroundScan, type GroundTextures, groundTextures, layGrounds, seeGround } from "../../src/index.ts";
+import { answered, workDone } from "../answered.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -23,8 +24,8 @@ export const SHOWN = ["lit", "color", "normal", "roughness", "occlusion", "trian
 export type Shown = (typeof SHOWN)[number];
 
 export interface StudioView {
-  /** Puts what a `.glb` holds on the table. `anew`: it is another thing, to be looked at from where one first does. */
-  show(file: Uint8Array, anew: boolean): Promise<void>;
+  /** Puts what a `.glb` holds on the table. `anew`: it is another thing, to be looked at from where one first does; "changed": the same thing with another outline, and one goes on looking from where one is. */
+  show(file: Uint8Array, anew: boolean | "changed"): Promise<void>;
   /** What it stands on, or still water. `beyond`: what lies round that, past a tree's own shade. */
   ground(scan: GroundScan | "water", beyond?: GroundScan): void;
   /** The sun: how high it stands and where from (degrees). */
@@ -36,8 +37,11 @@ export interface StudioView {
   person(on: boolean): void;
   /** Resolves when what was asked for is on the screen, `smooth`: with every edge and shadow at its smoothest. */
   drawn(smooth?: boolean): Promise<void>;
-  /** How large it is (m). */
+  /** How large it is (m), and where its middle is. */
   size(): THREE.Vector3;
+  middle(): THREE.Vector3;
+  /** A square picture of it, with every edge and shadow smooth: from `seen`, or as one sees it now. The table is as it was after. */
+  photo(side: number, seen?: { eye: THREE.Vector3; to: THREE.Vector3 }): Promise<Uint8ClampedArray<ArrayBuffer>>;
   /** Alone, on a plain dark sheet that shows its shade: for a card. */
   bare(on: boolean): void;
   camera: THREE.PerspectiveCamera;
@@ -48,6 +52,8 @@ export interface StudioView {
 const SKIES = 32, ACROSS = 8, TILE = 512, SUN = 2048;
 /** So many pictures are added up at most, and so many patches of sky are moved for each. */
 const MOST = 80, MOVED = 8;
+/** And so many for a photograph. */
+const POSED = 40;
 const FOV = 30, SUNLIGHT = 3.4, EXPOSURE = 0.4;
 /** Under things up to this large (m) a ground's relief is followed dot by dot; under larger ones it is laid so that its tile does not show. */
 const NEAR_BY = 1.5;
@@ -326,7 +332,22 @@ export async function createView(canvas: HTMLCanvasElement, lost: () => void): P
   // (A grain finer than a step of the screen, or a soft sky shows bands.)
   (put.material as THREE.MeshBasicNodeMaterial).colorNode = vec4(after.sample(uv()).rgb.add(interleavedGradientNoise(screenCoordinate.xy).sub(0.5).mul(0.0035)), 1);
 
-  let turn = 0, summed = 0, relit = true, waiting: { smooth: boolean; done: () => void }[] = [], last = performance.now();
+  /** Draws the thing as `lens` sees it and adds that to `n` pictures there are, in the first of `kept`. */
+  const addTo = (lens: THREE.PerspectiveCamera, shot: THREE.RenderTarget, kept: THREE.RenderTarget[], n: number, x: number, y: number) => {
+    if (n > 0) lens.setViewOffset(x, y, golden(n, 0) - 0.5, golden(n, 1) - 0.5, x, y); else lens.clearViewOffset();
+    dome.position.copy(lens.position);
+    dome.scale.setScalar(lens.far * 0.5);
+    renderer.setRenderTarget(shot);
+    renderer.render(scene, lens);
+    share.value = 1 / (n + 1);
+    now.value = shot.texture;
+    before.value = kept[0].texture;
+    renderer.setRenderTarget(kept[1]);
+    add.render(renderer);
+    kept.reverse();
+  };
+
+  let turn = 0, summed = 0, relit = true, posing = false, waiting: { smooth: boolean; done: () => void }[] = [], last = performance.now();
   const again = () => { summed = 0; };
   controls.addEventListener("change", again);
   const fit = () => {
@@ -346,7 +367,7 @@ export async function createView(canvas: HTMLCanvasElement, lost: () => void): P
     controls.update();
     const t = performance.now(), pass = Math.min(0.1, (t - last) / 1000);
     last = t;
-    if (!on) return;
+    if (!on || posing) return;
     if (windy > 0) { time.value += pass; summed = 0; }
     if (summed >= MOST) return;
     const pending = (pipelinesOf(renderer)?.pending() ?? 0) > 0;
@@ -355,19 +376,10 @@ export async function createView(canvas: HTMLCanvasElement, lost: () => void): P
     else if (windy > 0) { drawSun(0); turn++; drawSky(turn * MOVED, MOVED, 0); }
     else if (summed > 0) { turn++; drawSun(turn); drawSky(turn * MOVED, MOVED, turn); }
     const { x, y } = renderer.getDrawingBufferSize(place as unknown as THREE.Vector2) as THREE.Vector2;
-    if (summed > 0) camera.setViewOffset(x, y, golden(summed, 0) - 0.5, golden(summed, 1) - 0.5, x, y); else camera.clearViewOffset();
-    dome.position.copy(camera.position);
-    dome.scale.setScalar(camera.far * 0.5);
-    renderer.setRenderTarget(frame);
-    renderer.render(scene, camera);
-    share.value = 1 / (summed + 1);
-    before.value = sums[0].texture;
-    renderer.setRenderTarget(sums[1]);
-    add.render(renderer);
-    after.value = sums[1].texture;
+    addTo(camera, frame, sums, summed, x, y);
+    after.value = sums[0].texture;
     renderer.setRenderTarget(null);
     put.render(renderer);
-    sums.reverse();
     if (pending) return;
     summed++;
     if (windy > 0) summed = MOST;
@@ -435,7 +447,7 @@ export async function createView(canvas: HTMLCanvasElement, lost: () => void): P
       casters.add(shade);
       on = { group, shade, wires, free: () => { scene.remove(group, wires); casters.remove(shade); for (const f of frees) f(); } };
       old?.free();
-      if (anew) {
+      if (anew === true) {
         const card = bareness.value > 0, wide = Math.max(measure.x, measure.z), d = Math.max(measure.y, wide / Math.min(1.25, camera.aspect)) / (2 * Math.tan((FOV * Math.PI) / 360));
         // (A little over the middle of the picture: what one moves lies along its foot.)
         controls.target.set(middle.x, card ? middle.y : measure.y * 0.4, middle.z);
@@ -476,6 +488,36 @@ export async function createView(canvas: HTMLCanvasElement, lost: () => void): P
       again();
     },
     size: () => measure.clone(),
+    middle: () => middle.clone(),
+    async photo(side, seen) {
+      const lens = new THREE.PerspectiveCamera(seen ? FOV : camera.fov, 1, camera.near, camera.far), shot = target(4), kept = [target(0), target(0)];
+      for (const t of [shot, ...kept]) t.setSize(side, side);
+      if (seen) { lens.position.copy(seen.eye); lens.lookAt(seen.to); } else { lens.position.copy(camera.position); lens.quaternion.copy(camera.quaternion); }
+      lens.updateMatrixWorld();
+      const { device } = renderer.backend as unknown as { device: GPUDevice };
+      posing = true;
+      try {
+        // (Not by the screen's own beat: a page behind another has none.)
+        for (let n = 0, thing = on; n < POSED; ) {
+          if (thing !== on) { thing = on; n = 0; }
+          drawSun(n);
+          if (n) drawSky(n * MOVED, MOVED, n); else drawSky(0, SKIES, 0);
+          addTo(lens, shot, kept, n, side, side);
+          const pending = (pipelinesOf(renderer)?.pending() ?? 0) > 0;
+          n = pending ? 0 : n + 1;
+          if (pending) await new Promise((r) => setTimeout(r, 40)); else if (n % 4 === 0) await workDone(device);
+        }
+        const seenThere = (await answered(device, renderer.readRenderTargetPixelsAsync(kept[0], 0, 0, side, side))) as unknown as Uint16Array, out = new Uint8ClampedArray(side * side * 4);
+        for (let i = 0; i < out.length; i++) { const v = i % 4 === 3 ? 1 : THREE.DataUtils.fromHalfFloat(seenThere[i]); out[i] = 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055); }
+        return out;
+      } finally {
+        posing = false;
+        renderer.setRenderTarget(null);
+        for (const t of [shot, ...kept]) t.dispose();
+        relit = true;
+        again();
+      }
+    },
     bare(is) { bareness.value = is ? 1 : 0; if (is) soil.value.set(...CARD); lay(); again(); },
     drawn: (smooth = false) => new Promise((done) => { waiting.push({ smooth, done }); again(); }),
   };

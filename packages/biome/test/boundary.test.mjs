@@ -1,5 +1,5 @@
 // Two-wall package boundary check:
-//   1. `src/` imports only `three` (`three/*`), `webgpu-stage`, `webgpu-clusters`, `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, and itself. `src/take/`, an entry of its own, also `webgpu-rocks/scanned`: a host of biome alone does not get every scanned rock's pictures into its build.
+//   1. `src/` imports only `three` (`three/*`), `webgpu-clouds`, `webgpu-stage`, `webgpu-clusters`, `webgpu-trees`, `webgpu-grass`, `webgpu-rocks`, `webgpu-flora`, and itself. `src/take/`, an entry of its own, also `webgpu-rocks/scanned`: a host of biome alone does not get every scanned rock's pictures into its build.
 //   2. `lab/` imports only `three` (`three/*`), the sister libraries, biome's two entries (`../src/index.ts`, `../src/take/index.ts`), and itself.
 //   3. webgpu-biome's public face offers its own API, and of the libraries only the types that API names.
 
@@ -34,6 +34,8 @@ const sources = (dir) =>
 const isAllowedExternalInSrc = (spec) =>
   spec === "three" ||
   spec.startsWith("three/") ||
+  spec === "webgpu-clouds" ||
+  spec === "webgpu-clouds/shaders" ||
   spec === "webgpu-stage" ||
   spec === "webgpu-clusters" ||
   spec === "webgpu-trees" ||
@@ -83,11 +85,14 @@ test("lab reaches webgpu-biome only through its entries (and the libraries as th
 
 // Biome does not pass the libraries' functions or catalogues on: a host that needs them installs the library,
 // so biome's API changes only when biome changes. It does name the library types its own API uses.
+/** Biome's own until the sky became webgpu-clouds. Whoever took them from biome still can. */
+const MOVED = ["SKY_HDR_GAIN", "computeBeerShadowBasis", "computeSunDirection", "sampleSkyViewLutTsl"];
+
 test("webgpu-biome exports no value of a library", async () => {
   const biome = { ...(await import("../src/index.ts")), ...(await import("../src/take/index.ts")) };
-  for (const pkg of ["webgpu-stage", "webgpu-clusters", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-rocks/scanned", "webgpu-flora"]) {
+  for (const pkg of ["webgpu-clouds", "webgpu-stage", "webgpu-clusters", "webgpu-trees", "webgpu-grass", "webgpu-rocks", "webgpu-rocks/scanned", "webgpu-flora"]) {
     const lib = await import(pkg);
-    const shared = Object.keys(lib).filter((name) => name in biome && biome[name] === lib[name]);
+    const shared = Object.keys(lib).filter((name) => name in biome && biome[name] === lib[name] && !(pkg === "webgpu-clouds" && MOVED.includes(name)));
     assert.deepEqual(shared, [], `webgpu-biome re-exports ${pkg}'s ${shared.join(", ")}`);
   }
 });

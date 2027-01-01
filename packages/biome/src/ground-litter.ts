@@ -4,7 +4,7 @@
 // draws what lies in those the picture shows, each set from its cell's own numbers.
 
 import * as THREE from "three/webgpu";
-import { Fn, If, abs, atomicAdd, atomicStore, cos, cross, dot, float, floor, fract, instanceIndex, max, mix, normalize, positionGeometry, select, sin, smoothstep, step, storage, texture, uint, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, abs, atomicAdd, atomicStore, cos, cross, dot, float, floor, fract, instanceIndex, max, mix, normalGeometry, normalize, positionGeometry, select, sin, smoothstep, step, storage, texture, uint, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -12,10 +12,12 @@ type Vec3 = THREE.Node<"vec3">;
 type Vec4 = THREE.Node<"vec4">;
 
 export interface LitterLies {
-  /** 0 none .. 1 as thick as it gets. */
-  leaves: Float;
-  twigs: Float;
-  cones: Float;
+  /** 0 none .. 1 as thick as it gets. (What `GroundLitterOptions.kinds` leaves out need not be told.) */
+  leaves?: Float;
+  twigs?: Float;
+  cones?: Float;
+  /** Small stones, one to five centimetres. */
+  pebbles?: Float;
   /** How many trees over it have leaves to lose (`environment.falling`). Left out: as `leaves`. */
   over?: Float;
 }
@@ -29,7 +31,13 @@ export interface GroundLitterOptions {
   air?: (color: Vec3, at: Vec3) => Vec3;
   /** How far from the eye leaves are strewn (m): twigs and cones half as far again (12). */
   reach?: number;
+  /** What is strewn: only these are looked for and drawn. (Leaves, twigs and cones: the leaves with those that fall.) */
+  kinds?: readonly LitterKind[];
+  /** Two colours that the pebbles lie between (linear): the rock they broke off. Grey limestone, left out. */
+  rock?: readonly [Rgb, Rgb];
 }
+export type LitterKind = "leaves" | "twigs" | "cones" | "pebbles";
+type Rgb = readonly [number, number, number];
 export interface GroundLitter {
   object: THREE.Group;
   environment: { sun: THREE.Vector3; sunTint: THREE.Vector3; shadeTint: THREE.Vector3; wind: THREE.Vector3 };
@@ -50,6 +58,17 @@ const chance = (cell: Vec2, salt: number): Vec4 => {
   const q = p.add(dot(p, p.wzxy.add(33.33)));
   return fract(q.xxyz.add(q.yzzw).mul(q.zywx)) as unknown as Vec4;
 };
+
+async function leafSheet(): Promise<THREE.Texture> {
+  const answer = await fetch(LEAVES);
+  if (!answer.ok) throw new Error(`${LEAVES}: ${answer.status}`);
+  const sheet = new THREE.Texture(await createImageBitmap(await answer.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" }));
+  sheet.generateMipmaps = true;
+  sheet.minFilter = THREE.LinearMipmapLinearFilter;
+  sheet.anisotropy = 4;
+  sheet.needsUpdate = true;
+  return sheet;
+}
 
 /** A leaf: 2 by 2 quads, x across (-0.5..0.5), y up it (0..1). */
 function leafGeometry(): THREE.BufferGeometry {
@@ -100,6 +119,27 @@ function coneGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+/** A broken stone round the origin (about half as wide as 1 each way), its corners worn: 80 triangles. `uv.y`: how high on it. */
+function pebbleGeometry(): THREE.BufferGeometry {
+  const ball = new THREE.IcosahedronGeometry(0.5, 1), from = ball.getAttribute("position"), position: number[] = [], index: number[] = [], known = new Map<string, number>();
+  // (Flat faces where it broke, each its own way off the middle; the corners between them are worn, not sharp.)
+  const breaks = ([[0.1, 1, 0.15, 0.36], [0.85, 0.35, 0.3, 0.42], [-0.7, 0.4, 0.55, 0.4], [-0.35, 0.3, -0.9, 0.41], [0.6, 0.25, -0.75, 0.4], [0.2, -0.3, 1, 0.43], [-1, -0.2, -0.15, 0.45], [0, -1, 0, 0.4]] as const).map(([x, y, z, off]) => [new THREE.Vector3(x, y, z).normalize(), off] as const), v = new THREE.Vector3();
+  // (Its corners told apart by place only, so that it is shaded softly from one face to the next.)
+  for (let i = 0; i < from.count; i++) {
+    const at = [from.getX(i), from.getY(i), from.getZ(i)], key = at.map((v) => v.toFixed(4)).join();
+    let k = known.get(key);
+    if (k === undefined) { known.set(key, k = position.length / 3); v.set(at[0], at[1], at[2]).normalize(); const far = breaks.reduce((r, [n, off]) => { const c = n.dot(v); return c > 0.05 ? Math.min(r, off / c) : r; }, 0.5); position.push(v.x * far, v.y * far, v.z * far); }
+    index.push(k);
+  }
+  ball.dispose();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(position.flatMap((_, i) => (i % 3 ? [] : [Math.atan2(position[i + 2], position[i]) / (2 * Math.PI) + 0.5, position[i + 1] + 0.5])), 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
 export async function createGroundLitter(o: GroundLitterOptions): Promise<GroundLitter> {
   const environment = { sun: new THREE.Vector3(0.4, 0.8, 0.3).normalize(), sunTint: new THREE.Vector3(1.5, 1.4, 1.2), shadeTint: new THREE.Vector3(0.5, 0.56, 0.66), wind: new THREE.Vector3(1, 0, 1.5) };
   const year = { fresh: 0, falling: 0 };
@@ -109,18 +149,12 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
   /** The camera's whole matrix, and the room left round its picture for a thing's own size. */
   const uSeen = uniform(new THREE.Matrix4()), uRoom = uniform(0.5);
 
-  const answer = await fetch(LEAVES);
-  if (!answer.ok) throw new Error(`${LEAVES}: ${answer.status}`);
-  const sheet = new THREE.Texture(await createImageBitmap(await answer.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" }));
-  sheet.generateMipmaps = true;
-  sheet.minFilter = THREE.LinearMipmapLinearFilter;
-  sheet.anisotropy = 4;
-  sheet.needsUpdate = true;
+  const kinds = o.kinds ?? ["leaves", "twigs", "cones"], sheet = kinds.includes("leaves") ? await leafSheet() : null;
 
   const group = new THREE.Group();
   group.name = "ground-litter";
   const parts: { mesh: THREE.Mesh; middle: THREE.UniformNode<"vec2", THREE.Vector2>; cell: number; half: number; pick: THREE.ComputeNode; kept: THREE.StorageBufferAttribute }[] = [];
-  const KINDS = 4;
+  const KINDS = kinds.length + (sheet ? 1 : 0), none = float(0) as unknown as Float;
   const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array(KINDS * 5), 5), drawn = storage(args, "uint", KINDS * 5).toAtomic();
   const clear = Fn(() => { atomicStore(drawn.element(instanceIndex.mul(uint(5)).add(uint(1))), uint(0)); })().compute(KINDS).setName("litter-clear");
 
@@ -130,7 +164,7 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
    */
   const strew = (name: string, geometry: THREE.BufferGeometry, cell: number, far: number, share: (l: LitterLies) => Float,
     set: (p: Vec3, luck: Vec4, more: Vec4) => { at: Vec3; normal: Vec3; tilt: Float; lift: Float },
-    paint: (luck: Vec4, st: Vec2) => { color: Vec3; alpha?: Float; through: number }, falls = 0) => {
+    paint: (luck: Vec4, st: Vec2) => { color: Vec3; alpha?: Float; through: number; /** 0 where it goes into the ground .. 1 clear of it. */ clear?: Float }, falls = 0) => {
     // (Centred a little before the eye: what lies behind the walker is not seen.)
     const half = Math.ceil((far * 0.82) / cell), side = half * 2, middle = uniform(new THREE.Vector2()), kind = parts.length;
     // What lies in the picture, two rows to a thing: its cell, its height and its share of its size; the ground's slope.
@@ -184,11 +218,13 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
     const st = uv() as unknown as Vec2, made = paint(vLuck, st);
     if (made.alpha) { material.opacityNode = made.alpha; material.alphaTest = 0.42; }
     material.colorNode = Fn(() => {
-      const look = normalize(uEye.sub(vAt)), n0 = normalize(vNormal), n = n0.mul(select(dot(n0, look).lessThan(0), float(-1), float(1))).toVar();
+      const look = normalize(uEye.sub(vAt)), n0 = normalize(vNormal), n = (made.clear ? n0 : n0.mul(select(dot(n0, look).lessThan(0), float(-1), float(1)))).toVar();
       const facing = dot(n, uSun), sunny = o.sun ? o.sun(vAt.xz) : float(1);
       const bright = uSunTint.mul(max(facing, 0).add(max(facing.negate(), 0).mul(made.through))).mul(sunny);
       const half1 = normalize(look.add(uSun)), sheen = max(dot(n, half1), 0).pow(18).mul(0.05);
-      const lit = made.color.mul(bright.add(uShade.mul(n.y.mul(0.35).add(0.62)))).add(uSunTint.mul(sheen).mul(sunny).mul(step(0, facing)));
+      // (Low on a thing that sits in the ground there is less sky, and what light there is comes off the sunny soil beside it.)
+      const sky = uShade.mul(n.y.mul(0.35).add(0.62)), shade = made.clear ? sky.mul(mix(vec3(0.66, 0.54, 0.4), vec3(1), made.clear)).add(uSunTint.mul(sunny).mul(max(uSun.y, 0)).mul(vec3(0.3, 0.24, 0.16)).mul(float(1).sub(n.y).mul(0.5))) : sky;
+      const lit = made.color.mul(bright.add(shade)).add(uSunTint.mul(sheen).mul(sunny).mul(step(0, facing)));
       return o.air ? o.air(lit, vAt) : lit;
     })();
     (args.array as Uint32Array)[kind * 5] = geometry.getIndex()!.count;
@@ -217,7 +253,7 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
   };
   const dead: Paint = (luck, st) => {
     const kind = fract(luck.w.mul(7.13)), col = floor(fract(luck.w.mul(91.7)).mul(4)), row = select(kind.lessThan(0.6), float(0), select(kind.lessThan(0.93), float(1), float(2)));
-    const from = vec2(col.add(st.x), row.add(float(1).sub(st.y))).div(vec2(4, 3)), t = texture(sheet, from) as unknown as Vec4;
+    const from = vec2(col.add(st.x), row.add(float(1).sub(st.y))).div(vec2(4, 3)), t = texture(sheet!, from) as unknown as Vec4;
     // (Some bleached grey by the winter, some dark and wet from below.)
     const age = fract(luck.w.mul(37.3)), rgb = max(t.rgb, vec3(0.001)).pow(2.2), grey = dot(rgb, vec3(0.3, 0.55, 0.15));
     // (This autumn's: gold, orange and copper over the brown of last year's.)
@@ -225,10 +261,14 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
     const tone = mix(float(0.5), float(1.5), age.mul(age).mul(0.55).add(age.mul(0.45)));
     return { color: mix(rgb, vec3(grey).mul(vec3(1.1, 1, 0.86)), smoothstep(0.35, 0.95, age).mul(0.55).mul(float(1).sub(now))).mul(mix(vec3(tone), gold.mul(mix(float(0.8), float(1.15), age)), now)), alpha: t.a, through: 0.3 };
   };
-  strew("leaves", leafGeometry(), 0.135, reach, (l) => l.leaves, cupped, dead);
-  // And on their way down.
-  strew("falling", leafGeometry(), 1.15, reach * 2.2, (l) => (l.over ?? l.leaves).mul(uFalling), cupped, dead, 11);
-  strew("twigs", twigGeometry(), 0.55, reach * 1.6, (l) => l.twigs, (p, luck, more) => {
+  let falling: THREE.Mesh | null = null;
+  if (sheet) {
+    strew("leaves", leafGeometry(), 0.135, reach, (l) => l.leaves ?? none, cupped, dead);
+    // And on their way down.
+    strew("falling", leafGeometry(), 1.15, reach * 2.2, (l) => (l.over ?? l.leaves ?? none).mul(uFalling), cupped, dead, 11);
+    falling = parts[1].mesh;
+  }
+  if (kinds.includes("twigs")) strew("twigs", twigGeometry(), 0.55, reach * 1.6, (l) => l.twigs ?? none, (p, luck, more) => {
     const long = more.y.mul(more.y).mul(0.5).add(0.14), q = vec3(p.x, p.z, p.y.sub(0.5));
     return { at: q.mul(vec3(long.mul(0.8), long.mul(0.8), long)), normal: normalize(vec3(p.x, p.z.add(0.004), 0).add(vec3(0, 0.0001, 0))), tilt: luck.w.sub(0.5).mul(0.12), lift: long.mul(0.012).add(0.006) };
   }, (luck, st) => {
@@ -236,10 +276,22 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
     const ring = sin(st.y.mul(41).add(luck.w.mul(20))).mul(0.12).add(0.95);
     return { color: mix(vec3(0.1, 0.075, 0.052), vec3(0.26, 0.235, 0.2), age).mul(ring), through: 0 };
   });
-  strew("cones", coneGeometry(), 0.62, reach * 1.4, (l) => l.cones, (p, luck, more) => {
+  if (kinds.includes("cones")) strew("cones", coneGeometry(), 0.62, reach * 1.4, (l) => l.cones ?? none, (p, luck, more) => {
     const size = more.y.mul(0.018).add(0.045), q = vec3(p.x, p.z, p.y.sub(0.5));
     return { at: q.mul(size), normal: vec3(p.x, p.z, p.y.sub(0.5).mul(0.6)).normalize(), tilt: luck.w.sub(0.5).mul(0.6), lift: size.mul(0.3) };
   }, (luck, st) => ({ color: mix(vec3(0.05, 0.032, 0.02), mix(vec3(0.3, 0.2, 0.125), vec3(0.24, 0.205, 0.165), luck.w), smoothstep(0.1, 1, st.x)), through: 0 }));
+  // Pebbles: most of them small, each flattened and lopsided its own way, half of it in the ground.
+  if (kinds.includes("pebbles")) {
+    const [from, to] = o.rock ?? [[0.2, 0.19, 0.165], [0.42, 0.405, 0.36]];
+    strew("pebbles", pebbleGeometry(), 0.17, reach * 0.8, (l) => l.pebbles ?? none, (p, luck, more) => {
+      const size = more.y.mul(more.y).mul(more.y).mul(0.036).add(0.011), wide = vec3(more.z.mul(0.5).add(0.9), more.w.mul(0.32).add(0.48), luck.w.mul(0.4).add(0.8)).toConst();
+      const way = vec3(luck.w.sub(0.5), more.z.sub(0.5), more.w.sub(0.5)).mul(5).toConst(), out = sin(dot(p, way).mul(2).add(more.y.mul(6))).mul(0.16).add(1);
+      return { at: p.mul(wide).mul(out).mul(size), normal: normalize((normalGeometry as unknown as Vec3).div(wide)), tilt: luck.w.sub(0.5).mul(0.7), lift: size.mul(wide.y).mul(0.04) };
+    }, (luck, st) => {
+      const own = fract(luck.w.mul(53.7)), fleck = fract(sin(dot(floor(st.mul(13)), vec2(12.99, 78.23)).add(luck.w.mul(90))).mul(4375.5));
+      return { color: mix(vec3(...from), vec3(...to), own.mul(own)).mul(vec3(1).add(vec3(0.1, 0, -0.12).mul(fract(luck.w.mul(171.3)).sub(0.4)))).mul(fleck.mul(0.2).add(0.9)).mul(smoothstep(0.42, 0.68, st.y).mul(0.4).add(0.6)), through: 0, clear: smoothstep(0.42, 0.82, st.y) as unknown as Float };
+    });
+  }
 
   const ahead = new THREE.Vector3();
   return {
@@ -251,7 +303,7 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
       uFresh.value = year.fresh;
       uFalling.value = year.falling;
       uTime.value = seconds;
-      parts[1].mesh.visible = year.falling > 0.01;
+      if (falling) falling.visible = year.falling > 0.01;
       uEye.value.setFromMatrixPosition(camera.matrixWorld);
       uReach.value = Math.min(1, Math.max(0.1, detail.reach));
       camera.getWorldDirection(ahead);
@@ -265,7 +317,7 @@ export async function createGroundLitter(o: GroundLitterOptions): Promise<Ground
       for (const { mesh, pick, kept } of parts) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); pick.dispose(); kept.dispose(); }
       clear.dispose();
       args.dispose();
-      sheet.dispose();
+      sheet?.dispose();
     },
   };
 }

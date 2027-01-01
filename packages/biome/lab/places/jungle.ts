@@ -4,7 +4,7 @@
 import * as THREE from "three/webgpu";
 import { float, length, max, mix, smoothstep, texture, vec2, vec3 } from "three/tsl";
 import { FLORA_SPECIES, type FloraSiteSample, type FloraSpecies } from "webgpu-flora";
-import { SCANNED, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
+import { SCANNED, SCANNED_STRIDE, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
 import { ALL_SPECIES } from "webgpu-trees";
 import { GROUND_RECIPES, type GroundRecipe } from "../../src/index.ts";
 import { seasonOn } from "../grove/hours.ts";
@@ -141,6 +141,33 @@ function layStones(site: { coverAt(x: number, z: number): number; nearTrunk(x: n
   return all;
 }
 
+/**
+ * A block on the wall stands on the ledge, on another block, or it is part of the wall. Those that had nothing under them
+ * hung in the air by their backs: they are let into the rock behind them until no light shows under their front.
+ */
+function setIn(rows: Float32Array): Float32Array {
+  const out = rows.slice(), assets = Object.values(SCANNED), n = SCANNED_STRIDE;
+  // (Each as an egg: its middle, half its height, half its width.)
+  const all = Array.from({ length: rows.length / n }, (_, i) => { const r = rows.subarray(i * n, i * n + n), a = assets[r[3]], { top, under, foot } = a.bounds, s = r[8]; return { i, x: r[0], y: r[1] + ((top - under) / 2) * s, z: r[2], tall: ((top + under) / 2) * s, wide: foot * s * 1.05, stone: a.stuff === "stone" && top > 0.2 }; }).filter((t) => t.stone && Math.abs(t.x) < 34 && t.z < 1 && t.z > -34);
+  const steepAt = (x: number, z: number) => { const e = 0.6; return [(heightAt(x + e, z) - heightAt(x - e, z)) / (2 * e), (heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e)] as const; };
+  for (const t of all.sort((p, q) => p.y - q.y)) {
+    const [gx, gz] = steepAt(t.x, t.z), steep = Math.hypot(gx, gz);
+    // (The jambs and the lip of the stream were set by hand, stone by stone.)
+    if (steep < 0.45 || Math.abs(t.x - FALL) < 3.1) continue;
+    const dx = -gx / steep, dz = -gz / steep, beside = all.filter((o) => o !== t && o.y < t.y - 0.1 && Math.hypot(o.x - t.x, o.z - t.z) < o.wide + t.wide);
+    /** The most air there is under its front, let in so far. */
+    const gap = (into: number) => Math.max(...[0.15, 0.4, 0.65].map((d) => {
+      const x = t.x + dx * (d * t.wide - into), z = t.z + dz * (d * t.wide - into), low = t.y - t.tall * Math.sqrt(1 - d * d);
+      return low - beside.reduce((h, o) => { const q = Math.hypot(o.x - x, o.z - z) / o.wide; return q < 1 ? Math.max(h, o.y + o.tall * Math.sqrt(1 - q * q)) : h; }, heightAt(x, z));
+    }));
+    let into = 0;
+    while (gap(into) > 0.06 && into < 1.25 * t.wide) into += 0.08 * t.wide;
+    t.x -= dx * into; t.z -= dz * into;
+    out[t.i * n] = t.x; out[t.i * n + 2] = t.z;
+  }
+  return out;
+}
+
 // ---- Plants ----
 const F = FLORA_SPECIES as Readonly<Record<string, FloraSpecies>>;
 const PLANTS = ["treeFern", "banana", "bamboo", "elephantEar", "monstera", "heliconia", "birdsNestFern", "bromeliad", "calathea", "birdOfParadise", "lotus", "royalFern", "ladyFern", "swordFern", "hartstongueFern", "groundIvy", "nurseLog"].map((id) => F[id]);
@@ -172,19 +199,25 @@ export const JUNGLE_LAND: PlaceOf = {
   marksAt: (x, z, site) => [Math.max(smooth(1.32, 1.04, shore(x, z) + 0.16 * (patch(x, z, 5, 0.5) - 0.5)), smooth(2.5, 1.5, beside(x, behind(x, z))) * smooth(-1, 0.5, behind(x, z)) * smooth(24, 16, behind(x, z))), site.halo(x, z), clamp01(0.75 * patch(x, z, 9, 0.8) + 0.8 * smooth(18, 34, site.slopeAt(x, z)))],
   laidAt: (xz, height) => vec2(xz.x, xz.y.sub(height)) as unknown as THREE.Node<"vec2">,
   grounds: GROUNDS,
-  lies: ({ field, marks, wide, small, outside }) => {
+  // (A gneiss much like the boulders'. Moss has the ledges on it and whatever is not quite upright.)
+  face: { rock: "slate_schist", wide: 4.2, tone: [0.13, 0.119, 0.098], from: 0.84, to: 0.66, moss: { tone: [0.03, 0.045, 0.012], much: 0.5 } },
+  lies: ({ field, marks, wide, small, outside, up }) => {
     const rag = wide.r.sub(0.5).add(small.g.sub(0.5).mul(0.6)), inner = float(1).sub(outside);
-    const mud = smoothstep(0.25, 0.75, marks.x.add(rag.mul(0.7))).toVar(), trod = smoothstep(-0.4, 0.4, field.g.add(rag.mul(0.8))).mul(inner).toVar(), moss = smoothstep(0.42, 0.72, max(marks.y.mul(0.85), marks.z.mul(0.8)).add(rag.mul(0.6))).mul(float(1).sub(mud)).mul(float(1).sub(trod)).toVar();
+    const mud = smoothstep(0.25, 0.75, marks.x.add(rag.mul(0.7))).mul(smoothstep(0.55, 0.8, up.y)).toVar(), trod = smoothstep(-0.4, 0.4, field.g.add(rag.mul(0.8))).mul(inner).toVar(), moss = smoothstep(0.42, 0.72, max(marks.y.mul(0.85), marks.z.mul(0.8)).add(rag.mul(0.6))).mul(float(1).sub(mud)).mul(float(1).sub(trod)).toVar();
     const rest = float(1).sub(mud).mul(float(1).sub(trod)).mul(float(1).sub(moss.mul(0.92))).toVar(), old = smoothstep(0.36, 0.64, wide.g.add(small.r.sub(0.5).mul(0.3)));
     return [rest.mul(float(1).sub(old)), rest.mul(old), moss, mud, trod.mul(float(1).sub(mud.mul(0.6)))];
   },
   // (Damp all of it, and darker where the crowns close. Deep in the wood one sees what grows on it, not the ground.)
   tone: ({ xz, noise, field, up }) => {
     const far = texture(noise, xz.div(61)), deep = smoothstep(44, 84, length(xz)), upright = smoothstep(0.75, 0.5, up.y);
-    return mix(vec3(0.62, 0.72, 0.76), vec3(0.8, 0.88, 0.9), far.r).mul(mix(float(1), float(0.78), field.b)).mul(mix(vec3(1), vec3(0.4, 0.46, 0.4), upright)).mul(mix(vec3(1), vec3(0.34, 0.86, 0.42), deep)) as unknown as THREE.Node<"vec3">;
+    return mix(vec3(0.62, 0.72, 0.76), vec3(0.8, 0.88, 0.9), far.r).mul(mix(float(1), float(0.78), field.b)).mul(mix(vec3(1), vec3(0.72, 0.8, 0.72), upright)).mul(mix(vec3(1), vec3(0.34, 0.86, 0.42), deep)) as unknown as THREE.Node<"vec3">;
   },
   wet: ({ field, small, wide }) => max(smoothstep(0.26, 0.04, field.r.add(small.r.sub(0.5).mul(0.16))), smoothstep(0.56, 0.74, wide.b).mul(0.45)) as unknown as THREE.Node<"float">,
-  stones: { assets: Object.values(SCANNED), half: 72, lay: layStones, moss: 1.1, lichen: 0.35, litter: 0.35 },
+  stones: { assets: Object.values(SCANNED), half: 72, lay: layStones, drawn: (_, rows) => setIn(rows), moss: 1.1, lichen: 0.35, litter: 0.35 },
+  litter: { kinds: ["pebbles", "twigs"], rock: [[0.1, 0.095, 0.08], [0.24, 0.23, 0.2]], lies: ({ field, marks, small, wide }) => {
+    const drift = small.r.mul(0.7).add(wide.b.mul(0.7)), dry = smoothstep(0.03, 0.12, field.r), path = smoothstep(-0.6, -0.1, field.g).mul(float(1).sub(smoothstep(0.1, 0.7, field.g).mul(0.7)));
+    return { pebbles: max(marks.x.mul(0.3), path.mul(0.4)).mul(drift).mul(dry), twigs: smoothstep(0.1, 0.6, field.b).mul(0.55).add(0.08).mul(drift).mul(dry) };
+  } },
   plants: {
     species: PLANTS, half: 100, most: 36000, seed: 12, posts: { treeFern: 0.2, bamboo: 0.7, banana: 0.2 },
     rules: (site) => {
@@ -215,7 +248,7 @@ export const JUNGLE_LAND: PlaceOf = {
     },
   },
   trees: { pack: "grove/jungle.ctrees", shapes: SHAPES, stand: STAND, options: { species: SPECIES.map((n) => { const s = ALL_SPECIES.find((q) => q.name === n)!; return LEAVES[n] ? { ...s, leafColor: LEAVES[n] } : s; }), scans: SCANS } },
-  water: { x: 0, z: -3, width: 40, depth: 28, shallow: [0.055, 0.085, 0.04], deep: [0.008, 0.024, 0.014] },
+  water: { x: 0, z: -3, width: 40, depth: 28, shallow: [0.055, 0.085, 0.04], deep: [0.008, 0.024, 0.014], murk: 0.45 },
   falls: [
     { x: FALL, y: TOP + 0.02, z: behind(FALL, 0) - 1.5, foot: 0, toward: 0, speed: 1.15, wide: 1.5, opens: 0.35, much: 0.95,
       stream: Array.from({ length: 34 }, (_, i) => { const b = 1.45 + i * 0.5, x = FALL + 0.5 * Math.sin(Math.max(0, b - 3) * 0.4); return { x, y: TOP + 0.005 + 0.05 * Math.max(0, b - 1.6), z: behind(x, 0) - b, wide: 1.75 + 2 * smooth(1.6, 4.2, b) }; }) },

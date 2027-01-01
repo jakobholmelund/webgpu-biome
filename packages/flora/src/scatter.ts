@@ -26,6 +26,8 @@ export interface FloraScatterRule {
   spacing: number;
   colonyRadius: number;
   suitability: (site: FloraSiteSample) => number;
+  /** How evenly it stands there, 0 to 1: at 0 (usual) only in its colonies with bare ground between them, at 1 as a sown field. Not for `clonal`. */
+  even?: (site: FloraSiteSample) => number;
   scaleRange?: readonly [number, number];
   suppressesTurf?: boolean;
   /** Where its foot stands, if not on the ground: a water-lily's pads at the water's own height. */
@@ -273,6 +275,7 @@ export function scatterFlora(opts: ScatterFloraOptions): ScatterFloraResult {
           vigor = carpet.vigor;
         } else {
           cluster = colonyEnvelope(x, z, rule.colonyRadius, ruleSeed + 51);
+          if (rule.even) cluster += (1 - cluster) * Math.min(1, Math.max(0, rule.even(site)));
         }
         const prob = suit * cluster;
         if (rule.clonal && prob < 0.34) continue;

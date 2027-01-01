@@ -12,7 +12,7 @@ const SOME = ["cowParsley", "saguaro", "heliconia", "waterLily", "dogRose", "hor
 const FERNS = ["ladyFern", "bracken", "swordFern", "royalFern", "hartstongueFern"].map(of);
 
 test("every plant with a habit of its own, and every fern, comes at three distances, its foot on the ground", () => {
-  assert.equal(PLAIN_FLORA_SPECIES.length, HERB_FLORA_SPECIES.length + 6);
+  assert.equal(PLAIN_FLORA_SPECIES.length, HERB_FLORA_SPECIES.length + 17);
   for (const s of [...SOME, ...FERNS]) {
     const p = plainPlant(s);
     assert.equal(p.levels.length, 3, s.id);
@@ -103,7 +103,8 @@ test("the same seed is the same plant, another one is another, and size and day 
   assert.ok(best > 100 && best < 260, `cow parsley is out on day ${best}`);
   assert.notDeepEqual(june.levels[0].color.slice(0, 600), winter.levels[0].color.slice(0, 600));
   const one = plainPlant(s, { bothSides: false }), two = plainPlant(s);
-  assert.ok(two.levels[0].index.length > one.levels[0].index.length * 1.2, "a leaf has a lower side of its own");
+  // (Counted by itself, not as a share of the whole: how round the stems are has no say in it.)
+  assert.ok((two.levels[0].index.length - one.levels[0].index.length) / 3 > 1000, "a leaf has a lower side of its own");
 });
 
 test("its photographs are laid on that sheet, cut out where the leaf ends", async () => {
@@ -118,6 +119,24 @@ test("its photographs are laid on that sheet, cut out where the leaf ends", asyn
   let clear = 0, full = 0;
   for (let i = 3; i < color.data.length; i += 4) if (color.data[i] < 40) clear++; else if (color.data[i] > 215) full++;
   assert.ok(clear > 0.1 * p.width * p.height && full > 0.1 * p.width * p.height, `${clear} clear, ${full} full`);
+});
+
+test("a lupin's colour takes the place of the blue in its pictures, and their white stays white", async () => {
+  // (The left half of the sheet blue petal, the right half white.)
+  const read = async () => {
+    const colour = new Uint8Array(512 * 512 * 4).fill(255), bumps = new Uint8Array(256 * 256 * 4).fill(128);
+    for (let y = 0; y < 512; y++) for (let x = 0; x < 256; x++) colour.fill(0, (y * 512 + x) * 4, (y * 512 + x) * 4 + 2);
+    return { colour, bumps };
+  };
+  const p = plainPlant(of("lupinPink")), { color } = await plainPlantPictures(p, read as never);
+  let petals = 0, marks = 0;
+  for (const c of p.cells.filter((c) => c.petal)) {
+    const o = ((c.y + (c.cell.h >> 1)) * p.width + c.x + (c.cell.w >> 1)) * 4, [r, g, b] = color.data.slice(o, o + 3);
+    if (c.cell.x + c.cell.w <= 256) { petals++; assert.ok(r > g + 20 && r > b, `a pink petal: ${r} ${g} ${b}`); }
+    else { marks++; assert.ok(Math.max(r, g, b) - Math.min(r, g, b) < 24, `a white mark: ${r} ${g} ${b}`); }
+  }
+  assert.ok(petals && marks, `${petals} of petal, ${marks} of white`);
+  assert.ok(plainPlant(of("foxglove")).cells.every((c) => !c.petal), "another plant's colour lies over the whole of its pictures");
 });
 
 test("a fern wears its own sheet: green in summer, its withered half once its year is over, and its stalks a patch where nothing lies", async () => {
@@ -152,6 +171,6 @@ test("the seed it is shown from bears what the kind is known by", () => {
 
 test("a plant the library draws in its own way only is refused by name", () => {
   const others = ALL_FLORA_SPECIES.filter((s) => !PLAIN_FLORA_SPECIES.includes(s));
-  assert.equal(others.length, 22);
+  assert.equal(others.length, 11);
   for (const s of others) assert.throws(() => plainPlant(s), new RegExp(s.id));
 });

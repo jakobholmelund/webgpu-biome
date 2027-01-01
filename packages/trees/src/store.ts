@@ -8,7 +8,7 @@
  * changed it. How a Cambium tree is grown has a number of its own in the key (`CAMBIUM_GROWTH_RECIPE`, tree.ts).
  * Never newer than package.json's (test/store.test.ts).
  */
-export const TREES_VERSION = "0.5.8";
+export const TREES_VERSION = "0.7.0";
 
 const DB_NAME = "webgpu-trees";
 const STORE = "made";

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import * as THREE from "three/webgpu";
-import { snapOrthoShadowCamera } from "../src/index.ts";
+import {
+  createTslAtmosphere,
+  EARLY_LIGHT,
+  PARK_DEFAULT_LOOK,
+  resolveLook,
+  snapOrthoShadowCamera,
+} from "../src/index.ts";
 
 // The shadow camera's basis must stay put while a real sun climbs: at the latitude of Los Angeles it
 // reaches ~80°, and a 90° turn of the texel grid in one frame is visible.
@@ -95,6 +101,56 @@ describe("snapOrthoShadowCamera basis", () => {
         assertClose(got.y, want.y, `up axis inside cone az=${az}`);
         assert.ok(got.camera.matrixWorld.elements.every(Number.isFinite));
       }
+    }
+  });
+
+  it("updateSunShadowCamera snaps light-space focus by whole texel pairs", () => {
+    const shadowSize = 2048;
+    const shadowHalfM = 24;
+    const texel = (shadowHalfM * 2) / shadowSize;
+    const atmo = createTslAtmosphere({
+      look: resolveLook(PARK_DEFAULT_LOOK, EARLY_LIGHT),
+      shadowSize,
+      shadowHalfM,
+    });
+    try {
+      atmo.updateSunShadowCamera(0, 0, 0);
+      const right = new THREE.Vector3();
+      const up = new THREE.Vector3();
+      const back = new THREE.Vector3();
+      atmo.sunShadowCam.matrixWorld.extractBasis(right, up, back);
+      const base = new THREE.Vector3(atmo.uSunFocus.value.x, atmo.uSunFocus.value.y, atmo.uSunFocus.value.z);
+      const probe = new THREE.Vector3();
+      const delta = new THREE.Vector3();
+
+      for (const axis of [right, up]) {
+        for (let q = 0; q <= 16; q++) {
+          const offset = (q / 4) * texel;
+          probe.copy(base).addScaledVector(axis, offset);
+          atmo.updateSunShadowCamera(probe.x, probe.y, probe.z);
+          delta.set(atmo.uSunFocus.value.x, atmo.uSunFocus.value.y, atmo.uSunFocus.value.z).sub(base);
+          for (const proj of [delta.dot(right) / texel, delta.dot(up) / texel]) {
+            const k = Math.round(proj);
+            assert.ok(Math.abs(proj - k) < 1e-4, `expected integer texel shift, got ${proj}`);
+            assert.equal(Math.abs(k % 2), 0, `expected even texel-pair shift, got ${k} at q=${q}`);
+          }
+        }
+      }
+
+      // Confirm moving by one full texel pair actually advances by 2 texels along each axis.
+      probe.copy(base).addScaledVector(right, 2 * texel);
+      atmo.updateSunShadowCamera(probe.x, probe.y, probe.z);
+      delta.set(atmo.uSunFocus.value.x, atmo.uSunFocus.value.y, atmo.uSunFocus.value.z).sub(base);
+      assert.equal(Math.round(delta.dot(right) / texel), 2);
+      assert.equal(Math.round(delta.dot(up) / texel), 0);
+
+      probe.copy(base).addScaledVector(up, 2 * texel);
+      atmo.updateSunShadowCamera(probe.x, probe.y, probe.z);
+      delta.set(atmo.uSunFocus.value.x, atmo.uSunFocus.value.y, atmo.uSunFocus.value.z).sub(base);
+      assert.equal(Math.round(delta.dot(right) / texel), 0);
+      assert.equal(Math.round(delta.dot(up) / texel), 2);
+    } finally {
+      atmo.dispose();
     }
   });
 });

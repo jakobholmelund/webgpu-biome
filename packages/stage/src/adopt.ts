@@ -67,7 +67,8 @@ function upgradeLine(obj: THREE.Object3D): void {
 
 function upgradeMultiplyShadow(obj: THREE.Object3D): void {
   const m = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
-  if (m && m.blending === THREE.CustomBlending && !m.transparent) {
+  // (A node material was written for this renderer: what blending it asks for it means.)
+  if (m && m.blending === THREE.CustomBlending && !m.transparent && !(m as { isNodeMaterial?: boolean }).isNodeMaterial) {
     m.transparent = true;
     m.side = THREE.FrontSide;
     if (m.color) m.color.lerp(new THREE.Color(1, 1, 1), 0.35);

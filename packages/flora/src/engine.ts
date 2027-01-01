@@ -65,6 +65,7 @@ import {
   makeFloraAtlasArray,
   makePlaceholderFloraNormalArray,
 } from "./atlas.ts";
+import { keepAlphaWhole } from "./cutEdge.ts";
 import { type FloraDetail, resolveFloraDetail } from "./detail.ts";
 import { makeArchetypeGeometry } from "./geometry.ts";
 import { type FloraPoolRecipe, type FloraVariantSet, floraPoolFromRecipe } from "./grow.ts";
@@ -130,68 +131,79 @@ interface FloraFormSpec {
   cutout: boolean;
 }
 
-// Cutout forms first (0..17), solid forms after (18..25).
+// Cutout forms first (0..9), solid forms after (10..17).
 const FLORA_FORMS: readonly FloraFormSpec[] = [
-  { archetype: "cushion", form: 0, cutout: true },   // 0: compact ericoid heath & crowberry
-  { archetype: "cushion", form: 1, cutout: true },   // 1: cistus rockrose shrub with 5-petal flowers
-  { archetype: "cushion", form: 2, cutout: true },   // 2: bilberry branching shrub with glaucous berries
-  { archetype: "rosette", form: 0, cutout: true },   // 3: shuttlecock vase fern (ladyFern)
-  { archetype: "rosette", form: 1, cutout: true },   // 4: erect-stipe tripartite bracken
-  { archetype: "rosette", form: 2, cutout: true },   // 5: arching forest sedge tussock
-  { archetype: "rosette", form: 3, cutout: true },   // 6: undivided crispate hart's-tongue strap
-  { archetype: "rosette", form: 4, cutout: true },   // 7: 1-pinnate pectinate sword fern
-  { archetype: "rosette", form: 5, cutout: true },   // 8: compound royal fern + fertile panicles
-  { archetype: "rosette", form: 6, cutout: true },   // 9: filiform bog cottongrass tussock + silk plumes
-  { archetype: "forb", form: 0, cutout: true },      // 10: tall secund foxglove spire + buds
-  { archetype: "forb", form: 1, cutout: true },      // 11: nodding bluebell crook raceme
-  { archetype: "forb", form: 2, cutout: true },      // 12: wood anemone bract whorl + 6-tepal star
-  { archetype: "forb", form: 3, cutout: true },      // 13: starry umbel wild garlic (ramsons)
-  { archetype: "forb", form: 4, cutout: true },      // 14: cloudberry solitary palmate + amber drupelets
-  { archetype: "forb", form: 5, cutout: true },      // 15: wood sorrel trifoliate clover + veined cup
-  { archetype: "epiphyte", form: 0, cutout: true },  // 16: climbing Atlantic ivy
-  { archetype: "epiphyte", form: 1, cutout: true },  // 17: hanging Usnea beard lichen
-  { archetype: "fungi", form: 0, cutout: false },    // 18: fly agaric with skirt & 3D warts
-  { archetype: "fungi", form: 1, cutout: false },    // 19: golden fluted chanterelle funnel
-  { archetype: "fungi", form: 2, cutout: false },    // 20: bulbous boletus cep with pore sponge
-  { archetype: "fungi", form: 3, cutout: false },    // 21: caespitose pleated inkcap troop
-  { archetype: "deadwood", form: 0, cutout: false }, // 22: mossy nurse log
-  { archetype: "bracket", form: 0, cutout: false },  // 23: turkey tail fan rosette
-  { archetype: "bracket", form: 1, cutout: false },  // 24: thick chicken-of-the-woods sulphur shelf
-  { archetype: "bracket", form: 2, cutout: false },  // 25: stepped perennial tinder hoof conk
+  { archetype: "cushion", form: 0, cutout: true },   // 0: compact ericoid heath
+  { archetype: "rosette", form: 0, cutout: true },   // 1: shuttlecock vase fern (ladyFern)
+  { archetype: "rosette", form: 1, cutout: true },   // 2: erect-stipe tripartite bracken
+  { archetype: "rosette", form: 2, cutout: true },   // 3: arching forest sedge tussock
+  { archetype: "rosette", form: 3, cutout: true },   // 4: undivided crispate hart's-tongue strap
+  { archetype: "rosette", form: 4, cutout: true },   // 5: 1-pinnate pectinate sword fern
+  { archetype: "rosette", form: 5, cutout: true },   // 6: compound royal fern + fertile panicles
+  { archetype: "forb", form: 0, cutout: true },      // 7: tall secund foxglove spire + buds
+  { archetype: "epiphyte", form: 0, cutout: true },  // 8: climbing Atlantic ivy
+  { archetype: "epiphyte", form: 1, cutout: true },  // 9: hanging Usnea beard lichen
+  { archetype: "fungi", form: 0, cutout: false },    // 10: fly agaric with skirt & 3D warts
+  { archetype: "fungi", form: 1, cutout: false },    // 11: golden fluted chanterelle funnel
+  { archetype: "fungi", form: 2, cutout: false },    // 12: bulbous boletus cep with pore sponge
+  { archetype: "fungi", form: 3, cutout: false },    // 13: caespitose pleated inkcap troop
+  { archetype: "deadwood", form: 0, cutout: false }, // 14: mossy nurse log
+  { archetype: "bracket", form: 0, cutout: false },  // 15: turkey tail fan rosette
+  { archetype: "bracket", form: 1, cutout: false },  // 16: thick chicken-of-the-woods sulphur shelf
+  { archetype: "bracket", form: 2, cutout: false },  // 17: stepped perennial tinder hoof conk
 ];
 
 function floraFormIndex(sp: FloraSpecies): number {
   switch (sp.archetype) {
     case "cushion":
-      if (sp.pinnate === 0) return 0;
-      return sp.accentShare >= 0.68 ? 1 : 2;
+      return 0;
     case "rosette":
-      if (sp.pinnate === 2) return 6;
-      if (sp.pinnate === 0) return sp.accentShare >= 0.8 ? 9 : 5;
-      if (sp.arch >= 0.62) return 4;
-      if (sp.arch < 0.5) return 7;
-      return sp.accentShare >= 0.7 ? 8 : 3;
+      if (sp.pinnate === 2) return 4;
+      if (sp.pinnate === 0) return 3;
+      if (sp.arch >= 0.62) return 2;
+      if (sp.arch < 0.5) return 5;
+      return sp.accentShare >= 0.7 ? 6 : 1;
     case "forb":
-      if (sp.arch < 0.295) return 13;
-      if (sp.arch < 0.312) return 15;
-      if (sp.arch < 0.335 || (sp.season === "deciduous" && sp.arch < 0.4)) return 14;
-      if (sp.arch < 0.4) return 12;
-      return sp.accentShare > 0.92 ? 10 : 11;
+      return 7;
     case "epiphyte":
-      return sp.arch >= 0.5 ? 17 : 16;
+      return sp.arch >= 0.5 ? 9 : 8;
     case "fungi":
-      if (sp.arch < 0.26) return 21;
-      if (sp.arch < 0.35) return 19;
-      if (sp.arch >= 0.45) return 20;
-      return 18;
+      if (sp.arch < 0.26) return 13;
+      if (sp.arch < 0.35) return 11;
+      if (sp.arch >= 0.45) return 12;
+      return 10;
     case "deadwood":
-      return 22;
+      return 14;
     case "bracket":
-      if (sp.arch <= 0.38) return 23;
-      if (sp.arch < 0.43) return 24;
-      return 25;
+      if (sp.arch <= 0.38) return 15;
+      if (sp.arch < 0.43) return 16;
+      return 17;
   }
 }
+
+/**
+ * A species somebody wrote without a habit, but with the traits that used to make it a bilberry, a bluebell or another of the forest's
+ * plants: it grows as they do now. Only heaths, sedges, ferns and foxgloves are left to the simple shapes.
+ */
+export function habitOf(sp: FloraSpecies): FloraSpecies["habit"] {
+  if (sp.habit) return sp.habit;
+  switch (sp.archetype) {
+    case "cushion":
+      if (sp.pinnate === 0) return sp.accentShare <= 0.35 ? "crowberry" : undefined;
+      return sp.accentShare >= 0.68 ? "cistusScrub" : "bilberry";
+    case "rosette":
+      return sp.pinnate === 0 && sp.accentShare >= 0.8 ? "cottonGrassTussock" : undefined;
+    case "forb":
+      if (sp.arch < 0.295) return "ramsons";
+      if (sp.arch < 0.312) return "woodSorrel";
+      if (sp.arch < 0.335 || (sp.season === "deciduous" && sp.arch < 0.4)) return "cloudberry";
+      if (sp.arch < 0.4) return "woodAnemone";
+      return sp.accentShare > 0.92 ? undefined : "bluebell";
+    default:
+      return undefined;
+  }
+}
+const withHabit = (sp: FloraSpecies): FloraSpecies => { const habit = habitOf(sp); return habit === sp.habit ? sp : { ...sp, habit }; };
 
 export interface FloraWorld {
   height?(xz: Vec2): { height: Float; normal: Vec3 };
@@ -567,7 +579,7 @@ export function createFlora(options: FloraOptions): Flora {
   };
   const look: FloraLook = options.look ?? "real";
   const photographed = look === "real" && options.photographed === true, fernSheet = (sp: FloraSpecies) => (photographed ? fernSheetOf(sp) : null);
-  const asShaped = (list: readonly FloraSpecies[]) => (photographed ? list : list.map(simpleSpecies));
+  const asShaped = (list: readonly FloraSpecies[]) => list.map((sp) => (photographed ? withHabit(sp) : simpleSpecies(withHabit(sp))));
   let activeSpecies = asShaped(options.species);
   let totalCount = 0;
   let classicCount = 0;
@@ -1183,6 +1195,7 @@ export function createFlora(options: FloraOptions): Flora {
       fog: !world?.air,
       alphaToCoverage: isCutout,
     });
+    if (isCutout) keepAlphaWhole(mat);
     mat.name = isCutout ? "flora-cutout" : "flora-solid";
 
     const aPos = outInstR.element(instanceIndex.mul(uint(2))).toConst();
@@ -3363,7 +3376,7 @@ export function createFlora(options: FloraOptions): Flora {
 export async function createFloraStandIn(options: FloraOptions): Promise<FloraStandIn> {
   // One plant for each of the two sets of shaders: an archetype's own shapes, and the kinds with a habit.
   const own = (sp: FloraSpecies) => sp.habit !== undefined && (sp.habit !== "spire" || (options.photographed === true && (options.look ?? "real") === "real"));
-  const kept = [options.species.find((sp) => !own(sp)), options.species.find(own)].filter((sp) => sp !== undefined);
+  const species = options.species.map(withHabit), kept = [species.find((sp) => !own(sp)), species.find(own)].filter((sp) => sp !== undefined);
   const rows = new Float32Array(FLORA_STRIDE * kept.length);
   kept.forEach((sp, i) => rows.set([0, 0, 0, i, sp.height, sp.radius, 0, 1], i * FLORA_STRIDE));
   const stand = createFlora({

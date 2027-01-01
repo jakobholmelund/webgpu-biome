@@ -12,6 +12,7 @@ export const WILD_HABITS = {
   daffodil: "Trumpets in clumps (daffodil)",
   snowdrop: "Hanging white bells in clumps (snowdrop)",
   horsetail: "Whorls of green rods (horsetail)",
+  giantHorsetail: "Tall white stems in bottle brushes (great horsetail)",
   lotus: "Round leaves over water (lotus)",
   thrift: "Pink balls over a cushion (thrift)",
   marshMarigold: "Golden cups by water (marsh marigold)",
@@ -21,6 +22,12 @@ export const WILD_HABITS = {
   gentian: "Deep blue trumpets on the turf (gentian)",
 } as const satisfies Record<string, string>;
 
+/**
+ * Flowers of two colours. The species' colour does not lie over the whole of their pictures: it takes the place of what is blue in them, and a white
+ * mark, a green calyx or a stalk keeps its own. A flower's own number is its age, 0 the oldest: up to `faded` it is still turning redder, by `old`.
+ */
+export const TWO_TONED: ReadonlySet<string> = new Set<keyof typeof WILD_HABITS>(["lupin"]);
+export const PETAL_AGE = { old: [0.98, 0.52, 0.7], faded: 0.34 } as const;
 /** Those whose stems and trunks stand all year; in winter only their leaves go, if they are not evergreen. */
 export const WILD_WOODY: readonly (keyof typeof WILD_HABITS)[] = [];
 
@@ -61,11 +68,11 @@ export const WILD_SPECIES = {
   },
   lupin: {
     id: "lupin", name: "Lupin", latin: "Lupinus polyphyllus", archetype: "forb", season: "summerHerb", height: 0.92, radius: 0.34,
-    foliageColor: "#4d7238", baseColor: "#6f8a50", accentColor: "#7a77ba", accentShare: 0.9, parts: 3, arch: 0.25, pinnate: 1, stiffness: 0.45, maxRange: 90, habit: "lupin",
+    foliageColor: "#4d7238", baseColor: "#6f8a50", accentColor: "#4f3a9c", accentShare: 0.9, parts: 3, arch: 0.25, pinnate: 1, stiffness: 0.45, maxRange: 90, habit: "lupin",
   },
   lupinPink: {
     id: "lupinPink", name: "Lupin (pink)", latin: "Lupinus polyphyllus", archetype: "forb", season: "summerHerb", height: 0.86, radius: 0.33,
-    foliageColor: "#4d7238", baseColor: "#6f8a50", accentColor: "#d08aa8", accentShare: 0.9, parts: 3, arch: 0.25, pinnate: 1, stiffness: 0.45, maxRange: 90, habit: "lupin",
+    foliageColor: "#4d7238", baseColor: "#6f8a50", accentColor: "#bf6390", accentShare: 0.9, parts: 3, arch: 0.25, pinnate: 1, stiffness: 0.45, maxRange: 90, habit: "lupin",
   },
   // (The flowers' pictures are white: this one is the others' model, see HABIT_MODEL in ../herbLayer.ts.)
   lupinWhite: {
@@ -90,7 +97,7 @@ export const WILD_SPECIES = {
   },
   giantHorsetail: {
     id: "giantHorsetail", name: "Great horsetail", latin: "Equisetum telmateia", archetype: "forb", season: "summerHerb", height: 1.4, radius: 0.36,
-    foliageColor: "#7b9a4e", baseColor: "#a3b07a", accentColor: "#c59a6c", accentShare: 0.5, parts: 3, arch: 0.2, pinnate: 1, stiffness: 0.5, maxRange: 120, habit: "horsetail",
+    foliageColor: "#7b9a4e", baseColor: "#a3b07a", accentColor: "#c59a6c", accentShare: 0.5, parts: 3, arch: 0.2, pinnate: 1, stiffness: 0.5, maxRange: 120, habit: "giantHorsetail",
   },
   horsetail: {
     id: "horsetail", name: "Field horsetail", latin: "Equisetum arvense", archetype: "forb", season: "summerHerb", height: 0.5, radius: 0.15,

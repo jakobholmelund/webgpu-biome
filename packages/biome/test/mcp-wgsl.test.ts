@@ -165,7 +165,8 @@ test("Biome Studio MCP server handles initialize, tools/list, guide, inspect, de
 });
 
 // Drawn both ways: a foxglove in its simple shape goes with the other plants, a photographed one is drawn by the herb
-// layer, which has two passes and a mesh of its own.
+// layer, which has two passes and a mesh of its own. The other plants with a habit (bilberry, bluebell) are always the
+// herb layer's, so the simple way is tried without them.
 for (const photographed of [false, true]) test(`all 7 createFlora archetype compute & render WGSL shaders compile and obey WebGPU resource limits (photographed: ${photographed})`, () => {
   const renderer = makeMockRenderer();
   const capturedComputes: THREE.Node[] = [];
@@ -186,8 +187,11 @@ for (const photographed of [false, true]) test(`all 7 createFlora archetype comp
   const atm = createAtmosphere();
 
   // Build one instance per species (covering all 7 archetypes: cushion, rosette, forb, fungi, deadwood, bracket, epiphyte).
-  const instances = new Float32Array(ALL_FLORA_SPECIES.length * FLORA_STRIDE);
-  for (let i = 0; i < ALL_FLORA_SPECIES.length; i++) {
+  // (Heather has a habit now. One written without it is drawn in the old simple shape still, the only cushion that is.)
+  const species = photographed ? ALL_FLORA_SPECIES : ALL_FLORA_SPECIES.map((s) => (s.habit === "heather" ? { ...s, habit: undefined } : s)).filter((s) => !s.habit || s.habit === "spire");
+  assert.equal(new Set(species.map((s) => s.archetype)).size, 7);
+  const instances = new Float32Array(species.length * FLORA_STRIDE);
+  for (let i = 0; i < species.length; i++) {
     const o = i * FLORA_STRIDE;
     instances[o] = -18 + i * 2;
     instances[o + 1] = 1.5;
@@ -201,7 +205,7 @@ for (const photographed of [false, true]) test(`all 7 createFlora archetype comp
 
   const flora = createFlora({
     instances,
-    species: ALL_FLORA_SPECIES,
+    species,
     photographed,
     world: {
       height: (xz) => substrate.sample(xz),
@@ -765,7 +769,7 @@ test("AAA sky, 5.5 km horizon, ambient particles, and sun3d trees compile WGSL c
   gMap.dispose();
   canopy.dispose();
 
-  // Verify farMode: "splat" compute passes (16 passes) & trees-splats WGSL compile and stay within WebGPU limits.
+  // Verify farMode: "splat" compute passes (10 passes) & trees-splats WGSL compile and stay within WebGPU limits.
   const splatComputes: THREE.Node[] = [];
   const splatRenderer = makeMockRenderer();
   splatRenderer.getDrawingBufferSize = (v: THREE.Vector2) => v.set(1280, 800);
@@ -795,7 +799,7 @@ test("AAA sky, 5.5 km horizon, ambient particles, and sun3d trees compile WGSL c
   splatTrees.setDepthTexture(splatDt);
   splatTrees.update(splatRenderer, cam, 1.25);
 
-  assert.equal(splatComputes.length, 18, `expected 18 splat compute passes (including treeAmbientWindStep + treeWindStep), got ${splatComputes.length}`);
+  assert.equal(splatComputes.length, 12, `expected 12 splat compute passes (including treeAmbientWindStep + treeWindStep), got ${splatComputes.length}`);
   for (const [idx, comp] of splatComputes.entries()) {
     const b = new THREE.WGSLNodeBuilder(null, splatRenderer) as unknown as {
       compute: THREE.Node;

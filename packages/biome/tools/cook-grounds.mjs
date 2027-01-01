@@ -10,15 +10,19 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { POINTS, bundle, keyOf } from "../lab/places/grounds.ts";
 import { PLACES } from "../lab/places/index.ts";
+import { WOOD_SETS } from "../lab/places/made/woods.ts";
+import { groundsFor } from "../lab/places/made/woodsLand.ts";
 import { packLayer } from "../src/ground-maker/finish.ts";
 import { makeGround } from "../src/ground-maker/make.ts";
 import { Img, encode } from "./scans/build.mjs";
 import { picturesFor } from "./scans/ground-pictures.mjs";
 
 const wanted = process.argv.slice(2), work = mkdtempSync(join(tmpdir(), "cook-grounds-"));
-for (const id of wanted) if (!(id in PLACES)) throw new Error(`no place "${id}": ${Object.keys(PLACES).join(", ")}`);
+// (The woods a made place may stand in have grounds of their own, by the woods' names.)
+const ALL = { ...PLACES, ...Object.fromEntries(WOOD_SETS.map((s) => [s.name, { load: async () => ({ grounds: groundsFor(s) }) }])) };
+for (const id of wanted) if (!(id in ALL)) throw new Error(`no place "${id}": ${Object.keys(ALL).join(", ")}`);
 try {
-  for (const [id, { load }] of Object.entries(PLACES)) {
+  for (const [id, { load }] of Object.entries(ALL)) {
     if (wanted.length && !wanted.includes(id)) continue;
     const { grounds } = await load();
     if (!grounds) continue;

@@ -5,7 +5,7 @@
 // shape draws some of the near one's leaves, larger. Else the plant turns into another one as you walk up to it.
 
 import { HERB_CELLS, type HerbCellName } from "../herbCells.ts";
-import { type Grower, HERB_SETUP, HERB_SHADE, type Pen, TAU, UP, type V3, add, along, course, cross, dot, fork, mixed, squared, toward, turned, unit } from "../herbPen.ts";
+import { BAND_TIP, type Grower, HERB_SETUP, HERB_SHADE, type Pen, TAU, UP, type V3, add, along, course, cross, dot, fork, mixed, squared, toward, turned, unit } from "../herbPen.ts";
 import type { DRY_HABITS } from "./drySpecies.ts";
 
 const { flower: FLOWER, fruit: FRUIT, flesh: WAXY, spine: SPINE, skin: SKIN, wool: WOOL } = HERB_SHADE;
@@ -72,12 +72,12 @@ function rounded(pen: Pen, at: V3, way: V3, long: number, rows: readonly (readon
   if (lid) pen.dome(add(at, w, long * lid[1]), w, wide * lid[2], -wide * 0.22, lid[0], spin, sides > 5 ? 2 : 1, 0.5);
 }
 
-/** A round cap: rings of a picture's middle over a stem's end, `rise` metres high in the middle. */
-function cap(pen: Pen, at: V3, way: V3, half: number, rise: number, cell: HerbCellName, sides: number, rings: number) {
-  const a = squared(way, [1, 0, 0]), b = cross(way, a), mid = pen.point(add(at, way, rise), way, cell, 0.5, 0.5);
+/** A round cap: rings of a picture's middle over a stem's end, `rise` metres high in the middle, or with a hollow there, `dip` deep. */
+function cap(pen: Pen, at: V3, way: V3, half: number, rise: number, cell: HerbCellName, sides: number, rings: number, dip = 0) {
+  const a = squared(way, [1, 0, 0]), b = cross(way, a), mid = pen.point(add(at, way, rise - dip), way, cell, 0.5, 0.5);
   let was: number[] = [];
   for (let j = 1; j <= rings; j++) {
-    const r = j / rings, ring = Array.from({ length: sides }, (_, k) => { const t = (k / sides) * TAU, out = add(share(a, Math.cos(t)), b, Math.sin(t)); return pen.point(add(add(at, out, half * r), way, rise * (1 - r * r)), unit(add(way, out, (r * rise * 2) / half)), cell, 0.5 + 0.48 * r * Math.cos(t), 0.5 + 0.48 * r * Math.sin(t)); });
+    const r = j / rings, high = rise * (1 - r * r) - dip * Math.max(0, 1 - (r / 0.6) ** 2), ring = Array.from({ length: sides }, (_, k) => { const t = (k / sides) * TAU, out = add(share(a, Math.cos(t)), b, Math.sin(t)); return pen.point(add(add(at, out, half * r), way, high), unit(add(way, out, (r * rise * 2) / half)), cell, 0.5 + 0.48 * r * Math.cos(t), 0.5 + 0.48 * r * Math.sin(t)); });
     for (let k = 0; k < sides; k++) { const q = (k + 1) % sides; if (j === 1) pen.face(mid, ring[k], ring[q]); else pen.face(was[k], ring[k], was[q], was[q], ring[k], ring[q]); }
     was = ring;
   }
@@ -126,8 +126,21 @@ function ribbon(pen: Pen, path: readonly V3[], half: (t: number) => number, cell
     was = pair;
   });
 }
-/** A spine. It takes its colour from the middle of its picture alone: read right across, one finer than a pixel has the colour of whatever lies beside it on the sheet as well. */
-const bristle = (pen: Pen, path: readonly V3[], half: (t: number) => number, cell: HerbCellName) => ribbon(pen, path, half, cell, 0.04, 0.96, [0.5, 0.5]);
+/**
+ * A spine: a band that turns to the eye and runs out in a point at the path's end. It takes its colour from the middle of its picture
+ * alone: read right across, one finer than a pixel has the colour of whatever lies beside it on the sheet as well.
+ */
+const bristle = (pen: Pen, path: readonly V3[], half: (t: number) => number, cell: HerbCellName) => {
+  const last = path.length - 1;
+  let was: number[] = [];
+  path.forEach((p, i) => {
+    const way = unit(add(path[Math.min(last, i + 1)], path[Math.max(0, i - 1)], -1)), t = i / last, r = Math.max(2e-4, half(t)), v = 0.04 + 0.92 * t;
+    if (i === last) { pen.face(was[0], was[1], pen.point(p, way, cell, 0.5, v, HERB_SETUP.band, BAND_TIP)); return; }
+    const pair = [pen.point(p, way, cell, 0.5, v, HERB_SETUP.band, -r), pen.point(p, way, cell, 0.5, v, HERB_SETUP.band, r)];
+    if (i) pen.face(was[0], was[1], pair[0], was[1], pair[1], pair[0]);
+    was = pair;
+  });
+};
 /** Fringes of spines standing on the crests: `out` metres at a place, less than 3 mm is none. (The spines are the left half of their picture.) */
 function fringes(pen: Pen, b: Ribbed, cell: HerbCellName, out: (s: number) => number) {
   const root = (s: number, k: number) => { const f = b.axis.at(s), a = ((k + 0.5) / b.count) * TAU, n = add([f.side[0] * Math.cos(a), f.side[1] * Math.cos(a), f.side[2] * Math.cos(a)] as V3, f.other, Math.sin(a)); return { p: add(f.p, n, b.half(s) - 0.003), n }; };
@@ -218,21 +231,35 @@ const barrelCactus: Grower = (pen, rnd, tier) => {
   const out = toward(yaw, 0), axis = axisOf([-0.06, 0.3, 0.65, 1].map((t) => add([0, t < 0 ? t : t * high, 0], out, lean * Math.max(0, t) ** 1.5) as V3), rnd() * TAU), L = axis.long, dome = Math.min(L * 0.62, R * 1.25);
   const half = (s: number) => { const t = (s - (L - dome)) / dome; return R * (0.84 + 0.16 * eased(s / (L * 0.45))) * (t <= 0 ? 1 : Math.sqrt(Math.max(0, 1 - t * t)) * 0.97 + 0.03) * (tier === 2 ? 1.2 : 1); };
   pen.tone = tier === 1 ? 1 : 0.5; pen.sway = 0; pen.shade = SKIN;
-  const count = near ? Math.round(between(age, 15, 21)) : tier === 1 ? 14 : 8, side = L - dome, one = 0.24, rows = [0], v: [number, number][] = [], n = tier === 2 ? 1 : Math.max(1, Math.round((side / one) * (near ? 1.5 : 1)));
-  for (let i = 1; i <= n; i++) { rows.push((side * i) / n); v.push([((i - 1) % 2) * 0.5, ((i - 1) % 2) * 0.5 + 0.5]); }
-  let at = (n % 2) * 0.5; for (const t of tier === 0 ? [0.34, 0.62, 0.84, 0.97] : tier === 1 ? [0.5, 0.82, 0.97] : [0.62, 1]) { rows.push(side + dome * t); const step = tier === 0 ? 0.1 : 0.16; v.push([at, at + step]); at += step; }
-  const b: Ribbed = { axis, count, half, deep: (s) => (tier ? 0.08 : 0.2 + 0.03 * eased(s / 0.2)), rows, skin: (k, j) => [tier === 2 ? "ribBarrelFar" : "ribBarrel", pick[k * 7 % 499] < 0.5, 1 - v[j][1], 1 - v[j][0]], cut: () => (near ? [0, 0.18, 0.5, 0.82, 1] : [0, 0.5, 1]), slip: (k, s) => (s < 0.01 || s >= side ? 0 : (pick[(k * 13 + 5) % 499] - 0.5) * 0.05) };
+  const count = near ? Math.round(between(age, 15, 21)) : tier === 1 ? 14 : 8, side = L - dome, rich = age < 0.5, step = rich ? 0.043 : 0.057;
+  // The cushions sit 4 to 6 cm apart along a rib's crest, closer where it narrows to the top. The skin's picture has five of them, one every 0.195 of its height, and is
+  // laid on so that each cushion in it lies where the shape's spines come out.
+  const FIRST = 0.142, EACH = 0.195, sums = [0], fine = 80;
+  for (let i = 0; i < fine; i++) { const s = ((i + 0.5) / fine) * L, e = 0.004, slope = (half(Math.min(L, s + e)) - half(s - e)) / (2 * e); sums.push(sums[i] + ((L / fine) * Math.min(3, Math.hypot(1, slope))) / (step * (0.62 + 0.38 * Math.min(1, half(s) / R)))); }
+  const nth = (s: number) => { const q = (Math.min(1, Math.max(0, s / L)) * fine) * 0.99999, i = Math.floor(q); return sums[i] + (sums[i + 1] - sums[i]) * (q - i); }, first = (k: number) => pick[(k * 13 + 5) % 499];
+  const rows = [0], n = tier === 2 ? 1 : Math.max(1, Math.ceil(nth(side) / 3.2));
+  for (let i = 1; i <= n; i++) rows.push((side * i) / n);
+  for (const t of tier === 0 ? [0.34, 0.62, 0.84, 0.97] : tier === 1 ? [0.5, 0.82, 0.97] : [0.62, 1]) rows.push(side + dome * t);
+  const skin = (k: number, j: number): [HerbCellName, boolean, number, number] => {
+    // (From afar its picture still has the spines on it.)
+    const cell = tier ? "ribBarrelFar" : "ribBarrel", much = Math.min(4, nth(rows[j + 1]) - nth(rows[j])) * EACH, from = FIRST + EACH * ((((nth(rows[j]) - first(k)) % 1) + 1) % 1);
+    if (tier === 2) return [cell, k % 2 === 0, 0.05 + 0.4 * (j % 2), 0.45 + 0.4 * (j % 2)];
+    const low = Math.ceil((0.004 - from) / EACH), many = Math.max(1, Math.floor((0.996 - much - from) / EACH) - low + 1), v = from + EACH * (low + Math.floor(pick[(k * 7 + j * 31) % 499] * many));
+    return [cell, pick[k * 7 % 499] < 0.5, v, Math.min(1, v + much)];
+  };
+  // (Rounded over its crest, sharp in the groove.)
+  const b: Ribbed = { axis, count, half, deep: (s) => (tier ? 0.08 : 0.2 + 0.03 * eased(s / 0.2)), rows, skin, cut: () => (near ? [0, 0.15, 0.36, 0.64, 0.85, 1] : [0, 0.5, 1]) };
   ribbed(pen, b);
   // Its top is felt, with the flowers in a ring round it; the yellow fruit stays there until the next ones come.
   const tip = axis.at(L), ring = between(rnd(), 0, TAU), many = Math.round(between(age, 7, 13)), felt = fork(rnd);
   if (tier < 2) {
-    cap(pen, add(tip.p, tip.way, -R * 0.075), tip.way, R * 0.32, R * 0.11, "woolBarrel", near ? 10 : 6, near ? 2 : 1);
-    // (Young spines crowd out of the felt and lean over its edge.)
+    cap(pen, add(tip.p, tip.way, -R * 0.09), tip.way, R * 0.36, R * 0.12, "woolBarrel", near ? 10 : 6, near ? 3 : 1, near ? R * 0.07 : 0);
+    // (Young spines, red and straw, stand so close in it that hardly any felt shows, and lean out over its edge.)
     pen.shade = SPINE;
-    for (let i = 0; i < 52; i++) {
-      const a = i * 2.39996, r = ((i + 0.5) / 52) ** 0.42 * R * 0.35, out = add(share(tip.side, Math.cos(a)), tip.other, Math.sin(a)), foot = add(add(tip.p, out, r), tip.way, -R * (0.03 + 0.05 * (r / (R * 0.35)) ** 2));
-      pen.tone = felt(); const way = unit(add(add(tip.way, out, 0.15 + (1.6 * r) / R), any(felt, 0.35))), long = between(felt(), 0.024, 0.046) * (near ? 1 : 1.3);
-      if (stays(i, near ? 1 : 0.23)) bristle(pen, [foot, add(foot, way, long)], (t) => (near ? 0.0013 : 0.0022) * (1 - 0.7 * t), i % 3 ? "needleRed" : "needlePale");
+    for (let i = 0; i < 84; i++) {
+      const a = i * 2.39996, r = Math.sqrt((i + 0.5) / 84) * R * 0.37, out = add(share(tip.side, Math.cos(a)), tip.other, Math.sin(a)), foot = add(add(tip.p, out, r), tip.way, -R * (0.05 + 0.06 * (r / (R * 0.37)) ** 2));
+      pen.tone = felt(); const way = unit(add(add(tip.way, out, (2.1 * r) / R - 0.12), any(felt, 0.45))), long = between(felt(), 0.018, 0.034) * (near ? 0.8 + (0.6 * r) / (R * 0.37) : 1.5);
+      if (stays(i, near ? 1 : 0.12)) bristle(pen, [foot, add(foot, way, long)], () => near ? 0.0011 : 0.0024, i % 5 > 1 ? "needleRed" : "needlePale");
     }
     pen.tone = 0.5;
   }
@@ -247,21 +274,28 @@ const barrelCactus: Grower = (pen, rnd, tier) => {
   if (tier === 2) return;
   // The spines: from each cushion a stout hook, straight ones round it.
   pen.shade = SPINE; pen.tone = 0.5;
-  const rich = age < 0.5, step = near ? (rich ? 0.043 : 0.057) : 0.09;
+  const arc = (count * L) / step > 230 ? 3 : 4;
   for (let k = 0; k < count; k++) {
     const d = fork(rnd);
-    for (let s = between(d(), 0.03, 0.06), i = 0; s < L - dome * 0.06 && i < 60; i++) {
+    for (let i = 0; i < 60; i++) {
+      // (The place of its next cushion: `nth` read backwards.)
+      const want = i + first(k); let q = 0; while (q < fine && sums[q + 1] < want) q++;
+      const s = ((q + (want - sums[q]) / Math.max(1e-6, sums[Math.min(fine, q + 1)] - sums[q])) / fine) * L;
+      if (q >= fine || s > L - dome * 0.05) break;
+      if (tier && i % 2) continue;
+      if (s < 0.015) continue;
       const f = axis.at(s), a = ((k + 0.5) / count) * TAU, r = half(s), e = 0.01, slope = (half(Math.min(L, s + e)) - half(s - e)) / (2 * e), flat = add([f.side[0] * Math.cos(a), f.side[1] * Math.cos(a), f.side[2] * Math.cos(a)] as V3, f.other, Math.sin(a));
       const n = unit(add(flat, f.way, -slope)), up = unit(add(f.way, flat, slope)), across = cross(n, up), foot = add(add(f.p, flat, r), n, -0.004), size = between(d(), 0.85, 1.12) * (0.75 + 0.25 * Math.min(1, r / R)) * (near ? 1 : 1.5);
       const spine = (x: number, y: number, z: number, long: number, wide: number, cell: HerbCellName, hook = 0) => {
         const way = unit(add(add([n[0] * z, n[1] * z, n[2] * z] as V3, up, y), across, x)), end = add(foot, way, long);
-        bristle(pen, !hook ? [foot, end] : [foot, add(add(foot, way, long * 0.74), up, hook * 0.05), add(add(foot, way, long * 0.96), up, -hook * 0.3), add(add(foot, way, long * 0.86), up, -hook)], (t) => wide * (1 - 0.72 * t), cell);
+        // (A hook is bent like a fishhook's end: an arc of 7 mm across over the top, in even steps; one step fewer on the tallest, which have the most of them.)
+        const on = (far: number, high: number) => add(add(foot, way, long * far), up, hook * high);
+        bristle(pen, !hook ? [foot, end] : [foot, ...Array.from({ length: arc + 1 }, (_, i) => { const turn = (2.85 * i) / arc; return on(0.78 + 0.16 * Math.sin(turn), 0.5 * Math.cos(turn) - 0.5); })], (t) => wide * (1 - 0.45 * t), cell);
       };
       const w = [d(), d(), d(), d(), d(), d()];
       spine((w[0] - 0.5) * 0.3, 0.1 + (w[1] - 0.5) * 0.3, 1, 0.05 * size, 0.0017, "needleRed", near ? 0.015 : 0);
       if (near) for (const [x, y, q] of [[0.9, 0.62, 2], [-0.9, 0.62, 3], [0.8, -0.75, 4], [-0.8, -0.75, 5]].slice(0, rich ? 4 : 2)) spine(x + (w[q] - 0.5) * 0.4, y + (w[(q + 1) % 6] - 0.5) * 0.4, 0.62, 0.038 * size * (0.85 + 0.3 * w[q]), 0.0009, q % 2 ? "needleRed" : "needlePale");
-      else spine(i % 2 ? 0.9 : -0.9, (w[2] - 0.5) * 1.5, 0.62, 0.04 * size, 0.0013, "needlePale");
-      s += (step * (0.62 + 0.38 * Math.min(1, r / R))) / Math.hypot(1, slope) ;
+      else spine(i % 4 ? 0.9 : -0.9, (w[2] - 0.5) * 1.5, 0.62, 0.04 * size, 0.0013, "needlePale");
     }
   }
 };
@@ -273,6 +307,13 @@ const PADS: readonly (readonly [HerbCellName, readonly number[]])[] = [
   ["padBlue", [0.465, 0.457, 0.445, 0.437, 0.433, 0.431, 0.445, 0.455, 0.441, 0.423, 0.411, 0.451, 0.489, 0.445, 0.419, 0.429]],
   ["padDust", [0.469, 0.469, 0.479, 0.455, 0.457, 0.469, 0.471, 0.487, 0.469, 0.433, 0.421, 0.457, 0.489, 0.439, 0.419, 0.433]],
 ];
+/** Where the cushions lie on each of them, across and up its picture in hundredths: out of these its spines come. */
+const CUSHIONS: readonly (readonly number[])[] = [
+  [50, 14, 73, 19, 57, 19, 42, 21, 70, 24, 51, 28, 29, 29, 85, 31, 66, 34, 17, 36, 40, 37, 86, 39, 56, 43, 26, 46, 95, 46, 8, 48, 77, 48, 44, 52, 95, 54, 14, 56, 65, 57, 31, 61, 86, 65, 52, 66, 9, 69, 17, 71, 22, 75, 72, 75, 42, 78, 87, 80, 22, 86, 57, 86, 73, 90, 42, 93, 61, 96, 52, 96],
+  [57, 13, 70, 14, 44, 14, 30, 19, 70, 22, 52, 23, 19, 23, 34, 27, 85, 29, 14, 32, 66, 32, 44, 35, 85, 38, 19, 39, 58, 43, 94, 43, 6, 44, 30, 46, 81, 47, 8, 52, 45, 52, 96, 53, 70, 54, 4, 57, 18, 58, 97, 60, 59, 60, 90, 62, 32, 63, 5, 65, 96, 68, 47, 69, 78, 70, 7, 70, 13, 73, 91, 74, 63, 76, 27, 78, 11, 78, 90, 79, 43, 82, 83, 83, 18, 85, 55, 88, 80, 88, 70, 88, 24, 89, 32, 91, 72, 92, 31, 93, 46, 94, 61, 95, 42, 96],
+  [52, 10, 31, 13, 43, 13, 64, 14, 50, 18, 76, 19, 35, 20, 22, 21, 62, 22, 78, 26, 43, 26, 23, 28, 57, 31, 32, 34, 74, 35, 12, 36, 90, 39, 48, 39, 18, 42, 66, 42, 7, 44, 36, 46, 87, 47, 54, 49, 8, 50, 23, 53, 95, 53, 76, 53, 42, 55, 6, 58, 92, 60, 63, 59, 11, 62, 30, 63, 50, 65, 81, 67, 93, 67, 10, 70, 67, 72, 21, 74, 38, 73, 88, 75, 55, 78, 14, 79, 86, 80, 78, 83, 21, 84, 33, 85, 46, 85, 65, 87, 73, 90, 28, 91, 53, 92, 63, 94, 54, 95],
+  [64, 10, 53, 13, 39, 15, 27, 16, 65, 18, 48, 21, 29, 22, 79, 23, 61, 27, 16, 30, 38, 30, 80, 32, 53, 36, 24, 38, 91, 38, 8, 39, 73, 40, 39, 43, 92, 45, 9, 45, 61, 48, 24, 51, 95, 53, 4, 54, 86, 54, 47, 54, 7, 61, 72, 60, 33, 61, 95, 61, 56, 65, 91, 69, 19, 69, 6, 71, 41, 71, 78, 74, 13, 79, 89, 78, 62, 79, 30, 82, 82, 85, 19, 86, 49, 86, 73, 89, 29, 91, 71, 93, 59, 94, 33, 95, 61, 96],
+];
 const PAD_MID = 0.52;
 interface Pad { at: V3; way: V3; face: V3; long: number; thick: number; kind: number; bend: number; level: number; tone: number }
 /** The rim's distance at a heading (radians). */
@@ -282,34 +323,38 @@ function onPad(p: Pad, u: number, v: number, z = 0): V3 {
   const wide = HERB_CELLS[PADS[p.kind][0]].aspect * p.long, y = (v - 0.03) * p.long;
   return add(add(add(p.at, p.way, y), cross(p.way, p.face), (u - 0.5) * wide), p.face, z + p.bend * y * (y / p.long));
 }
+/** Half its thickness, up its picture: it narrows to the foot. */
+const padThick = (p: Pad, v: number) => p.thick * (0.62 + 0.38 * eased(v / 0.35)) * 0.5;
 /** Where the rim is at a heading, and which way is out there. */
 function padEdge(p: Pad, a: number, f = 1): { at: V3; out: V3 } {
   const r = padRim(p, a) * f, wide = HERB_CELLS[PADS[p.kind][0]].aspect;
   return { at: onPad(p, 0.5 + Math.cos(a) * r, PAD_MID + Math.sin(a) * r), out: unit(add([p.way[0] * Math.sin(a), p.way[1] * Math.sin(a), p.way[2] * Math.sin(a)], cross(p.way, p.face), Math.cos(a) * (0.6 + 0.4 * wide))) };
 }
-/** A pad: two swollen faces that meet in a round rim. */
+/** A pad: two swollen faces that meet in a round rim, which has twice as many corners as they have inside, for it is what is seen against the sky. */
 function pad(pen: Pen, p: Pad, sides: number, plain: boolean) {
-  const cell = PADS[p.kind][0], thick = (v: number) => p.thick * (0.62 + 0.38 * eased(v / 0.35)) * 0.5;
+  const cell = PADS[p.kind][0], thick = (v: number) => padThick(p, v);
   for (const s of [1, -1]) {
-    const n: V3 = [p.face[0] * s, p.face[1] * s, p.face[2] * s], ring = (f: number, z: number, tilt: number) => Array.from({ length: sides }, (_, k) => {
-      const a = (k / sides) * TAU, r = padRim(p, a) * f, u = 0.5 + Math.cos(a) * r, v = PAD_MID + Math.sin(a) * r;
+    const n: V3 = [p.face[0] * s, p.face[1] * s, p.face[2] * s], ring = (many: number, f: number, z: number, tilt: number) => Array.from({ length: many }, (_, k) => {
+      const a = (k / many) * TAU, r = padRim(p, a) * f, u = 0.5 + Math.cos(a) * r, v = PAD_MID + Math.sin(a) * r;
       return pen.point(onPad(p, u, v, s * thick(v) * z), unit(add(n, padEdge(p, a).out, tilt)), cell, 0.5 + (u - 0.5) * 0.985, PAD_MID + (v - PAD_MID) * 0.985);
     });
-    const rim = ring(1, 0, 2.4), shoulder = plain ? null : ring(0.87, 0.78, 0.42), mid = pen.point(onPad(p, 0.5, PAD_MID, s * thick(PAD_MID)), n, cell, 0.5, PAD_MID);
+    const mid = pen.point(onPad(p, 0.5, PAD_MID, s * thick(PAD_MID)), n, cell, 0.5, PAD_MID);
+    if (plain) { const rim = ring(sides, 1, 0, 2.4); for (let k = 0; k < sides; k++) pen.face(rim[k], rim[(k + 1) % sides], mid); continue; }
+    const rim = ring(sides * 2, 1, 0, 2.2), shoulder = ring(sides, 0.9, 0.8, 0.5);
     for (let k = 0; k < sides; k++) {
-      const q = (k + 1) % sides, inner = shoulder ?? rim;
-      if (shoulder) pen.face(rim[k], rim[q], shoulder[k], rim[q], shoulder[q], shoulder[k]);
-      pen.face(inner[k], inner[q], mid);
+      const q = (k + 1) % sides, a = k * 2, b = a + 1, c = (a + 2) % (sides * 2);
+      pen.face(rim[a], rim[b], shoulder[k]); pen.face(rim[b], shoulder[q], shoulder[k]); pen.face(rim[b], rim[c], shoulder[q]);
+      pen.face(shoulder[k], shoulder[q], mid);
     }
   }
 }
 
 const PEAR_FLOWER = [[0.02, 0.22], [0.5, 0.46], [1, 1]] as const, PEAR_FRUIT = [[0, 0.3], [0.35, 0.78], [0.72, 0.94], [0.99, 0.6]] as const;
 const pricklyPear: Grower = (pen, rnd, tier) => {
-  const want = Math.round(between(rnd(), 32, 37)), big = between(rnd(), 0.94, 1.06), dice = fork(rnd), pads: (Pad & { taken: number[] })[] = [], spin = dice() * TAU, feet = 5;
+  const want = Math.round(between(rnd(), 32, 37)), big = between(rnd(), 0.94, 1.06), dice = fork(rnd), pads: (Pad & { taken: number[]; from?: V3 })[] = [], spin = dice() * TAU, feet = 5;
   for (let i = 0; i < feet; i++) {
     const d = fork(dice), yaw = spin + i * 2.39996, r = 0.3 * Math.sqrt((i + 0.3 * d()) / feet), way = unit(add(toward(yaw + (d() - 0.5) * 1.2, between(d(), 1.0, 1.45) - r), UP, 0.1)), long = between(d(), 0.29, 0.36) * big;
-    pads.push({ at: add([0, -0.07, 0], toward(yaw, 0), r), way, face: turned(squared(way, toward(yaw, 0.2)), way, (d() - 0.5) * 2.4), long, thick: 0.05, kind: 0, bend: (d() - 0.5) * 0.2, level: 0, tone: between(d(), 0.36, 0.5), taken: [] });
+    pads.push({ at: add([0, -0.07, 0], toward(yaw, 0), r), way, face: turned(squared(way, toward(yaw, 0.2)), way, (d() - 0.5) * 2.4), long, thick: 0.05, kind: i % 5 === 1 || i % 5 === 3 ? 0 : i % 2 ? 2 : 3, bend: (d() - 0.5) * 0.2, level: 0, tone: between(d(), 0.36, 0.5), taken: [] });
   }
   // Pads grow from the upper rims of pads, two or three to each, turned out of its plane; those that would lie on the ground or in another are left out.
   for (let i = 0; i < pads.length && pads.length < want; i++) {
@@ -317,10 +362,10 @@ const pricklyPear: Grower = (pen, rnd, tier) => {
     for (let k = 0; k < many; k++) for (let go = 0; go < 5; go++) {
       const d = fork(e0), a = top + ((k + 0.5) / many - 0.5) * (many === 1 ? 0 : 2.3) + (d() - 0.5) * (0.5 + go * 0.3), e = padEdge(p, a, 0.985), from: V3 = [p.at[0], 0, p.at[2]];
       const way = unit(add(add(add(e.out, UP, between(d(), 0.35, 1.0)), from, i % 3 ? 0.3 : -0.25), any(d, 0.26))), long = Math.min(0.35, Math.max(0.2, p.long * between(d(), 0.84, 1.02)));
-      const next = { at: e.at, way, face: turned(squared(way, p.face), way, (d() < 0.5 ? -1 : 1) * between(d(), 0.3, 1.4)), long, thick: Math.max(0.022, p.thick * 0.8), kind: 1, bend: (d() - 0.5) * 0.36, level: p.level + 1, tone: between(d(), 0.38, 0.62), taken: [] };
+      const next = { at: e.at, way, face: turned(squared(way, p.face), way, (d() < 0.5 ? -1 : 1) * between(d(), 0.3, 1.4)), long, thick: Math.max(0.026, p.thick * 0.82), kind: 1, bend: (d() - 0.5) * 0.36, level: p.level + 1, tone: between(d(), 0.38, 0.62), taken: [], from: padEdge(p, a, 0.93).at };
       const mid = onPad(next, 0.5, 0.55), tip = onPad(next, 0.5, 0.95), kind = d();
       if (pads.length >= want || p.taken.some((q) => Math.abs(q - a) < 0.5) || tip[1] < 0.16 || mid[1] < 0.12 || Math.hypot(mid[0], mid[2]) > 0.68 || pads.some((o) => Math.hypot(...add(onPad(o, 0.5, 0.55), mid, -1)) < 0.42 * long)) continue;
-      next.kind = p.level === 0 && kind < 0.35 ? 0 : p.level < 2 ? (kind < 0.65 ? 3 : 2) : kind < 0.5 ? 2 : 1;
+      next.kind = p.level === 0 && kind < 0.2 ? 0 : p.level < 2 ? (kind < 0.65 ? 3 : 2) : kind < 0.5 ? 2 : 1;
       p.taken.push(a); pads.push(next); break;
     }
   }
@@ -334,17 +379,17 @@ const pricklyPear: Grower = (pen, rnd, tier) => {
       const q = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => pen.point(onPad(p, u, v), p.face, PADS[p.kind][0], u, v));
       pen.face(q[0], q[1], q[2], q[1], q[3], q[2]);
     } else {
-      pen.shade = SKIN; pad(pen, p, near ? 14 : 8, !near);
+      pen.shade = SKIN; pad(pen, p, near ? 10 : 8, !near);
+      // Where it grows out of another pad there is a short thick neck, corky and brown, that runs into both.
+      if (near && p.from) { pen.tone = 0.5; const r = 0.6 * p.thick, foot = onPad(p, 0.5, 0.03); pen.tube([p.from, foot, onPad(p, 0.5, 0.1)], (t) => r * (1 - 0.55 * Math.abs(2 * t - 1)), "barkSage", 5); pen.tone = p.tone; }
       pen.shade = SPINE;
-      const needle = (at: V3, way: V3, long: number) => bristle(pen, [at, add(at, unit(way), long)], (t) => 0.0011 - 0.0008 * t, "needlePale");
-      for (let k = 0; k < 10; k++) {
-        const a = Math.PI * (0.5 + (k / 9 - 0.5) * 1.62) + (d() - 0.5) * 0.12, g = padEdge(p, a), long = between(d(), 0.018, 0.042), two = d(), w = any(d, 0.55);
-        if (near || k % 3 === 0) needle(add(g.at, g.out, -0.003), add(g.out, w, 0.75), long);
-        if (near && two < 0.3) needle(add(g.at, g.out, -0.003), add(g.out, [w[2], w[0], w[1]], -0.9), long * 0.8);
-      }
-      for (let k = 0; k < 6; k++) {
-        const a = d() * TAU, r = Math.sqrt(d()) * 0.8, side = k % 2 ? 1 : -1, rr = padRim(p, a) * r, long = between(d(), 0.016, 0.034), w = any(d, 0.4);
-        if (near && p.kind) needle(onPad(p, 0.5 + Math.cos(a) * rr, PAD_MID + Math.sin(a) * rr, side * p.thick * 0.46), add(add(share(p.face, side), p.way, -0.75), w), long);
+      const needle = (at: V3, way: V3, long: number) => bristle(pen, [at, add(at, unit(way), long)], () => 0.001, "needlePale"), at = CUSHIONS[p.kind];
+      // One to three pale spines of 2 to 4 cm to a cushion, from those that its picture has: on the rim straight out, on its two faces outward and a little down, each its own way.
+      for (let k = 0; k < at.length; k += 2) {
+        const u = at[k] / 100, v = at[k + 1] / 100, a = Math.atan2(v - PAD_MID, u - 0.5), f = Math.hypot(v - PAD_MID, u - 0.5) / padRim(p, a), long = between(d(), 0.017, 0.038), w = any(d, 0.6), side = d() < 0.5 ? 1 : -1, bare = d();
+        if (!near && k % 6) continue;
+        if (f > 0.9) { if (v > 0.25 && bare < 0.72) { const g = padEdge(p, a); needle(add(g.at, g.out, -0.003), add(g.out, w, 0.7), long); } }
+        else if (near && bare < (p.level ? 0.37 : 0.2)) { const z = padThick(p, v) * (1 - f ** 4) * side; needle(onPad(p, u, v, z), add(add(share(p.face, side), p.way, -0.35), w), long); }
       }
     }
     // Flowers along the upper rims of the outer pads, and where they stood the fruit.

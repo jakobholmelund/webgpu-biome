@@ -19,7 +19,7 @@ import { createShade } from "./shade.ts";
 import { PlantSite } from "./site.ts";
 import { STONES, layStones } from "./stones.ts";
 import type { GroveSky } from "./sky.ts";
-import { createPond } from "./water.ts";
+import { createPond, createWading } from "./water.ts";
 
 type Float = THREE.Node<"float">;
 type Vec2 = THREE.Node<"vec2">;
@@ -34,6 +34,8 @@ const N = SIDE / CELL + 1;
 const X0 = -SIDE / 2;
 /** The sun on the water, beside its light on a leaf. */
 const GLINT = new THREE.Vector3(2.27, 2.18, 1.96);
+/** The pond's water: brown with the wood's leaves. */
+const POOL = { deep: [0.012, 0.03, 0.03], murk: 0.5 } as const;
 /** Side of the square round the pond that has rocks and wild plants (m). Past it they are too far off to tell. */
 const NEAR = 216;
 
@@ -193,7 +195,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const site = survey();
   const scene = new THREE.Scene();
   const sun = new THREE.Vector3(), uSun = uniform(sun), uTime = uniform(0);
-  const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3());
+  const uShade = uniform(new THREE.Vector3()), uDay = uniform(new THREE.Vector3(1, 1, 1)), uGlint = uniform(new THREE.Vector3()), uSunTint = uniform(new THREE.Vector3()), uNoSun = uniform(0), skyOf = new THREE.Vector3();
+  let lawn: THREE.Vector3 | null = null;
   const uGrass = uniform(new THREE.Vector3(1, 1, 1)), uTall = uniform(1), uFresh = uniform(0), uTurned = uniform(0);
   const noise = noiseTexture();
   noise.anisotropy = 8;
@@ -206,6 +209,10 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     // (Under the horizon it lights nothing: its colour is none. Held a little over it, no side of a leaf turns odd.)
     sun.setY(Math.max(0.02, sun.y)).normalize();
     for (const env of lit) { env.sun.copy(sun); env.sunTint.set(...hour.sun); env.shadeTint.set(...hour.shade); }
+    // (The grass is drawn as so much shade and so much sun, wherever the sun reaches. With none in the sky a blade in the open would be
+    // darker than one under a tree, and a daisy between them a lamp: what is over all of it then is the one sky.)
+    uNoSun.value = 1 - THREE.MathUtils.smoothstep(hour.sun[1] / hour.shade[1], 0, 0.6);
+    lawn?.max(skyOf.set(...hour.shade).multiplyScalar(0.5));
     uShade.value.set(...hour.shade);
     uSunTint.value.set(...hour.sun);
     uDay.value.set(hour.shade[0] / 0.47, hour.shade[1] / 0.54, hour.shade[2] / 0.64);
@@ -267,6 +274,10 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     return { share: GROUND_LAYERS.map((id) => share[id]), stand, path, under, wet: s.g };
   };
 
+  const wading = createWading({ noise, time: uTime as unknown as Float, sun: vec3(uSun) as unknown as Vec3, deep: POOL.deep, murk: POOL.murk });
+  /** The air before a thing, and the water before it where it stands in some. */
+  const past = (colour: Vec3, at: Vec3): Vec3 => air(wading.seen(colour, at), at);
+
   // Loose on top of the ground: fallen leaves, twigs, cones. (Begun here for its picture's sake: see above.)
   const slopeAt = (xz: Vec2) => normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r)));
   const strewn = createGroundLitter({
@@ -310,34 +321,37 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   await new Promise((r) => setTimeout(r));
   const grid = { nx: N, nz: N, x0: X0, z0: X0, cell: CELL };
   // A meadow is no lawn: the lush of it, what has gone to seed, the dry banks, and thin soft grass where the wood's shade begins.
-  const sown = cloneSpecies([GRASSES.rough, GRASSES.hayMeadow, GRASSES.fescueInSeed, MORE_PLANTS.rush, GRASSES.hayMeadow, GRASSES.rough]);
-  Object.assign(sown[0], { color: "#61793f", variation: 0.3, height: 0.12, dry: 0.09, blooms: [
+  const sown = cloneSpecies([GRASSES.commonBent, GRASSES.hayMeadow, GRASSES.fescueInSeed, MORE_PLANTS.rush, GRASSES.hayMeadow, GRASSES.commonBent]);
+  Object.assign(sown[0], { color: "#5f7643", variation: 0.32, height: 0.13, density: 1.4, dry: 0.13, seedShare: 0.05, seedTint: [1.35, 1.18, 0.96], blooms: [
     { flower: "daisy", perM2: 16, cover: 0.2, site: 0, where: "drifts" }, { flower: "clover", perM2: 12, cover: 0.2, site: 0, where: "drifts" },
     { flower: "selfheal", perM2: 9, cover: 0.14, site: 0, where: "drifts" }, { flower: "plantain", perM2: 6, cover: 0.25, site: 0.2, where: "drifts" }] });
-  Object.assign(sown[1], { color: "#64813f", height: 0.38, heightSpread: 0.75, variation: 0.34, dry: 0.09, seedShare: 0.08, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.78, 0.88, 0.8], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [
+  Object.assign(sown[1], { color: "#647c46", height: 0.38, heightSpread: 0.75, width: 0.004, widthSpread: 0.0024, density: 0.75, variation: 0.34, dry: 0.13, seedShare: 0.08, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.78, 0.88, 0.8], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [
     { flower: "buttercup", perM2: 20, cover: 0.32, site: -0.3, where: "drifts" }, { flower: "redClover", perM2: 13, cover: 0.2, site: 0, where: "drifts" },
     { flower: "oxeye", perM2: 15, cover: 0.24, site: 0.1, where: "drifts" }, { flower: "plantain", perM2: 7, cover: 0.3, site: 0, where: "drifts" }] });
   Object.assign(sown[2], { color: "#8c9560", density: 1, clump: 0.7, seedShare: 0.24, variation: 0.3 });
   Object.assign(sown[4], { name: "Hay meadow in seed", color: "#6f8450", height: 0.52, heightSpread: 0.85, variation: 0.36, dry: 0.2, seedShare: 0.34, density: 0.75, seedTint: [1.55, 1.24, 0.98], patchKind: "blotches", patch: 0.3, patchSize: 4, patchSite: 0.3, patchTint: [1.14, 1.05, 0.86], patchTall: 0.86, mosaic: 0.24, mosaicSize: 2, blooms: [
     { flower: "oxeye", perM2: 17, cover: 0.34, site: 0.1, where: "drifts" }, { flower: "knapweed", perM2: 12, cover: 0.3, site: 0, where: "drifts" },
     { flower: "yarrow", perM2: 8, cover: 0.22, site: 0.2, where: "drifts" }, { flower: "catsear", perM2: 9, cover: 0.2, site: 0.4, where: "drifts" }] });
-  Object.assign(sown[5], { name: "Wood grass", color: "#567239", height: 0.2, heightSpread: 0.7, variation: 0.3, density: 0.62, dry: 0.12, splay: 1.2, droop: 1.5, clump: 1, seedShare: 0, blooms: [
+  Object.assign(sown[5], { name: "Wood grass", color: "#56703d", height: 0.2, heightSpread: 0.7, width: 0.0024, widthSpread: 0.001, variation: 0.3, density: 0.62, dry: 0.12, splay: 1.2, droop: 1.5, clump: 1, seedShare: 0, blooms: [
     { flower: "speedwell", perM2: 20, cover: 0.24, site: 0, where: "drifts" }, { flower: "buttercup", perM2: 5, cover: 0.12, site: 0, where: "drifts" }] });
   for (const s of sown) s.edgeBlend = 1.1;
   const kinds = speciesMap({ ids: site.ids, ...grid });
   const grass = createGrass({
-    height: heightGrid({ heights: site.heights, ...grid }), species: sown, noise, world: { sun: sunAt, air, tint: () => vec3(uGrass) }, livingFields: { canopy: true },
+    height: heightGrid({ heights: site.heights, ...grid }), species: sown, noise, world: { sun: (xz) => max(sunAt(xz), uNoSun) as unknown as Float, air, tint: () => vec3(uGrass) }, livingFields: { canopy: true },
     map: { ...kinds, sample: (xz) => { const g = grassAt(xz), kind = kinds.sample(xz); return { ...kind, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y.mul(uTall) }; }, dispose: () => kinds.dispose() },
   });
+  lawn = grass.environment.sunTint;
   light(grass.environment);
   grass.look.bare.setRGB(0.12, 0.085, 0.05);
+  // (As in the made places: duller light through its leaves, and flowers that lie as they grow.)
+  Object.assign(grass.look, { through: [1.08, 1.24, 0.32], flowersLie: 0.6, growth: 0.6 });
   scene.add(grass.object);
 
   const rocks = createScannedRocks({
     instances: site.stones.instances, assets: STONES,
     world: {
-      ground: (xz) => field(xz).r, air,
-      sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 10),
+      ground: (xz) => field(xz).r, air: past,
+      sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 10).mul(wading.lit(at)) as unknown as Float,
       // (Leaves lie at a stone's foot under the crowns; out in the grass and by the water it stands in earth.)
       soil: (xz, leaves) => {
         const rough = clamp(dot(leaves, vec3(0.33)).div(0.1), 0.35, 1.9), open = mix(vec3(0.052, 0.038, 0.024), vec3(0.165, 0.155, 0.07), grassAt(xz).x);
@@ -353,7 +367,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const flora = createFlora({
     photographed: true,
     instances: site.plants, species: site.plantSpecies, temporal: true,
-    world: { height: (xz) => ({ height: field(xz).r, normal: normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8), air },
+    world: { height: (xz) => ({ height: field(xz).r, normal: normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))) }), sun: (xz) => shade.past(xz), sun3d: (at, normal) => shade.onThing(at, normal, 8), air: past },
   });
   light(flora.environment);
   flora.environment.day = first.season.date;
@@ -373,7 +387,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     const up = normalize(vec3(field(xz.sub(vec2(0.75, 0))).r.sub(field(xz.add(vec2(0.75, 0))).r), 1.5, field(xz.sub(vec2(0, 0.75))).r.sub(field(xz.add(vec2(0, 0.75))).r))).toVar();
     const turned = vec2(xz.x.mul(0.81).add(xz.y.mul(0.59)), xz.y.mul(0.81).sub(xz.x.mul(0.59)));
     const { share, stand, under } = lies(xz);
-    const laid = scans.lay({ xz, share, noise });
+    const laid = scans.lay({ xz: xz.add(wading.bent(at as unknown as Vec3)) as unknown as Vec2, share, noise });
     const lean = laid.normal, n = normalize(vec3(up.x.add(lean.x), up.y.mul(max(lean.y, 0.2)), up.z.add(lean.z))).toVar();
     // (Wet earth is dark and shines: at the water's edge, and as far up as the pond draws.)
     const wet = float(1).sub(smoothstep(0.02, 0.4, at.y)).toVar();
@@ -382,10 +396,10 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     // (This autumn's leaves lie gold on last year's.)
     const gold = smoothstep(0.2, 0.7, share[0]).mul(uFresh).mul(smoothstep(0.35, 0.65, laid.height.add(slow.b.sub(0.5)))).mul(0.7);
     const colour = laid.color.mul(mix(vec3(1), vec3(1.75, 1.12, 0.55), gold)).mul(tone).mul(mix(float(1), float(0.5), wet)).toVar();
-    const sunny = sunAt(xz).toVar();
+    const sunny = sunAt(xz).mul(wading.lit(at as unknown as Vec3)).toVar();
     const bright = vec3(uSunTint).mul(max(dot(n, uSun), 0)), sky = vec3(uShade).mul(n.y.mul(0.35).add(0.65)).mul(laid.open.mul(0.75).add(0.25)).mul(soilAt(xz).a);
     const look = normalize(cameraPosition.sub(at)), half = normalize(look.add(uSun)), rough = mix(laid.roughness, float(0.3), wet);
-    const tight = float(2).div(pow(rough, 4)).sub(1.9), shine = pow(max(dot(n, half), 0), tight).mul(tight.add(2)).mul(0.125).mul(mix(float(0.02), float(0.05), wet));
+    const tight = float(2).div(pow(rough, 4)).sub(1.9), shine = pow(max(dot(n, half), 0), tight).mul(tight.add(2)).mul(0.125).mul(mix(float(0.02), float(0.05), wet)).mul(smoothstep(-0.02, 0.01, at.y));
     const own = colour.mul(bright.mul(sunny).mul(laid.open.mul(0.4).add(0.6)).add(sky)).add(vec3(uSunTint).mul(shine).mul(sunny).mul(max(dot(n, uSun), 0))).toVar();
     // Where grass stands, the eye sees blades and not what they grow from: more of them the farther off, and the flatter it looks.
     // (`grass.groundColor(xz)` already includes `mix(inShade(), 1, sunReach)` via `world.sun`, so multiply by `grass.light(up)` once.)
@@ -395,7 +409,9 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     meadow.assign(mix(meadow, meadow.mul(mix(vec3(1), vec3(1.24, 1.14, 0.94), straw)).mul(mix(vec3(1), vec3(0.82, 0.88, 0.82), hollow)), far));
     const hides = smoothstep(0.05, 0.75, stand).mul(mix(float(0.35), float(1), smoothstep(4, 18, away)));
     own.assign(mix(own, meadow, hides.mul(float(1).sub(under))));
-    return vec4(air(own, at), 1);
+    // (And between the blades near by it is seen past them: earth in their shade, the darker the thicker they stand. Under open sky without the sun light reaches it from all sides, so there less.)
+    own.mulAssign(mix(float(1), mix(float(0.8), float(0.5), sunny.mul(float(1).sub(uNoSun))), smoothstep(0.08, 0.85, stand).mul(float(1).sub(smoothstep(5, 34, away))).mul(float(1).sub(under))));
+    return vec4(past(own as unknown as Vec3, at as unknown as Vec3), 1);
   })();
   const land = new THREE.Mesh(plane, soil);
   land.name = "grove-ground";
@@ -419,7 +435,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   const hills = createHills({ noise, sun: vec3(uSun), sunTint: vec3(uSunTint), shadeTint: vec3(uShade), turned: float(uTurned), air });
   scene.add(hills.object);
 
-  const pond = createPond({ ground: (xz) => field(xz).r, sunAt, noise, sun: uSun, time: uTime, air, shallow: [0.075, 0.085, 0.045], deep: [0.012, 0.03, 0.03], day: uDay, glint: uGlint, x: 0, z: -4, width: 84, depth: 52 });
+  const pond = createPond({ ground: (xz) => field(xz).r, sunAt, noise, sun: uSun, time: uTime, air, shallow: [0.075, 0.085, 0.045], deep: POOL.deep, murk: POOL.murk, day: uDay, glint: uGlint, x: 0, z: -4, width: 84, depth: 52 });
   scene.add(pond.mesh);
 
   // (Butterflies where the meadow is open and in flower, fireflies along the wood's edge and the bank.)
