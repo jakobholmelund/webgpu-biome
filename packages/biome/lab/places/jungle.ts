@@ -81,7 +81,7 @@ export function plant(): Placed[] {
   return out;
 }
 
-/** Lianas, out of the crowns round the clearing: some hang free, some run from tree to tree. */
+/** Lianas, leafy climbers, and hanging moss curtains round the clearing and down the north cliff wall. */
 function hang(stand: readonly Placed[]): Vine[] {
   const roll = dice(311), out: Vine[] = [], big = stand.filter((t) => ["giant", "giantLean", "canopyWide", "canopyTall", "longleafWide", "longleafTall"].includes(SHAPES[t.shape].id) && Math.hypot(t.x, t.z) < 62);
   const up = (t: Placed, out2: number, a: number, y: number): [number, number, number] => [t.x + Math.sin(a) * out2, t.y + y, t.z + Math.cos(a) * out2];
@@ -90,15 +90,45 @@ function hang(stand: readonly Placed[]): Vine[] {
     for (let k = Math.floor(1 + roll() * 5); k > 0; k--) {
       const a = roll() * TAU, from = up(t, (0.2 + 0.45 * roll()) * reach, a, base + (0.1 + 0.25 * roll()) * (s.height * t.scale - base)), land = heightAt(from[0], from[2]);
       if (pathAt(from[0], from[2]) > -1) continue;
-      out.push({ from, down: roll() < 0.3 ? land - 0.1 : land + 1.4 + 4.5 * roll(), thick: 0.025 + 0.055 * roll() ** 2, seed: roll() });
+      out.push({ from, down: roll() < 0.3 ? land - 0.1 : land + 1.4 + 4.5 * roll(), thick: 0.025 + 0.055 * roll() ** 2, seed: roll(), kind: "liana", leafy: roll() < 0.58, leafScale: 0.85 + 0.5 * roll() });
+    }
+    // Delicate hanging moss & beard-lichen curtains draping from clearing-edge boughs
+    if (Math.hypot(t.x, t.z) < 42) {
+      for (let c = Math.floor(2 + roll() * 4); c > 0; c--) {
+        const a = roll() * TAU, from = up(t, (0.28 + 0.52 * roll()) * reach, a, base + (0.04 + 0.2 * roll()) * (s.height * t.scale - base)), land = heightAt(from[0], from[2]);
+        const drop = Math.min(from[1] - (land + 1.8), 1.6 + 3.2 * roll());
+        if (drop < 1.0 || pathAt(from[0], from[2]) > -0.6) continue;
+        out.push({ from, down: from[1] - drop, thick: 0.045 + 0.04 * roll(), seed: roll(), kind: "curtain" });
+      }
     }
     for (const q of big) {
       const d = Math.hypot(q.x - t.x, q.z - t.z);
       if (q === t || d > 17 || d < 5 || roll() > 0.16) continue;
       const a = Math.atan2(q.x - t.x, q.z - t.z), y = base * (0.75 + 0.3 * roll()), from = up(t, SHAPES[t.shape].trunkRadius * t.scale * 0.6, a, y), to = up(q, SHAPES[q.shape].trunkRadius * q.scale * 0.6, a + Math.PI, SHAPES[q.shape].crownBase * q.scale * (0.75 + 0.3 * roll()));
       const mid = heightAt((from[0] + to[0]) / 2, (from[2] + to[2]) / 2), sag = Math.min(0.45 * d, (from[1] + to[1]) / 2 - mid - 2.6);
-      if (sag > 0.5) out.push({ from, to, sag: sag * (0.45 + 0.55 * roll()), thick: 0.035 + 0.06 * roll(), seed: roll() });
+      if (sag > 0.5) out.push({ from, to, sag: sag * (0.45 + 0.55 * roll()), thick: 0.035 + 0.06 * roll(), seed: roll(), kind: "liana", leafy: roll() < 0.55, leafScale: 0.9 + 0.45 * roll() });
     }
+  }
+  // Leafy cliff climbers draping freely down the front of the mossy north rock wall beside the waterfall
+  const wallRoll = dice(619);
+  for (let x = -15; x <= 14; x += 1.65) {
+    if (Math.abs(x - FALL) < 2.8 || wall(x) < 0.35 || wallRoll() < 0.25) continue;
+    const jx = x + (wallRoll() - 0.5) * 0.8;
+    const zFoot = behind(jx, 0);
+    const zTop = zFoot - (1.2 + 0.6 * wallRoll());
+    const yTop = Math.max(5.8, heightAt(jx, zTop) + 0.45);
+    const drop = 2.6 + 3.0 * wallRoll();
+    const zBot = zFoot + (0.45 + 0.55 * wallRoll());
+    out.push({
+      from: [jx, yTop, zTop],
+      to: [jx + (wallRoll() - 0.5) * 0.65, Math.max(0.65, yTop - drop), zBot],
+      sag: 0.35 + 0.4 * wallRoll(),
+      thick: 0.014 + 0.008 * wallRoll(),
+      seed: wallRoll(),
+      kind: "climber",
+      leafy: true,
+      leafScale: 0.95 + 0.45 * wallRoll(),
+    });
   }
   return out;
 }
