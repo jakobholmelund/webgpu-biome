@@ -91,8 +91,10 @@ type UVec2ReadStorage = { element(idx: UInt): THREE.Node<"uvec2"> };
 const GPU_BUF_MAP_READ = 0x0001;
 const GPU_BUF_COPY_SRC = 0x0004;
 const GPU_BUF_COPY_DST = 0x0008;
+const GPU_BUF_VERTEX = 0x0020;
 const GPU_BUF_UNIFORM = 0x0040;
 const GPU_BUF_STORAGE = 0x0080;
+const GPU_STORAGE_USAGE = GPU_BUF_STORAGE | GPU_BUF_VERTEX | GPU_BUF_COPY_SRC | GPU_BUF_COPY_DST;
 const GPU_MAP_READ = 0x0001;
 
 const asFloat = (n: unknown): Float => n as unknown as Float;
@@ -222,6 +224,7 @@ export interface FarLeavesController {
   readonly mesh: THREE.Mesh;
   readonly faults: string[];
   readonly resolvedMode: "64bit" | "32bit";
+  readonly ready: boolean;
   readonly width: number;
   readonly height: number;
   readonly placeCompute: THREE.ComputeNode;
@@ -642,14 +645,14 @@ ${isPainterly ? painterlyFn : realFn}
 `;
 }
 
-function buildLightBodyWgsl(strideVec4: number, mean: number): string {
+function buildLightBodyWgsl(strideVec4: number, mean: number, colTarget: string): string {
   if (mean <= 1) {
     return /* wgsl */ `
   let L = ((info & 0x3ffffu) + (j + u32(fract(seed * 41.3) * f32(many))) % many) * ${strideVec4}u;
   let l0 = leaf[L]; let l1 = leaf[L + 1u]; let l2 = leaf[L + 2u]; let l4 = leaf[L + 4u]; let l5 = leaf[L + 5u];
   let off = M * leaf[L + 6u].xyz;
   let nm = normalize(M * l4.xyz);
-  colours[at] = tensUp(shadeLeaf(R, root + off, off, nm, l1.w, l2.w, l5, seed, sp.x, l0.z));`;
+  ${colTarget} = tensUp(shadeLeaf(R, root + off, off, nm, l1.w, l2.w, l5, seed, sp.x, l0.z));`;
   }
   return /* wgsl */ `
   let stands = clamp(bitcast<f32>(outBuf[R + 19u]), 1.0, ${mean}.0);
@@ -664,7 +667,7 @@ function buildLightBodyWgsl(strideVec4: number, mean: number): string {
     sum += w * shadeLeaf(R, root + off, off, nm, l1.w, l2.w, l5, seed, sp.x, l0.z);
     all += w;
   }
-  colours[at] = tensUp(sum / all);`;
+  ${colTarget} = tensUp(sum / all);`;
 }
 
 function buildProjectLoopWgsl(
@@ -790,11 +793,9 @@ function buildRaster64Wgsl(
 @group(0) @binding(2) var<storage, read> leaf: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> vis: array<atomic<vec2u>>;
 @group(0) @binding(4) var<storage, read> state: array<u32>;
-@group(0) @binding(5) var<storage, read> seen: array<vec2u>;
-@group(0) @binding(6) var<storage, read_write> colours: array<u32>;
+@group(0) @binding(5) var<storage, read_write> visRW: array<vec2u>;
 @group(0) @binding(7) var<storage, read> activeTilesR: array<u32>;
 @group(0) @binding(8) var<storage, read_write> tileHit: array<atomic<u32>>;
-@group(0) @binding(9) var<storage, read_write> visClear: array<vec2u>;
 ${buildShadeHelpersWgsl(batch, isPainterly)}
 @compute @workgroup_size(64)
 fn clear(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
@@ -805,7 +806,7 @@ fn clear(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: 
   let maxY = min(tileY + ${TILE_SIZE}u, g.size.y);
   let stride = g.size.x;
   for (var py = tileY + (li >> 5u); py < maxY; py += 2u) {
-    visClear[py * stride + px] = vec2u(0u);
+    visRW[py * stride + px] = vec2u(0u);
   }
 }
 @compute @workgroup_size(${RASTER_WG_SIZE})
@@ -822,7 +823,7 @@ fn light(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: ve
   let py = ((packed >> 16u) << ${TILE_SHIFT}u) + ((wg.y >> 2u) << 3u) + lid.y;
   if (px >= g.size.x || py >= g.size.y) { return; }
   let at = py * g.size.x + px;
-  let v = seen[at];
+  let v = visRW[at];
   if (v.y == 0u) { return; }
   let R = (v.x & 0xffffffu) * ${FAR_LEAVES_REC}u;
   let j = v.x >> 24u;
@@ -838,7 +839,7 @@ fn light(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: ve
   let c3 = unpack2x16float(outBuf[R + 7u]);
   let M = mat3x3f(vec3f(c0, c1.x), vec3f(c1.y, c2), vec3f(c3, h8.x));
   let root = bitcast<vec3f>(vec3u(outBuf[R], outBuf[R + 1u], outBuf[R + 2u]));
-${buildLightBodyWgsl(strideVec4, mean)}
+${buildLightBodyWgsl(strideVec4, mean, "visRW[at].x")}
 }
 `;
 }
@@ -858,9 +859,7 @@ function buildRaster32Wgsl(
 @group(0) @binding(3) var<storage, read_write> visDepth: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read> state: array<u32>;
 @group(0) @binding(5) var<storage, read_write> visWho: array<u32>;
-@group(0) @binding(6) var<storage, read_write> colours: array<u32>;
 @group(0) @binding(7) var<storage, read> visDepthR: array<u32>;
-@group(0) @binding(8) var<storage, read> visWhoR: array<u32>;
 @group(0) @binding(9) var<storage, read> activeTilesR: array<u32>;
 @group(0) @binding(10) var<storage, read_write> tileHit: array<atomic<u32>>;
 @group(0) @binding(11) var<storage, read_write> visDepthClear: array<u32>;
@@ -896,7 +895,7 @@ fn light(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: ve
   if (px >= g.size.x || py >= g.size.y) { return; }
   let at = py * g.size.x + px;
   if (visDepthR[at] == 0u) { return; }
-  let who = visWhoR[at];
+  let who = visWho[at];
   let R = (who & 0xffffffu) * ${FAR_LEAVES_REC}u;
   let j = who >> 24u;
   let info = outBuf[R + 3u];
@@ -911,7 +910,7 @@ fn light(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: ve
   let c3 = unpack2x16float(outBuf[R + 7u]);
   let M = mat3x3f(vec3f(c0, c1.x), vec3f(c1.y, c2), vec3f(c3, h8.x));
   let root = bitcast<vec3f>(vec3u(outBuf[R], outBuf[R + 1u], outBuf[R + 2u]));
-${buildLightBodyWgsl(strideVec4, mean)}
+${buildLightBodyWgsl(strideVec4, mean, "visWho[at]")}
 }
 `;
 }
@@ -921,7 +920,52 @@ ${buildLightBodyWgsl(strideVec4, mean)}
  * Only instantiated lazily on first activation of `detail.farMode === "leaves"`.
  */
 export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeRows>(ctx: FarLeavesContext<TTree>): FarLeavesController {
-  const { renderer, group, cap, variantCount: V, speciesCount } = ctx;
+  // Destructure only live runtime handles so upload-once CPU arrays (`ctx.twigsArray`, `ctx.volBoxArray`,
+  // `ctx.table.data`) are never retained by closures after GPU upload.
+  const {
+    renderer,
+    group,
+    look,
+    cambiumMode: isCambium,
+    cap,
+    variantCount: V,
+    speciesCount,
+    treeRows,
+    speciesRows,
+    variantSizes,
+    world,
+    intoAir,
+    treesAttr,
+    treeFrameAttr,
+    speciesAttr,
+    treeFrameR,
+    cambiumTwigsR,
+    treeById,
+    fitOf,
+    boneWindVariant,
+    toWorld,
+    dirToWorld,
+    dirToTree,
+    cbSunWeightsNode,
+    makeRotVec3Gpu,
+    uSun,
+    uSunTint,
+    uShadeTint,
+    uWeather,
+    uStyle,
+    uStyle2,
+    uStyle3,
+    uStyle4,
+    uStyle5,
+    uThrough,
+    uWind,
+    uTime,
+    uDrawLeaves,
+    variantGrowBoost,
+    disposeOwned,
+    letGoOfMaterial,
+  } = ctx;
+  const varTwigsCopy = ctx.varTwigsArray.slice(0, Math.max(1, V) * 4);
   const backend = renderer.backend as unknown as {
     device?: GPUDevice;
     createStorageAttribute?: (a: unknown) => void;
@@ -951,27 +995,50 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     if (backend?.get?.(attr)?.buffer) backend.destroyAttribute?.(attr);
   };
 
+  /** Allocate a StorageBufferAttribute backed ONLY on the GPU (zero JS TypedArray allocation). */
+  const makeGpuOnlyAttr = (byteSize: number, itemSize: number, label: string): THREE.StorageBufferAttribute => {
+    const attr = new THREE.StorageBufferAttribute(new Uint32Array(0), itemSize);
+    attr.name = label;
+    if (dev && backend.get) {
+      const aligned = Math.max(4, Math.ceil(byteSize / 4) * 4);
+      backend.get(attr)!.buffer = dev.createBuffer({ label, size: aligned, usage: GPU_STORAGE_USAGE });
+    }
+    return attr;
+  };
+
+  /** Resize a GPU-only StorageBufferAttribute in place so Three.js refreshes only its bind group (no pipeline recompile). */
+  const resizeGpuOnlyAttr = (attr: THREE.StorageBufferAttribute, byteSize: number, label: string) => {
+    freeAttr(attr);
+    if (dev && backend.get) {
+      const aligned = Math.max(4, Math.ceil(byteSize / 4) * 4);
+      backend.get(attr)!.buffer = dev.createBuffer({ label, size: aligned, usage: GPU_STORAGE_USAGE });
+    }
+  };
+
   // Compute safe buffer capacities obeying WebGPU storage buffer binding limits.
   const totalVariantTwigs = Math.max(1, Math.floor(ctx.twigsArray.length / 20));
   let maxTwigsPerVar = 64;
   for (let v = 0; v < V; v++) {
-    const n = Math.round(ctx.varTwigsArray[v * 4 + 1] ?? 0);
+    const n = Math.round(varTwigsCopy[v * 4 + 1] ?? 0);
     if (n > maxTwigsPerVar) maxTwigsPerVar = n;
   }
   const maxBindBytes = dev?.limits?.maxStorageBufferBindingSize ?? 134_217_728;
   // Cap at 65,534 so sentinel `0xffff` safely marks overflowed chunk slots.
   const maxJobs = Math.min(65534, Math.max(64, cap));
-  // Size `outBuf = rec(maxTwigs * 80 B) + work(maxWorks * 4 B)` cleanly inside `maxBindBytes`:
-  // use exact `maxTwigsPerVar` so small stands with dense mature Cambium trees (6k-8k twigs/tree)
-  // never saturate `rec` or `work`, while capping total memory on giant courses (`cap > 10k`).
-  const budgetBytes = Math.min(maxBindBytes, ctx.cambiumMode ? 104_000_000 : 40_000_000);
-  const maxTwigsByLimit = Math.floor((budgetBytes * 0.72) / (FAR_LEAVES_REC * 4));
+  // Size `outBuf = rec(maxTwigs * 80 B) + work(maxWorks * 4 B)` cleanly inside `maxBindBytes`.
+  // In clump mode, scale budget by viewport pixel tier (`<= 1.2M px` phone/compact vs desktop) since
+  // twig emission scales with `pxPerM²`, keeping >= 1.7× headroom above worst-case vistas while saving GPU RAM.
+  const initSize = new THREE.Vector2();
+  renderer.getDrawingBufferSize(initSize);
+  const isCompactViewport = !isCambium && initSize.x * initSize.y > 0 && initSize.x * initSize.y <= 1_200_000;
+  const budgetBytes = Math.min(maxBindBytes, isCambium ? 104_000_000 : isCompactViewport ? 12_800_000 : 16_000_000);
+  const maxTwigsByLimit = Math.floor((budgetBytes * (isCambium ? 0.72 : 0.80)) / (FAR_LEAVES_REC * 4));
   const estTwigs = cap * maxTwigsPerVar;
-  const maxTwigsCap = ctx.cambiumMode ? 930_000 : 350_000;
-  const minTwigsFloor = ctx.cambiumMode ? 32_768 : 16_384;
+  const maxTwigsCap = isCambium ? 930_000 : isCompactViewport ? 130_000 : 160_000;
+  const minTwigsFloor = isCambium ? 32_768 : 16_384;
   const maxTwigs = Math.min(maxTwigsCap, Math.min(maxTwigsByLimit, Math.max(minTwigsFloor, estTwigs)));
   const maxWorksByLimit = Math.floor((budgetBytes - maxTwigs * FAR_LEAVES_REC * 4) / 4);
-  const maxWorksCap = ctx.cambiumMode ? 7_200_000 : 2_500_000;
+  const maxWorksCap = isCambium ? 7_200_000 : isCompactViewport ? 550_000 : 750_000;
   const maxWorks = Math.max(131_072, Math.min(maxWorksCap, Math.min(maxWorksByLimit, maxTwigs * 10)));
   const workOff = maxTwigs * FAR_LEAVES_REC;
   const maxChunks = Math.min(65_535, Math.max(512, Math.ceil((maxTwigs * 1.5) / CHUNK_SIZE)));
@@ -981,26 +1048,29 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const rasterDispatchY = maxWorks <= maxWorks1D ? 1 : 4;
   const batchesPerWgRow = (rasterDispatchY * RASTER_WG_SIZE) / BATCH_SIZE;
 
-  // Pack `jobs`, `chunks`, `perm`, and `volBox` into ONE uint storage buffer (`jobsChunksAttr`)
-  // so `place` stays strictly within WebGPU's 8-storage-buffer-per-stage limit.
+  // Pack `jobs`, `chunks`, `perm`, and optional `volBox` into ONE GPU-only uint storage buffer (`jobsChunksAttr`)
+  // so `place` stays strictly within WebGPU's 8-storage-buffer-per-stage limit with zero persistent CPU RAM.
+  const hasVolTex = Boolean(ctx.volBoxArray && ctx.volSunTex && ctx.volMetaTex && ctx.uCambiumVolPack);
   const jobsU32 = maxJobs * 12;
   const chunksOff = jobsU32;
   const permOff = chunksOff + maxChunks;
   const volBoxOff = permOff + totalVariantTwigs;
-  const volBoxU32 = Math.max(1, V) * 8;
+  const volBoxU32 = hasVolTex ? Math.max(1, V) * 8 : 0;
   const jobsChunksTotal = volBoxOff + volBoxU32;
 
-  const jobsChunksArr = new Uint32Array(jobsChunksTotal);
-  const perm = buildTwigPermutation(ctx.varTwigsArray, totalVariantTwigs, V);
-  jobsChunksArr.set(perm, permOff);
-  if (ctx.volBoxArray && ctx.volBoxArray.length >= volBoxU32) {
-    const vbU32 = new Uint32Array(ctx.volBoxArray.buffer, ctx.volBoxArray.byteOffset, volBoxU32);
-    jobsChunksArr.set(vbU32, volBoxOff);
+  const jobsChunksAttr = makeGpuOnlyAttr(jobsChunksTotal * 4, 1, "far-leaves-jobs-chunks");
+  if (dev) {
+    const jobsGpu = gpuBuf(jobsChunksAttr);
+    const perm = buildTwigPermutation(varTwigsCopy, totalVariantTwigs, V);
+    dev.queue.writeBuffer(jobsGpu, permOff * 4, perm);
+    if (hasVolTex && ctx.volBoxArray && ctx.volBoxArray.length >= volBoxU32) {
+      const vbU32 = new Uint32Array(ctx.volBoxArray.buffer, ctx.volBoxArray.byteOffset, volBoxU32);
+      dev.queue.writeBuffer(jobsGpu, volBoxOff * 4, vbU32);
+    }
   }
-  const jobsChunksAttr = new THREE.StorageBufferAttribute(jobsChunksArr, 1);
   const jobsChunksR = storage(jobsChunksAttr, "uint", jobsChunksTotal).toReadOnly();
 
-  const outAttr = new THREE.StorageBufferAttribute(new Uint32Array(workOff + maxWorks), 1);
+  const outAttr = makeGpuOnlyAttr((workOff + maxWorks) * 4, 1, "far-leaves-out");
   const outW = storage(outAttr, "uint", workOff + maxWorks);
 
   // `state`: [0] workBatches, [1] recTwigs, [2] activeJobs, [3] activeChunks, [4] activeTiles,
@@ -1017,17 +1087,17 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const lightDrawArgsAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array(zeroLightDrawArgs), 1);
 
   // Per-variant static metadata for `treePrep` (`3 vec4f` per variant).
-  const meanSizeSq = computeVariantMeanTwigSizeSq(ctx.varTwigsArray, ctx.twigsArray, V);
+  const meanSizeSq = computeVariantMeanTwigSizeSq(varTwigsCopy, ctx.twigsArray, V);
   const varMetaArr = new Float32Array(Math.max(1, V) * 12);
   const fillVarMeta = (table: LeafTable) => {
     for (let v = 0; v < V; v++) {
-      const f = ctx.varTwigsArray[v * 4] ?? 0;
-      const n = ctx.varTwigsArray[v * 4 + 1] ?? 0;
-      const sp = Math.round(ctx.varTwigsArray[v * 4 + 3] ?? 0);
+      const f = varTwigsCopy[v * 4] ?? 0;
+      const n = varTwigsCopy[v * 4 + 1] ?? 0;
+      const sp = Math.round(varTwigsCopy[v * 4 + 3] ?? 0);
       const info0 = table.info[sp * 3] ?? [0, 0, 0.3, 0];
       const cal = table.calibration[sp] ?? [1.28, 1.0, 1.0, 1.15];
-      const sz = ctx.variantSizes[v] ?? { height: 10, crownRadius: 4, isPalm: false };
-      const growBoost = ctx.variantGrowBoost?.[v] ?? 1.0;
+      const sz = variantSizes[v] ?? { height: 10, crownRadius: 4, isPalm: false };
+      const growBoost = variantGrowBoost?.[v] ?? 1.0;
       const o = v * 12;
       varMetaArr[o] = f;
       varMetaArr[o + 1] = n;
@@ -1057,8 +1127,11 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const uInfo = uniformArray(infoVecs, "vec4");
 
   // Local crown-volume sampler reading `volBox` from `jobsChunksR` (0 extra storage buffers!).
+  const volSunTex = ctx.volSunTex;
+  const volMetaTex = ctx.volMetaTex;
+  const uCambiumVolPack = ctx.uCambiumVolPack;
   const sampleVolLocal = (vIdx: UInt, pGrown: Vec3, sunW: Vec4) => {
-    if (!ctx.volBoxArray || !ctx.volSunTex || !ctx.volMetaTex || !ctx.uCambiumVolPack) {
+    if (!hasVolTex || !volSunTex || !volMetaTex || !uCambiumVolPack) {
       return { hasVol: float(0), volSun: float(1), volSky: float(1), crownDepth: float(0), volScatter: float(0) };
     }
     const vb = uint(volBoxOff).add(vIdx.mul(uint(8))).toConst();
@@ -1073,7 +1146,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       asFloat(uintBitsToFloat(jobsChunksR.element(vb.add(uint(5))))),
       asFloat(uintBitsToFloat(jobsChunksR.element(vb.add(uint(6))))),
     ).toConst();
-    const pack = ctx.uCambiumVolPack as unknown as Vec4;
+    const pack = uCambiumVolPack as unknown as Vec4;
     const col = floor(float(vIdx).div(pack.x).add(1e-3));
     const offset = vec3(col.mul(16), 0, float(vIdx).sub(col.mul(pack.x)).mul(16));
     const dims = pack.yzw;
@@ -1082,8 +1155,8 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     const inBoxXZ = smoothstep(float(-0.22), float(0.02), min(normP.x, normP.z)).mul(float(1).sub(smoothstep(float(0.98), float(1.22), max(normP.x, normP.z))));
     const texel = clamp(normP.mul(vec3(16, 16, 16)), vec3(0.5), vec3(15.5, 15.5, 15.5)).add(offset);
     const uvw = texel.div(dims);
-    const sunSample = texture3D(ctx.volSunTex, uvw, float(0));
-    const metaSample = texture3D(ctx.volMetaTex, uvw, float(0));
+    const sunSample = texture3D(volSunTex, uvw, float(0));
+    const metaSample = texture3D(volMetaTex, uvw, float(0));
     return {
       hasVol: lo.w.mul(inBoxY).mul(inBoxXZ),
       volSun: clamp(dot(sunSample, sunW), float(0.02), float(1.0)),
@@ -1096,7 +1169,6 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   // TSL `place` compute kernel: 8 storage buffers total (`treesR`, `variantsR`, `speciesR`,
   // `treeFrameR`, `cambiumTwigsR`, `jobsChunksR`, `outW`, `stateAtomic`), O(1) chunk lookup.
   const reach = 1.6;
-  const isCambium = ctx.cambiumMode;
   const placeCompute = computeKernel(
     Fn(() => {
       const chunkSlot = workgroupId.x.add(workgroupId.y.mul(uint(65535))).toConst();
@@ -1119,16 +1191,16 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
           const jCome = rd(8).toConst();
           const nTwigsF = rd(9).toConst();
 
-          const f1 = ctx.treeFrameR.element(treeId.mul(uint(3)).add(uint(1))).toConst();
+          const f1 = treeFrameR.element(treeId.mul(uint(3)).add(uint(1))).toConst();
           If(f1.z.greaterThan(0.001), () => {
-            const T = ctx.treeById(1, treeId);
+            const T = treeById(1, treeId);
             if (T.early) for (const n of T.early) n.toStack();
             const at = jobsChunksR.element(uint(permOff).add(firstTwig.add(rank))).mul(uint(5)).toConst();
-            const tw0 = asVec4(ctx.cambiumTwigsR.element(at)).toConst();
-            const tw1 = asVec4(ctx.cambiumTwigsR.element(at.add(uint(1)))).toConst();
-            const tw2 = asVec4(ctx.cambiumTwigsR.element(at.add(uint(2)))).toConst();
-            const tw3 = asVec4(ctx.cambiumTwigsR.element(at.add(uint(3)))).toConst();
-            const tw4 = asVec4(ctx.cambiumTwigsR.element(at.add(uint(4)))).toConst();
+            const tw0 = asVec4(cambiumTwigsR.element(at)).toConst();
+            const tw1 = asVec4(cambiumTwigsR.element(at.add(uint(1)))).toConst();
+            const tw2 = asVec4(cambiumTwigsR.element(at.add(uint(2)))).toConst();
+            const tw3 = asVec4(cambiumTwigsR.element(at.add(uint(3)))).toConst();
+            const tw4 = asVec4(cambiumTwigsR.element(at.add(uint(4)))).toConst();
             const seed = tw2.w;
 
             const pv = min(floor(clamp(seed, 0, 0.9999).mul(3)), float(2));
@@ -1146,26 +1218,26 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
             const S9 = T.srow(9);
             const retention = S9.z;
             const keep = step(float(0.5), smoothstep(float(1).sub(retention).sub(0.05), float(1).sub(retention).add(0.05), seed.mul(0.88).add(0.04)))
-              .mul(ctx.uDrawLeaves);
+              .mul(uDrawLeaves);
             const size = tw0.w.mul(sqrt(come.mul(stays))).mul(keep).toConst();
 
             If(n.greaterThan(0).and(size.greaterThan(1e-4)), () => {
-              const fit = ctx.fitOf(T);
+              const fit = fitOf(T);
               const fwd = normalize(tw1.xyz).toConst();
               const side = normalize(cross(tw2.xyz, fwd).add(vec3(1e-5, 0, 0))).toConst();
               const up = cross(fwd, side).toConst();
               const packedBone = floor(tw4.w);
               const shell = mod(packedBone, 256).div(255).toConst();
-              const bw = ctx.boneWindVariant(T, tw0.xyz, vec2(floor(packedBone.div(256)), fract(tw4.w).div(0.99)));
+              const bw = boneWindVariant(T, tw0.xyz, vec2(floor(packedBone.div(256)), fract(tw4.w).div(0.99)));
               bw.early.toStack();
-              const turn = ctx.makeRotVec3Gpu(bw.omegaHere);
+              const turn = makeRotVec3Gpu(bw.omegaHere);
               const foot = tw0.xyz.add(bw.dispVar).toConst();
-              const worldPos = (q: Vec3) => ctx.toWorld(T, fit.point(q));
+              const worldPos = (q: Vec3) => toWorld(T, fit.point(q));
               const base = worldPos(foot).toConst();
               const H0 = 0.25;
               const colY = worldPos(foot.add(vec3(0, H0, 0))).sub(base).div(H0).toConst();
-              const colX = ctx.dirToWorld(T, vec3(T.r3.z.mul(fit.across), float(0), float(0))).toConst();
-              const colZ = ctx.dirToWorld(T, vec3(float(0), float(0), fit.across)).toConst();
+              const colX = dirToWorld(T, vec3(T.r3.z.mul(fit.across), float(0), float(0))).toConst();
+              const colZ = dirToWorld(T, vec3(float(0), float(0), fit.across)).toConst();
               const col = (a: Vec3) => {
                 const v = turn(a).toConst();
                 return colX.mul(v.x).add(colY.mul(v.y)).add(colZ.mul(v.z)).toConst();
@@ -1184,12 +1256,20 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                   const M0 = col(side).mul(size).toConst();
                   const M1 = col(up).mul(size).toConst();
                   const M2 = colFwd.mul(size).toConst();
-                  const sunT = ctx.dirToTree(T, ctx.uSun as unknown as Vec3);
-                  const sunW = ctx.cbSunWeightsNode(normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z))).toConst();
-                  const cloud = (ctx.world.sun3d ? ctx.world.sun3d(mid) : ctx.world.sun ? ctx.world.sun(mid.xz) : float(1)).toConst();
+                  const sunT = dirToTree(T, uSun as unknown as Vec3);
+                  const sunW = cbSunWeightsNode(normalize(vec3(sunT.x.mul(T.r3.z), sunT.y, sunT.z))).toConst();
+                  const cloud = (world.sun3d ? world.sun3d(mid) : world.sun ? world.sun(mid.xz) : float(1)).toConst();
                   const instSun = clamp(dot(tw3, sunW), 0.02, 1).toConst();
                   const core = mix(float(0.56), float(1.04), smoothstep(float(0.06), float(0.84), shell)).toConst();
                   const lit = (z: Float) => {
+                    if (!isCambium && !hasVolTex) {
+                      const clumpCore = mix(float(0.68), float(1.04), smoothstep(float(0.06), float(0.84), shell));
+                      return {
+                        sky: clamp(tw1.w.mul(clumpCore), 0.12, 1).toConst(),
+                        sun: clamp(instSun, 0.04, 1).mul(cloud).toConst(),
+                        scatter: tw1.w.mul(float(1).sub(tw1.w)).toConst(),
+                      };
+                    }
                     const vol = sampleVolLocal(uint(T.r3.w.add(0.5)), tw0.xyz.add(fwd.mul(tw0.w.mul(z))), sunW);
                     if (!isCambium) {
                       const clumpCore = mix(float(0.68), float(1.04), smoothstep(float(0.06), float(0.84), shell));
@@ -1205,7 +1285,6 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                       scatter: float(vol.volScatter).toConst(),
                     };
                   };
-                  const hasVolTex = Boolean(ctx.volBoxArray && ctx.volSunTex && ctx.volMetaTex && ctx.uCambiumVolPack);
                   const singleLit = uFastPlace.greaterThanEqual(0.5).and(u0.lessThan(0.5)).toConst();
                   const l0 = lit(hasVolTex ? select(singleLit, info.z, float(0)) : float(0));
                   let l1Sky: Float = l0.sky;
@@ -1235,7 +1314,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
                     ? mix(vec3(1.14), S0.xyz.mul(T.r2.xyz).mul(1.12).div(max(S12.xyz, vec3(0.04))), max(S13.w, S9.w)).toConst()
                     : S0.xyz.mul(T.r2.xyz).toConst();
                   const auxCol = isCambium ? S13.xyz : S2.xyz;
-                  const lobe = normalize(ctx.dirToWorld(T, fit.normal(turn(tw4.xyz)))).toConst();
+                  const lobe = normalize(dirToWorld(T, fit.normal(turn(tw4.xyz)))).toConst();
                   const rel = base.sub(uEye).toConst();
 
                   const o = slot.mul(uint(FAR_LEAVES_REC)).toConst();
@@ -1289,8 +1368,9 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   );
   (placeCompute as unknown as { dispatchSize: THREE.IndirectStorageBufferAttribute }).dispatchSize = placeDispatchAttr;
 
-  // Static raw WebGPU buffers & pipelines (only created when a real GPUDevice exists).
+  // Static raw WebGPU buffers & asynchronously compiled screen-independent compute pipelines.
   const faults: string[] = [];
+  let disposed = false;
   let treePrepPipe: GPUComputePipeline | null = null;
   let tileCompactPipe: GPUComputePipeline | null = null;
   let uniformBuf: GPUBuffer | null = null;
@@ -1299,7 +1379,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   let zeroLightDrawArgsB: GPUBuffer | null = null;
   const zeroDispatch = new Uint32Array([0, 1, 1]);
   const zeroState = new Uint32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, rasterDispatchY, 1, 0]);
-  const isPainterly = ctx.look !== "real";
+  const isPainterly = look !== "real";
   let curGrade: FarLeavesGradeFn | null = ctx.grade ?? null;
   let bindTreePrep: GPUBindGroup | null = null;
   let bindTreePrepSrc: { trees: GPUBuffer; frame: GPUBuffer; species: GPUBuffer; jobs: GPUBuffer; state: GPUBuffer; dispatch: GPUBuffer } | null = null;
@@ -1317,9 +1397,20 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   if (dev) {
     dev.pushErrorScope("validation");
     const prepMod = trackShaderModule(buildTreePrepWgsl(), "far-leaves-prep");
-    treePrepPipe = dev.createComputePipeline({ layout: "auto", compute: { module: prepMod, entryPoint: "main" } });
     const tileCompactMod = trackShaderModule(buildTileCompactWgsl(), "far-leaves-tile-compact");
-    tileCompactPipe = dev.createComputePipeline({ layout: "auto", compute: { module: tileCompactMod, entryPoint: "main" } });
+    void Promise.all([
+      dev.createComputePipelineAsync({ layout: "auto", compute: { module: prepMod, entryPoint: "main" } }),
+      dev.createComputePipelineAsync({ layout: "auto", compute: { module: tileCompactMod, entryPoint: "main" } }),
+    ]).then(
+      ([pPrep, pCompact]) => {
+        if (disposed) return;
+        treePrepPipe = pPrep;
+        tileCompactPipe = pCompact;
+      },
+      (err) => {
+        if (!disposed) faults.push(String(err).slice(0, 1000));
+      },
+    );
     dev.popErrorScope().then((e) => { if (e) faults.push(e.message.slice(0, 1000)); });
 
     uniformBuf = dev.createBuffer({ size: COMBINED_UNIFORM_BYTES, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
@@ -1331,30 +1422,82 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     dev.queue.writeBuffer(zeroLightDrawArgsB, 0, zeroLightDrawArgs);
   }
 
-  // Screen-resolution & mode-dependent state (`screenState`), recreated cleanly on resize or mode/mean switch.
-  interface ScreenState {
-    w: number;
-    h: number;
-    mode: "64bit" | "32bit";
-    mean: number;
-    visAttr: THREE.StorageBufferAttribute | null;
-    visDepthAttr: THREE.StorageBufferAttribute | null;
-    visWhoAttr: THREE.StorageBufferAttribute | null;
-    colAttr: THREE.StorageBufferAttribute;
-    activeTilesAttr: THREE.StorageBufferAttribute;
-    visR: UVec2ReadStorage | null;
-    visDepthR: UIntReadStorage | null;
-    colR: UIntReadStorage;
-    activeTilesR: UIntReadStorage;
-    tileHitB: GPUBuffer | null;
-    numTiles: number;
-    numTileVec4: number;
-    hasDirtyTiles: boolean;
+  // Screen-independent compute pipelines cached once per `(mode, mean)` — never recompiled on resize.
+  interface ModePipes {
+    ready: boolean;
     pipeClear: GPUComputePipeline | null;
     pipe64: GPUComputePipeline | null;
     pipe32d: GPUComputePipeline | null;
     pipe32w: GPUComputePipeline | null;
     pipeLight: GPUComputePipeline | null;
+  }
+  const pipeCache = new Map<string, ModePipes>();
+  const getModePipes = (mode: "64bit" | "32bit", mean: number): ModePipes => {
+    const key = `${mode}:${mean}`;
+    let mp = pipeCache.get(key);
+    if (mp) return mp;
+    mp = { ready: !dev, pipeClear: null, pipe64: null, pipe32d: null, pipe32w: null, pipeLight: null };
+    pipeCache.set(key, mp);
+    if (dev) {
+      const is32 = mode === "32bit";
+      dev.pushErrorScope("validation");
+      const strideVec4 = LEAF_STRIDE_FLOATS / 4;
+      const code = is32
+        ? buildRaster32Wgsl(workOff, maxWorks, BATCH_SIZE, strideVec4, mean, isPainterly)
+        : buildRaster64Wgsl(workOff, maxWorks, BATCH_SIZE, strideVec4, mean, isPainterly);
+      const mod = trackShaderModule(code, is32 ? "far-leaves-32" : "far-leaves-64");
+      const target = mp;
+      const compiling = is32
+        ? Promise.all([
+            dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "clear" } }),
+            dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "mainDepth" } }),
+            dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "mainWho" } }),
+            dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "light" } }),
+          ]).then(([pClr, pD, pW, pL]) => {
+            if (disposed) return;
+            target.pipeClear = pClr;
+            target.pipe32d = pD;
+            target.pipe32w = pW;
+            target.pipeLight = pL;
+            target.ready = true;
+          })
+        : Promise.all([
+            dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "clear" } }),
+            dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "main" } }),
+            dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "light" } }),
+          ]).then(([pClr, p64, pL]) => {
+            if (disposed) return;
+            target.pipeClear = pClr;
+            target.pipe64 = p64;
+            target.pipeLight = pL;
+            target.ready = true;
+          });
+      void compiling.catch((err) => { if (!disposed) faults.push(String(err).slice(0, 1000)); });
+      dev.popErrorScope().then((e) => { if (e) faults.push(e.message.slice(0, 1000)); });
+    }
+    return mp;
+  };
+
+  // Screen-resolution & mode-dependent state (`screenState`): resized in place on `(w, h)` changes
+  // without recreating `mat`/`geo`/`mesh` or recompiling any render/compute pipelines.
+  interface ScreenState {
+    w: number;
+    h: number;
+    mode: "64bit" | "32bit";
+    mean: number;
+    pipes: ModePipes;
+    visAttr: THREE.StorageBufferAttribute | null;
+    visDepthAttr: THREE.StorageBufferAttribute | null;
+    visWhoAttr: THREE.StorageBufferAttribute | null;
+    activeTilesAttr: THREE.StorageBufferAttribute;
+    visR: UVec2ReadStorage | null;
+    visDepthR: UIntReadStorage | null;
+    visWhoR: UIntReadStorage | null;
+    activeTilesR: UIntReadStorage;
+    tileHitB: GPUBuffer | null;
+    numTiles: number;
+    numTileVec4: number;
+    hasDirtyTiles: boolean;
     bindClear: GPUBindGroup | null;
     bind64: GPUBindGroup | null;
     bind32d: GPUBindGroup | null;
@@ -1381,28 +1524,27 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const disposeScreen = (st: ScreenState | null) => {
     if (!st) return;
     group.remove(st.mesh);
-    ctx.letGoOfMaterial?.(st.mat);
+    letGoOfMaterial?.(st.mat);
     st.mat.dispose();
     st.geo.dispose();
     freeAttr(st.visAttr);
     freeAttr(st.visDepthAttr);
     freeAttr(st.visWhoAttr);
-    freeAttr(st.colAttr);
     freeAttr(st.activeTilesAttr);
     st.tileHitB?.destroy();
   };
 
   // Resolve overlay material: renders ONLY active 32×32 screen-tile quads via `drawIndexedIndirect`
-  // so empty sky/ground tiles never execute `frag_depth`/`Discard` or disturb Early-Z/HSR. Applies
-  // optional post-shade colour grading (`curGrade`) with zero overhead when unused, and host `world.air`.
+  // reading packed colour + depth directly from the merged visibility buffer (`vis` in 64-bit,
+  // `visDepth` + `visWho` in 32-bit; zero separate colour buffer). Applies optional `curGrade` + `world.air`.
   const buildResolveMaterial = (
     is32: boolean,
     visR: UVec2ReadStorage | null,
     visDepthR: UIntReadStorage | null,
-    colR: UIntReadStorage,
+    visWhoR: UIntReadStorage | null,
     activeTilesR: UIntReadStorage,
   ): THREE.MeshBasicNodeMaterial => {
-    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: !ctx.world.air, depthTest: true, depthWrite: true });
+    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: !world.air, depthTest: true, depthWrite: true });
     const packed = activeTilesR.element(instanceIndex).toConst();
     const tx = float(packed.bitAnd(uint(0xffff)));
     const ty = float(packed.shiftRight(uint(16)));
@@ -1416,15 +1558,17 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     const pxX = uint(clamp(floor(screenUV.x.mul(uBufSize.x)), float(0), uBufSize.x.sub(1))).toConst();
     const pxY = uint(clamp(floor(screenUV.y.mul(uBufSize.y)), float(0), uBufSize.y.sub(1))).toConst();
     const dotAt = pxY.mul(uint(uBufSize.x)).add(pxX).toConst();
-    const dNode = (is32 ? visDepthR!.element(dotAt) : visR!.element(dotAt).y).toConst();
+    const visSample = is32 ? null : visR!.element(dotAt).toConst();
+    const dNode = (is32 ? visDepthR!.element(dotAt) : visSample!.y).toConst();
+    const colBits = is32 ? visWhoR!.element(dotAt) : visSample!.x;
     const dFloat = asFloat(uintBitsToFloat(dNode));
     const ndcZ = select(uReversed.greaterThan(0.5), dFloat, float(1).sub(dFloat));
 
     const grade = curGrade;
-    const needsWorld = Boolean(ctx.world.air || grade);
+    const needsWorld = Boolean(world.air || grade);
     mat.fragmentNode = Fn(() => {
       Discard(dNode.equal(uint(0)));
-      const rawCol = unpackTens(colR.element(dotAt)).pow2().mul(4);
+      const rawCol = unpackTens(colBits).pow2().mul(4);
       if (!needsWorld) return vec4(rawCol, 1);
       const ndcX = screenUV.x.mul(2).sub(1);
       const ndcY = float(1).sub(screenUV.y.mul(2));
@@ -1432,7 +1576,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       const relH = uInvRotProj.mul(clipPos);
       const worldPos = relH.xyz.div(relH.w).add(uEye);
       const graded = grade ? grade(rawCol, worldPos) : rawCol;
-      return vec4(ctx.world.air ? ctx.intoAir(graded, worldPos) : graded, 1);
+      return vec4(world.air ? intoAir(graded, worldPos) : graded, 1);
     })();
     mat.depthNode = ndcZ;
     mat.name = is32 ? "trees-far-leaves-32" : "trees-far-leaves-64";
@@ -1444,44 +1588,18 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     const pixels = Math.max(1, w * h);
     const numTiles = Math.max(1, Math.ceil(w / TILE_SIZE) * Math.ceil(h / TILE_SIZE));
     const numTileVec4 = Math.max(1, Math.ceil(numTiles / 4));
-    const visAttr = is32 ? null : new THREE.StorageBufferAttribute(new Uint32Array(pixels * 2), 2);
-    const visR = visAttr ? storage(visAttr, "uvec2", pixels).toReadOnly() : null;
-    const visDepthAttr = is32 ? new THREE.StorageBufferAttribute(new Uint32Array(pixels), 1) : null;
-    const visDepthR = visDepthAttr ? storage(visDepthAttr, "uint", pixels).toReadOnly() : null;
-    const visWhoAttr = is32 ? new THREE.StorageBufferAttribute(new Uint32Array(pixels), 1) : null;
-    const colAttr = new THREE.StorageBufferAttribute(new Uint32Array(pixels), 1);
-    const colR = storage(colAttr, "uint", pixels).toReadOnly();
-    const activeTilesAttr = new THREE.StorageBufferAttribute(new Uint32Array(numTiles), 1);
-    const activeTilesR = storage(activeTilesAttr, "uint", numTiles).toReadOnly();
+    const visAttr = is32 ? null : makeGpuOnlyAttr(pixels * 8, 2, "far-leaves-vis");
+    const visR = visAttr ? storage(visAttr, "uvec2", 0).toReadOnly() : null;
+    const visDepthAttr = is32 ? makeGpuOnlyAttr(pixels * 4, 1, "far-leaves-vis-depth") : null;
+    const visDepthR = visDepthAttr ? storage(visDepthAttr, "uint", 0).toReadOnly() : null;
+    const visWhoAttr = is32 ? makeGpuOnlyAttr(pixels * 4, 1, "far-leaves-vis-who") : null;
+    const visWhoR = visWhoAttr ? storage(visWhoAttr, "uint", 0).toReadOnly() : null;
+    const activeTilesAttr = makeGpuOnlyAttr(numTiles * 4, 1, "far-leaves-active-tiles");
+    const activeTilesR = storage(activeTilesAttr, "uint", 0).toReadOnly();
+    const tileHitB = dev ? dev.createBuffer({ size: Math.max(16, numTileVec4 * 16), usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST }) : null;
+    const pipes = getModePipes(mode, mean);
 
-    let pipeClear: GPUComputePipeline | null = null;
-    let pipe64: GPUComputePipeline | null = null;
-    let pipe32d: GPUComputePipeline | null = null;
-    let pipe32w: GPUComputePipeline | null = null;
-    let pipeLight: GPUComputePipeline | null = null;
-    let tileHitB: GPUBuffer | null = null;
-
-    if (dev) {
-      tileHitB = dev.createBuffer({ size: Math.max(16, numTileVec4 * 16), usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
-
-      dev.pushErrorScope("validation");
-      const strideVec4 = LEAF_STRIDE_FLOATS / 4;
-      const code = is32
-        ? buildRaster32Wgsl(workOff, maxWorks, BATCH_SIZE, strideVec4, mean, isPainterly)
-        : buildRaster64Wgsl(workOff, maxWorks, BATCH_SIZE, strideVec4, mean, isPainterly);
-      const mod = trackShaderModule(code, is32 ? "far-leaves-32" : "far-leaves-64");
-      pipeClear = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "clear" } });
-      if (is32) {
-        pipe32d = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "mainDepth" } });
-        pipe32w = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "mainWho" } });
-      } else {
-        pipe64 = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "main" } });
-      }
-      pipeLight = dev.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "light" } });
-      dev.popErrorScope().then((e) => { if (e) faults.push(e.message.slice(0, 1000)); });
-    }
-
-    const mat = buildResolveMaterial(is32, visR, visDepthR, colR, activeTilesR);
+    const mat = buildResolveMaterial(is32, visR, visDepthR, visWhoR, activeTilesR);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), 3));
@@ -1498,15 +1616,15 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     mesh.onBeforeRender = (r, _sc, cam) => {
       if (!mesh.visible || cam !== lastMainCamera) return;
       const rt = r.getRenderTarget();
+      r.getDrawingBufferSize(tmpDrawSize);
       if (rt && rt.width > 0 && rt.height > 0) {
+        // Ignore small auxiliary/inset targets rendered with the main camera; only track scaled main targets (e.g. TAA).
+        if (tmpDrawSize.x > 0 && tmpDrawSize.y > 0 && (rt.width < tmpDrawSize.x * 0.4 || rt.height < tmpDrawSize.y * 0.4)) return;
         observedRenderW = rt.width;
         observedRenderH = rt.height;
-      } else {
-        r.getDrawingBufferSize(tmpDrawSize);
-        if (tmpDrawSize.x > 0 && tmpDrawSize.y > 0) {
-          observedRenderW = tmpDrawSize.x;
-          observedRenderH = tmpDrawSize.y;
-        }
+      } else if (tmpDrawSize.x > 0 && tmpDrawSize.y > 0) {
+        observedRenderW = tmpDrawSize.x;
+        observedRenderH = tmpDrawSize.y;
       }
     };
     group.add(mesh);
@@ -1516,24 +1634,19 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       h,
       mode,
       mean,
+      pipes,
       visAttr,
       visDepthAttr,
       visWhoAttr,
-      colAttr,
       activeTilesAttr,
       visR,
       visDepthR,
-      colR,
+      visWhoR,
       activeTilesR,
       tileHitB,
       numTiles,
       numTileVec4,
       hasDirtyTiles: false,
-      pipeClear,
-      pipe64,
-      pipe32d,
-      pipe32w,
-      pipeLight,
       bindClear: null,
       bind64: null,
       bind32d: null,
@@ -1557,7 +1670,30 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     const w = Math.max(1, Math.round(Math.max(1, reqW) * scale));
     const h = Math.max(1, Math.round(Math.max(1, reqH) * scale));
     const clampedMean = Math.max(1, Math.min(4, Math.round(mean)));
-    if (screen && screen.w === w && screen.h === h && screen.mode === mode && screen.mean === clampedMean) {
+    if (screen && screen.mode === mode) {
+      if (screen.w !== w || screen.h !== h) {
+        const pixels = Math.max(1, w * h);
+        const numTiles = Math.max(1, Math.ceil(w / TILE_SIZE) * Math.ceil(h / TILE_SIZE));
+        const numTileVec4 = Math.max(1, Math.ceil(numTiles / 4));
+        if (screen.visAttr) resizeGpuOnlyAttr(screen.visAttr, pixels * 8, "far-leaves-vis");
+        if (screen.visDepthAttr) resizeGpuOnlyAttr(screen.visDepthAttr, pixels * 4, "far-leaves-vis-depth");
+        if (screen.visWhoAttr) resizeGpuOnlyAttr(screen.visWhoAttr, pixels * 4, "far-leaves-vis-who");
+        resizeGpuOnlyAttr(screen.activeTilesAttr, numTiles * 4, "far-leaves-active-tiles");
+        screen.tileHitB?.destroy();
+        screen.tileHitB = dev ? dev.createBuffer({ size: Math.max(16, numTileVec4 * 16), usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST }) : null;
+        screen.w = w;
+        screen.h = h;
+        screen.numTiles = numTiles;
+        screen.numTileVec4 = numTileVec4;
+        screen.hasDirtyTiles = false;
+        screen.bindClear = screen.bind64 = screen.bind32d = screen.bind32w = screen.bindTileCompact = screen.bindLight = null;
+        uBufSize.value.set(w, h);
+      }
+      if (screen.mean !== clampedMean) {
+        screen.mean = clampedMean;
+        screen.pipes = getModePipes(mode, clampedMean);
+        screen.bindClear = screen.bind64 = screen.bind32d = screen.bind32w = screen.bindLight = null;
+      }
       return screen;
     }
     const wasVisible = screen?.mesh.visible ?? false;
@@ -1568,7 +1704,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     return screen;
   };
 
-  // Start with a minimal 1x1 screen state (real dimensions allocated on first `draw()`).
+  // Start with a minimal 1x1 screen state (real dimensions allocated once pipelines settle & render target is observed).
   ensureScreen(1, 1, resolveMode("auto"), 1);
 
   const frustum = new THREE.Frustum();
@@ -1579,10 +1715,9 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const prepF32 = new Float32Array(uniformBytes, 0, PREP_UNIFORM_BYTES / 4);
   const rasterF32 = new Float32Array(uniformBytes, RASTER_UNIFORM_OFFSET, RASTER_UNIFORM_BYTES / 4);
   const rasterU32 = new Uint32Array(uniformBytes, RASTER_UNIFORM_OFFSET, RASTER_UNIFORM_BYTES / 4);
-  const lookModeCode = ctx.look === "real" ? 0 : ctx.look === "painterly" || ctx.look === "sculpted" ? 1 : 2;
+  const lookModeCode = look === "real" ? 0 : look === "painterly" || look === "sculpted" ? 1 : 2;
   let curTableSize = ctx.table.texSize;
   let curLeafCount = ctx.table.count;
-  let disposed = false;
 
   return {
     get mesh() {
@@ -1591,6 +1726,9 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     faults,
     get resolvedMode() {
       return screen!.mode;
+    },
+    get ready() {
+      return !dev || Boolean(treePrepPipe && tileCompactPipe && screen?.pipes.ready);
     },
     get width() {
       return screen!.w;
@@ -1607,10 +1745,10 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       curGrade = grade;
       if (!screen) return;
       const prevMat = screen.mat;
-      const nextMat = buildResolveMaterial(screen.mode === "32bit", screen.visR, screen.visDepthR, screen.colR, screen.activeTilesR);
+      const nextMat = buildResolveMaterial(screen.mode === "32bit", screen.visR, screen.visDepthR, screen.visWhoR, screen.activeTilesR);
       screen.mat = nextMat;
       screen.mesh.material = nextMat;
-      ctx.letGoOfMaterial?.(prevMat);
+      letGoOfMaterial?.(prevMat);
       prevMat.dispose();
     },
     rebuildTable(nextTable: LeafTable) {
@@ -1649,10 +1787,19 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         observedRenderW = 0;
         observedRenderH = 0;
       }
+      const mode = resolveMode(detail.mode);
+      const clampedMean = Math.max(1, Math.min(4, Math.round(detail.mean)));
+      const modePipes = getModePipes(mode, clampedMean);
+      // While async compute pipelines are still compiling, keep the minimal 1×1 screen target
+      // (avoiding a wasted full-res allocation before `onBeforeRender` observes the real render target).
+      if (dev && (!treePrepPipe || !tileCompactPipe || !modePipes.ready)) {
+        if (!screen || screen.mode !== mode) ensureScreen(1, 1, mode, clampedMean);
+        return;
+      }
+
       const targetW = observedRenderW > 0 ? observedRenderW : width;
       const targetH = observedRenderH > 0 ? observedRenderH : height;
-      const mode = resolveMode(detail.mode);
-      const st = ensureScreen(targetW, targetH, mode, detail.mean);
+      const st = ensureScreen(targetW, targetH, mode, clampedMean);
       uBufSize.value.set(st.w, st.h);
       uReversed.value = reversedDepth ? 1 : 0;
 
@@ -1675,17 +1822,18 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         return;
       }
 
+      const pipes = st.pipes;
       const clearBuf = st.mode === "32bit" ? gpuBuf(st.visDepthAttr!) : gpuBuf(st.visAttr!);
       const stateGpu = gpuBuf(stateAttr);
       const lightDrawArgsGpu = gpuBuf(lightDrawArgsAttr);
       const activeTilesGpu = gpuBuf(st.activeTilesAttr);
       if (!st.bindClear) {
         st.bindClear = dev.createBindGroup({
-          layout: st.pipeClear!.getBindGroupLayout(0),
+          layout: pipes.pipeClear!.getBindGroupLayout(0),
           entries: [
             { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
             { binding: st.mode === "32bit" ? 9 : 7, resource: { buffer: activeTilesGpu } },
-            { binding: st.mode === "32bit" ? 11 : 9, resource: { buffer: clearBuf } },
+            { binding: st.mode === "32bit" ? 11 : 5, resource: { buffer: clearBuf } },
           ],
         });
       }
@@ -1694,7 +1842,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         if (st.hasDirtyTiles) {
           const enc = dev.createCommandEncoder({ label: "far-leaves-clear-empty" });
           const pClr = enc.beginComputePass({ label: "leaves clear" });
-          pClr.setPipeline(st.pipeClear!);
+          pClr.setPipeline(pipes.pipeClear!);
           pClr.setBindGroup(0, st.bindClear);
           pClr.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 36);
           pClr.end();
@@ -1724,8 +1872,8 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       prepF32[10] = detail.leafMost;
       prepF32[11] = detail.least;
       prepU32[12] = chunksOff;
-      prepU32[13] = ctx.speciesRows;
-      prepU32[14] = ctx.treeRows;
+      prepU32[13] = speciesRows;
+      prepU32[14] = treeRows;
       prepF32[15] = invReachM1;
 
       // Pack raster/shading uniform block `G` (256 bytes at offset 256) and upload both in one call.
@@ -1734,46 +1882,46 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         rasterF32[o] = v.x; rasterF32[o + 1] = v.y; rasterF32[o + 2] = v.z; rasterF32[o + 3] = w;
       };
       setV3(16, uEye.value, 0);
-      setV3(20, ctx.uSun.value, 0);
-      setV3(24, ctx.uSunTint.value, 0);
-      setV3(28, ctx.uShadeTint.value, 0);
-      rasterF32[32] = ctx.uWeather.value.x;
-      rasterF32[33] = ctx.uWeather.value.y;
-      rasterF32[34] = ctx.uStyle2.value.y;
+      setV3(20, uSun.value, 0);
+      setV3(24, uSunTint.value, 0);
+      setV3(28, uShadeTint.value, 0);
+      rasterF32[32] = uWeather.value.x;
+      rasterF32[33] = uWeather.value.y;
+      rasterF32[34] = uStyle2.value.y;
       rasterF32[35] = lookModeCode;
       rasterU32[36] = st.w;
       rasterU32[37] = st.h;
       rasterU32[38] = 0; // own = true (solid covariance-fitted leaf pieces)
       rasterU32[39] = reversedDepth ? 1 : 0;
-      rasterF32[40] = Math.min(1.3, Math.max(0.05, ctx.uWind.value.z / 9));
-      rasterF32[41] = ctx.uTime.value;
+      rasterF32[40] = Math.min(1.3, Math.max(0.05, uWind.value.z / 9));
+      rasterF32[41] = uTime.value;
       rasterF32[42] = 0;
       rasterF32[43] = 0;
       // Painterly / stylized style uniforms
-      rasterF32[44] = ctx.uStyle.value.x;  // steps
-      rasterF32[45] = ctx.uStyle.value.y;  // bands
-      rasterF32[46] = ctx.uStyle.value.z;  // round
-      rasterF32[47] = ctx.uStyle.value.w;  // jitter
-      rasterF32[48] = ctx.uStyle2.value.z; // wrap
-      rasterF32[49] = ctx.uStyle3.value.y; // fullLight
-      rasterF32[50] = ctx.uStyle4.value.x; // lobe
-      rasterF32[51] = ctx.uStyle4.value.z; // warm
-      rasterF32[52] = ctx.uStyle4.value.w; // cool
-      rasterF32[53] = ctx.uStyle5.value.x; // chroma
-      rasterF32[54] = ctx.uStyle5.value.y; // rim
-      rasterF32[55] = ctx.uStyle5.value.w; // bright
-      rasterF32[56] = ctx.uThrough.value.x; // throughPower
-      rasterF32[57] = ctx.uThrough.value.y; // throughWarp
-      rasterF32[58] = ctx.uThrough.value.z; // throughVary
-      rasterF32[59] = ctx.uStyle2.value.w;  // strokes
+      rasterF32[44] = uStyle.value.x;  // steps
+      rasterF32[45] = uStyle.value.y;  // bands
+      rasterF32[46] = uStyle.value.z;  // round
+      rasterF32[47] = uStyle.value.w;  // jitter
+      rasterF32[48] = uStyle2.value.z; // wrap
+      rasterF32[49] = uStyle3.value.y; // fullLight
+      rasterF32[50] = uStyle4.value.x; // lobe
+      rasterF32[51] = uStyle4.value.z; // warm
+      rasterF32[52] = uStyle4.value.w; // cool
+      rasterF32[53] = uStyle5.value.x; // chroma
+      rasterF32[54] = uStyle5.value.y; // rim
+      rasterF32[55] = uStyle5.value.w; // bright
+      rasterF32[56] = uThrough.value.x; // throughPower
+      rasterF32[57] = uThrough.value.y; // throughWarp
+      rasterF32[58] = uThrough.value.z; // throughVary
+      rasterF32[59] = uStyle2.value.w;  // strokes
       dev.queue.writeBuffer(uniformBuf!, 0, uniformBytes);
 
       const jobsGpu = gpuBuf(jobsChunksAttr);
       const outGpu = gpuBuf(outAttr);
       const placeDispatchGpu = gpuBuf(placeDispatchAttr);
-      const treesGpu = gpuBuf(ctx.treesAttr);
-      const frameGpu = gpuBuf(ctx.treeFrameAttr);
-      const speciesGpu = gpuBuf(ctx.speciesAttr);
+      const treesGpu = gpuBuf(treesAttr);
+      const frameGpu = gpuBuf(treeFrameAttr);
+      const speciesGpu = gpuBuf(speciesAttr);
 
       // Lazily create static bind groups and recreate if Three.js reallocated any underlying GPUBuffer.
       if (
@@ -1831,7 +1979,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         const enc0 = dev.createCommandEncoder({ label: "leaves prep" });
         const pPrep = enc0.beginComputePass({ label: "leaves treePrep" });
         if (st.hasDirtyTiles) {
-          pPrep.setPipeline(st.pipeClear!);
+          pPrep.setPipeline(pipes.pipeClear!);
           pPrep.setBindGroup(0, st.bindClear);
           pPrep.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 36);
         }
@@ -1852,12 +2000,11 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         const enc1 = dev.createCommandEncoder({ label: "leaves" });
         if (prof) prof.tag = "leaves-raster";
 
-        const colGpu = gpuBuf(st.colAttr);
         if (st.mode === "64bit") {
           const visGpu = gpuBuf(st.visAttr!);
           if (!st.bind64) {
             st.bind64 = dev.createBindGroup({
-              layout: st.pipe64!.getBindGroupLayout(0),
+              layout: pipes.pipe64!.getBindGroupLayout(0),
               entries: [
                 { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
                 { binding: 1, resource: { buffer: outGpu } },
@@ -1870,26 +2017,25 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
           }
           if (!st.bindLight) {
             st.bindLight = dev.createBindGroup({
-              layout: st.pipeLight!.getBindGroupLayout(0),
+              layout: pipes.pipeLight!.getBindGroupLayout(0),
               entries: [
                 { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
                 { binding: 1, resource: { buffer: outGpu } },
                 { binding: 2, resource: { buffer: leafB! } },
                 { binding: 4, resource: { buffer: stateGpu } },
                 { binding: 5, resource: { buffer: visGpu } },
-                { binding: 6, resource: { buffer: colGpu } },
                 { binding: 7, resource: { buffer: activeTilesGpu } },
               ],
             });
           }
           const c = enc1.beginComputePass({ label: "leaves write" });
-          c.setPipeline(st.pipe64!);
+          c.setPipeline(pipes.pipe64!);
           c.setBindGroup(0, st.bind64);
           c.dispatchWorkgroupsIndirect(stateGpu, 32);
           c.setPipeline(tileCompactPipe!);
           c.setBindGroup(0, st.bindTileCompact);
           c.dispatchWorkgroups(Math.ceil(st.numTileVec4 / 128));
-          c.setPipeline(st.pipeLight!);
+          c.setPipeline(pipes.pipeLight!);
           c.setBindGroup(0, st.bindLight);
           c.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 0);
           c.end();
@@ -1898,7 +2044,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
           const whoGpu = gpuBuf(st.visWhoAttr!);
           if (!st.bind32d) {
             st.bind32d = dev.createBindGroup({
-              layout: st.pipe32d!.getBindGroupLayout(0),
+              layout: pipes.pipe32d!.getBindGroupLayout(0),
               entries: [
                 { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
                 { binding: 1, resource: { buffer: outGpu } },
@@ -1911,7 +2057,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
           }
           if (!st.bind32w) {
             st.bind32w = dev.createBindGroup({
-              layout: st.pipe32w!.getBindGroupLayout(0),
+              layout: pipes.pipe32w!.getBindGroupLayout(0),
               entries: [
                 { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
                 { binding: 1, resource: { buffer: outGpu } },
@@ -1924,30 +2070,29 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
           }
           if (!st.bindLight) {
             st.bindLight = dev.createBindGroup({
-              layout: st.pipeLight!.getBindGroupLayout(0),
+              layout: pipes.pipeLight!.getBindGroupLayout(0),
               entries: [
                 { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
                 { binding: 1, resource: { buffer: outGpu } },
                 { binding: 2, resource: { buffer: leafB! } },
                 { binding: 4, resource: { buffer: stateGpu } },
-                { binding: 6, resource: { buffer: colGpu } },
+                { binding: 5, resource: { buffer: whoGpu } },
                 { binding: 7, resource: { buffer: depthGpu } },
-                { binding: 8, resource: { buffer: whoGpu } },
                 { binding: 9, resource: { buffer: activeTilesGpu } },
               ],
             });
           }
           const c = enc1.beginComputePass({ label: "leaves write32" });
-          c.setPipeline(st.pipe32d!);
+          c.setPipeline(pipes.pipe32d!);
           c.setBindGroup(0, st.bind32d);
           c.dispatchWorkgroupsIndirect(stateGpu, 32);
-          c.setPipeline(st.pipe32w!);
+          c.setPipeline(pipes.pipe32w!);
           c.setBindGroup(0, st.bind32w);
           c.dispatchWorkgroupsIndirect(stateGpu, 32);
           c.setPipeline(tileCompactPipe!);
           c.setBindGroup(0, st.bindTileCompact);
           c.dispatchWorkgroups(Math.ceil(st.numTileVec4 / 128));
-          c.setPipeline(st.pipeLight!);
+          c.setPipeline(pipes.pipeLight!);
           c.setBindGroup(0, st.bindLight);
           c.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 0);
           c.end();
@@ -2001,6 +2146,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       disposed = true;
       disposeScreen(screen);
       screen = null;
+      pipeCache.clear();
       placeCompute.dispose();
       freeAttr(jobsChunksAttr);
       freeAttr(outAttr);
@@ -2009,7 +2155,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
       freeAttr(lightDrawArgsAttr);
       for (const b of [uniformBuf, varMetaB, leafB, zeroLightDrawArgsB]) b?.destroy();
       uniformBuf = varMetaB = leafB = zeroLightDrawArgsB = null;
-      ctx.disposeOwned?.();
+      disposeOwned?.();
     },
   };
 }

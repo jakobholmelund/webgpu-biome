@@ -18,10 +18,16 @@ import {
   computeVariantMeanTwigSizeSq,
   createAtmosphere,
   createTrees,
+  createTreesAsync,
   downsampleRgbaArray,
+  growTree,
   resolveFarLeavesDetail,
   speciesToCambiumDna,
 } from "../src/index.ts";
+import { packClumpFarTwigsAll, packClumpFarTwigsVariant } from "../src/canopy.ts";
+import { SIGMA_MAX, bakeLight, setQuantizedLight } from "../src/light.ts";
+import { buildTreeBoneRig } from "../src/skeletonRig.ts";
+import { packTwigAssets } from "../src/twigAssets.ts";
 
 function makeMockRenderer(reversedDepthBuffer = true) {
   Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
@@ -632,5 +638,101 @@ test("farMode: 'leaves' handles empty forests cleanly", async () => {
   const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
   t.update(renderer, cam, 1.0);
   assert.equal(await t.farLeavesStats(), null);
+  t.dispose();
+});
+
+test("packClumpFarTwigsVariant matches packTwigAssets on quantized and fallback volumes", () => {
+  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const grown = growTree(oak, { height: 14, crownRadius: 5, crownBase: 4, trunkRadius: 0.28 }, 42);
+  const rig = buildTreeBoneRig(grown, { maxBones: 24 });
+  const vol = bakeLight(grown, { lai: 4.5 });
+  const ref = packTwigAssets([grown], [{ species: 0, size: grown.size, seed: 42 }], [rig], { volumes: [vol], buckets: [0] });
+
+  // Direct LightVolume path (unquantized floats).
+  const direct = packClumpFarTwigsVariant(grown, rig, vol, 0);
+  assert.equal(direct.length, ref.twigs.length);
+  let maxDiffDirect = 0;
+  for (let i = 0; i < direct.length; i++) maxDiffDirect = Math.max(maxDiffDirect, Math.abs(direct[i] - ref.twigs[i]));
+  assert.ok(maxDiffDirect < 0.002, `direct pack diff ${maxDiffDirect} >= 0.002`);
+
+  // Quantized sigmaQ/skyQ path (matches cooked pack path with zeroed vol.sky).
+  const sigmaQ = Uint8Array.from(vol.sigma, (s) => Math.round(Math.sqrt(Math.min(1, Math.max(0, s / SIGMA_MAX))) * 255));
+  const skyQ = Uint8Array.from(vol.sky, (k) => Math.round(Math.min(1, Math.max(0, k)) * 255));
+  const qVol = { ...vol, sky: new Float32Array(0) };
+  setQuantizedLight(qVol, sigmaQ, skyQ);
+  const packed = packClumpFarTwigsAll([grown], [{ species: 0 }], [rig], [qVol], [0]);
+  assert.equal(packed.twigs.length, ref.twigs.length);
+  let maxDiffQ = 0;
+  for (let i = 0; i < packed.twigs.length; i++) maxDiffQ = Math.max(maxDiffQ, Math.abs(packed.twigs[i] - ref.twigs[i]));
+  assert.ok(maxDiffQ < 0.015, `quantized pack diff ${maxDiffQ} >= 0.015`);
+
+  // Fallback when vol.sky was zeroed without quantized bytes.
+  const bareVol = { ...vol, sky: new Float32Array(0) };
+  const fallback = packClumpFarTwigsVariant(grown, rig, bareVol, 0);
+  assert.equal(fallback.length, ref.twigs.length);
+  let maxDiffFb = 0;
+  for (let i = 0; i < fallback.length; i++) maxDiffFb = Math.max(maxDiffFb, Math.abs(fallback[i] - ref.twigs[i]));
+  assert.ok(maxDiffFb < 0.002, `zero-sky fallback diff ${maxDiffFb} >= 0.002`);
+});
+
+test("farMode: 'leaves' reuses overlay mesh/material across resizes, ignores tiny inset targets, and works with createTreesAsync", async () => {
+  let curW = 1920;
+  let curH = 1080;
+  const renderer = makeMockRenderer(true);
+  renderer.getDrawingBufferSize = (v: THREE.Vector2) => v.set(curW, curH);
+  renderer.compute = (() => {}) as unknown as THREE.WebGPURenderer["compute"];
+  renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+
+  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const t = await createTreesAsync(
+    {
+      trees: [{ x: 0, y: 0, z: -90, species: 0 }],
+      species: [oak],
+      look: "painterly",
+      growthModel: "classic",
+      farMode: "leaves",
+      scans: false,
+    },
+    { workers: false, cache: false },
+  );
+  assert.equal(t.detail.farMode, "leaves", "options.farMode initializes detail.farMode");
+
+  const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 20000);
+  cam.position.set(0, 6, 10);
+  cam.lookAt(0, 4, -90);
+  cam.updateMatrixWorld();
+
+  t.update(renderer, cam, 1.0);
+  const overlay1 = t.object.children.find((c) => c.name.startsWith("trees-far-leaves-")) as THREE.Mesh;
+  assert.ok(overlay1, "overlay created");
+  const mat1 = overlay1.material;
+
+  // Resize viewport: mesh and material MUST be reused in place (no render pipeline recompile).
+  curW = 1280;
+  curH = 720;
+  t.update(renderer, cam, 1.1);
+  const overlay2 = t.object.children.find((c) => c.name.startsWith("trees-far-leaves-")) as THREE.Mesh;
+  assert.equal(overlay2, overlay1, "same overlay mesh reused across resize");
+  assert.equal(overlay2.material, mat1, "same resolve material reused across resize");
+  const sResized = await t.farLeavesStats();
+  assert.equal(sResized?.width, 1280);
+  assert.equal(sResized?.height, 720);
+
+  // Simulate onBeforeRender on a tiny auxiliary inset RT (112x69): MUST be ignored.
+  const insetRenderer = { getRenderTarget: () => ({ width: 112, height: 69 }), getDrawingBufferSize: (v: THREE.Vector2) => v.set(curW, curH) };
+  overlay1.onBeforeRender(insetRenderer as never, null as never, cam, null as never, null as never, null as never);
+  t.update(renderer, cam, 1.2);
+  const sAfterInset = await t.farLeavesStats();
+  assert.equal(sAfterInset?.width, 1280, "tiny inset RT ignored");
+  assert.equal(sAfterInset?.height, 720, "tiny inset RT ignored");
+
+  // Simulate onBeforeRender on a TAA scaled main RT (~67%): MUST be adopted.
+  const taaRenderer = { getRenderTarget: () => ({ width: 858, height: 482 }), getDrawingBufferSize: (v: THREE.Vector2) => v.set(curW, curH) };
+  overlay1.onBeforeRender(taaRenderer as never, null as never, cam, null as never, null as never, null as never);
+  t.update(renderer, cam, 1.3);
+  const sTaa = await t.farLeavesStats();
+  assert.equal(sTaa?.width, 858, "TAA scaled RT adopted");
+  assert.equal(sTaa?.height, 482, "TAA scaled RT adopted");
+
   t.dispose();
 });

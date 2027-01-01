@@ -42,7 +42,7 @@ function makeDabPixels(): Pixels {
   return { data: img.data, width: img.width, height: img.height };
 }
 import { leafAtlasPixels, leafCell } from "./leaves.ts";
-import { LEAN_CROWN_SLOPE, LIGHT_CELLS, type LightVolume, SIGMA_MAX, bakeLight, bakeSky, dirToFit, fitToWorld, leafAreaIndex, packLightAtlas, skyAt, sunThrough, worldToCrownFit } from "./light.ts";
+import { LEAN_CROWN_SLOPE, LIGHT_CELLS, type LightVolume, SIGMA_MAX, bakeLight, dirToFit, fitToWorld, getQuantizedLight, leafAreaIndex, packLightAtlas, skyAt, sunThrough, worldToCrownFit } from "./light.ts";
 import { DEFAULT_FAR_LEAVES, FAR_LEAVES_MODES, type FarLeavesDetail, type FarLeavesMode, buildLeafTable, checkFarLeavesDetail, resolveFarLeavesDetail } from "./leafTable.ts";
 import { type FarLeavesController, type FarLeavesGradeFn, type FarLeavesStats, createFarLeaves, readTextureArrayLayers } from "./farLeaves.ts";
 import { crownLobes, lobeCount, withLobes } from "./lobes.ts";
@@ -79,7 +79,7 @@ import { BIG_CARD, BIG_CARDS, CARD_V, FAR_CARD, FAR_CARDS, NEAR_CARDS, PINE_MIPS
 import { BLADE, CONE_ORGAN, NEEDLE, NEEDLE_ARC, SHOOT_WOOD } from "./closeShoots.ts";
 import { clothed } from "./grow.ts";
 import { type CambiumGrowthOptions } from "./cambium.ts";
-import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS, attachShoots, directionalCanopy } from "./canopy.ts";
+import { SHOOT_FULL_M, SHOOT_END_M, SUN_DIRECTIONS, attachShoots, directionalCanopy, packClumpFarTwigsAll } from "./canopy.ts";
 import { drawStars, starSet } from "./cambium/needleStars.ts";
 import { clusterTufts } from "./cambium/tuftAtlas.ts";
 import { inDaylight, needleSpraySteps } from "./cambium/needleSprays.ts";
@@ -535,6 +535,8 @@ export interface TreesOptions {
   cambium?: CambiumGrowthOptions;
   /** The look (`stylized` unless given). `style` starts as the look's (`LOOK_STYLES`). */
   look?: TreeLook;
+  /** Optional initial far-tree rendering mode (`DEFAULT_DETAIL.farMode` unless given). When `"leaves"`, `createTreesAsync` pre-packs clump far-leaf shoots in workers. */
+  farMode?: FarMode;
   /**
    * The realistic look's pictures (scans.ts): bark wrapped round the wood, and leaf cards made of
    * pictures of leaves. Fetched once a page from the package's assets/ (or from `base`, a folder laid out as
@@ -1286,6 +1288,7 @@ function buildTwigPrototypeBank(
   overrides: CambiumGrowthOptions["dna"],
   closeOnly: boolean,
   cookedReal?: CookedCambiumRealData | null,
+  lod0Only = false,
 ) {
   const leafIds: string[] = [];
   const leafIdRepSpecies: number[] = [];
@@ -1371,8 +1374,8 @@ function buildTwigPrototypeBank(
       needleSpray: scanned && dna.twigForm === "conifer-comb" ? sl.needleSpray : undefined,
     };
     const lod0 = buildTwigPrototypesLod(dna.twigForm, 0, PROTO_VARS, opts);
-    const lod1 = buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);
-    const lod2 = closeOnly ? [] : buildTwigPrototypesLod(dna.twigForm, 2, PROTO_VARS, opts, lod0);
+    const lod1 = lod0Only ? [] : buildTwigPrototypesLod(dna.twigForm, 1, PROTO_VARS, opts, lod0);
+    const lod2 = lod0Only || closeOnly ? [] : buildTwigPrototypesLod(dna.twigForm, 2, PROTO_VARS, opts, lod0);
     builtPerSpecies.set(si, [lod0, lod1, lod2]);
     for (let l = 0; l < 3; l++) {
       const list = l === 0 ? lod0 : l === 1 ? lod1 : lod2;
@@ -1978,8 +1981,13 @@ async function grownAndPut(
     if (most > 0 && canUseWorkers()) {
       try {
         // (A cooked tree goes as a copy, its buffers handed over: the page keeps its own, to draw with, and to build from here if no worker can.)
-        const sent = job.kind === "wood" ? { ...job, grown: withOwnBuffers(job.grown) } : job;
-        return await inWorker<T>(sent, most, sent.kind === "wood" ? { ...how, transfer: buffersOf(sent.grown) } : how);
+        const sent = job.kind === "wood"
+          ? { ...job, grown: withOwnBuffers(job.grown), ...(job.farLight ? { farLight: withOwnBuffers(job.farLight) } : {}) }
+          : job;
+        const transfer = sent.kind === "wood"
+          ? [...buffersOf(sent.grown), ...(sent.farLight ? buffersOf(sent.farLight) : [])]
+          : undefined;
+        return await inWorker<T>(sent, most, transfer ? { ...how, transfer } : how);
       } catch (err) {
         if (!(err instanceof WorkerGone)) throw err;
       }
@@ -2023,7 +2031,9 @@ async function grownAndPut(
         return out;
       })()
     : (async () => {
-        const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots, real: options.look === "real" }, keep }));
+        const prepareFarClump = options.farMode === "leaves" && !resolveFoliageSetup(options).useCambiumTwigs;
+        const farMaxBones = prepareFarClump ? Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES))) : undefined;
+        const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots, real: options.look === "real" }, ...(farMaxBones ? { farMaxBones } : {}), keep }));
         const cookedHits: (GrownVariant | null)[] = cookedByKey
           ? variants.map((v) => {
               const hit = cookedByKey.get(shapeKeyOf(options, v));
@@ -2041,9 +2051,24 @@ async function grownAndPut(
         const kept: (GrownVariant | null)[] = jobs.map((_, i) => cookedHits[i] ?? keptNeed[needAt++]);
         // (A cooked tree comes grown and lit, and only its wood is to build: seconds for a course's shapes, so in the workers
         // too, or here a shape at a turn. Built with the rest put together, it would hold the page for all of it.)
-        const work = kept.map((k, i): Job | null =>
-          !k ? ({ ...jobs[i], keep: keep ? "put" : false } as Job) : k.wood ? null : { kind: "wood", grown: k.grown, wood: { v: i, ownRoots: pre.globalOwnRoots, real: options.look === "real" }, keep: false },
-        );
+        const work = kept.map((k, i): Job | null => {
+          if (!k) return { ...jobs[i], keep: keep ? "put" : false } as Job;
+          if (k.wood) return null;
+          let farLight: (NonNullable<Extract<Job, { kind: "wood" }>["farLight"]>) | undefined;
+          if (farMaxBones && !k.grown.palm && k.grown.clumps.count > 0) {
+            const q = getQuantizedLight(k.volume);
+            farLight = {
+              nx: k.volume.nx,
+              ny: k.volume.ny,
+              nz: k.volume.nz,
+              min: k.volume.min,
+              size: k.volume.size,
+              ...(q ? { sigmaQ: q.sigmaQ, skyQ: q.skyQ } : { sigma: k.volume.sigma, sky: k.volume.sky }),
+              maxBones: farMaxBones,
+            };
+          }
+          return { kind: "wood", grown: k.grown, wood: { v: i, ownRoots: pre.globalOwnRoots, real: options.look === "real" }, ...(farLight ? { farLight } : {}), keep: false };
+        });
         // (Each with how long it is likely to take beside the others: the workers' shares are dealt by it.)
         let left = work.filter((w) => w).length;
         if (left === 0) growDealt();
@@ -2060,8 +2085,13 @@ async function grownAndPut(
       })();
   const [made] = await Promise.all([growing, palming]);
   const wood = made.every((m) => m.wood) ? made.map((m) => m.wood!) : undefined;
+  const farTwigs = made.some((m) => m.wood?.farTwigs) ? made.map((m) => {
+    const f = m.wood?.farTwigs;
+    if (m.wood) m.wood.farTwigs = undefined;
+    return f;
+  }) : undefined;
   // (Put together a step at a time, the page given its turn whenever a frame's worth has gone by.)
-  const steps = buildSteps(options, pre, { grown: made.map((m) => m.grown), volumes: made.map((m) => m.volume), ...(wood ? { wood } : {}) });
+  const steps = buildSteps(options, pre, { grown: made.map((m) => m.grown), volumes: made.map((m) => m.volume), ...(wood ? { wood } : {}), ...(farTwigs ? { farTwigs } : {}) });
   for (;;) {
     await yieldToPage();
     const until = performance.now() + STEP_MS;
@@ -2155,6 +2185,8 @@ interface Made {
   volumes: LightVolume[];
   /** Each variant's wood, built alone (work.ts): laid together (`joinPieces`), it is the wood built at once. */
   wood?: VariantWood[];
+  /** Optional per-variant packed clump far-leaf twigs precomputed in workers when `options.farMode === "leaves"`. */
+  farTwigs?: (Float32Array | undefined)[];
   /** Pre-meshed, bone-rigged, FP16-encoded GPU asset pack (`cookTrees`). */
   geometry?: CookedGeometryData;
   /** Pre-packed placement & foot storage buffer (`cookTrees`) bypassing `treesPlan`. */
@@ -2753,8 +2785,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
   if (!cookedGeom) yield;
   const detail: TreeDetail = {
     ...DEFAULT_DETAIL,
+    ...(options.farMode ? { farMode: options.farMode } : {}),
     farLeaves: { ...DEFAULT_FAR_LEAVES, band: [DEFAULT_FAR_LEAVES.band[0], DEFAULT_FAR_LEAVES.band[1]] },
   };
+  let prepackedFarTwigs: (Float32Array | undefined)[] | null = made?.farTwigs ?? null;
+  if (made?.farTwigs) made.farTwigs = undefined;
   const show = { near: true, mid: true, far: true, wood: true, leaves: true };
 
   // ---- What the shaders read: the trees, the variants, the species. ----
@@ -10507,19 +10542,12 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       return farLeavesState;
     }
 
-    // Non-Cambium / clump-based forest (e.g. Golf painterly or shared-card real):
-    // synthesize shoots & 3D directional canopy volumes lazily from `grown.clumps` + `volumes`.
-    const clumpBank = buildTwigPrototypeBank(species, usedSpecies, looks, false, undefined, false);
-    const rebakedVols: LightVolume[] = [];
-    for (const vol of volumes) {
-      if (vol.sky.length === 0) {
-        vol.sky = new Float32Array(vol.nx * vol.ny * vol.nz);
-        bakeSky(vol);
-        rebakedVols.push(vol);
-      }
-    }
-    const clumpReal = packTwigAssets(grown, plan.variants, boneRigs, { volumes, buckets: clumpBank.speciesBucket });
-    for (const vol of rebakedVols) vol.sky = new Float32Array(0);
+    // Non-Cambium / clump-based forest (e.g. painterly or shared-card real):
+    // build LOD-0 prototypes + packed clump shoots (reusing worker pre-pack or quantized `skyQ`/`sigmaQ`
+    // without rebuilding 3D directional canopy atlases) and release CPU arrays immediately after GPU upload.
+    const clumpBank = buildTwigPrototypeBank(species, usedSpecies, looks, false, undefined, false, null, true);
+    const clumpReal = packClumpFarTwigsAll(grown, plan.variants, boneRigs, volumes, clumpBank.speciesBucket, prepackedFarTwigs ?? undefined);
+    prepackedFarTwigs = null;
     const L = clumpBank.leafIds.length;
     const S = PROC_TWIG_LEAF_TEX_SIZE;
     const albData = new Uint8Array(S * S * 4 * L);
@@ -10545,7 +10573,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       neutralColor: true,
     });
     // Calibrate per-variant leaf coverage conservatively against `grown.clumps` without expanding
-    // twig reach outside the crown silhouette (avoiding overlapping-clump shrub bloat on Golf).
+    // twig reach outside the crown silhouette (avoiding overlapping-clump shrub bloat).
     const variantGrowBoost = new Float32Array(Math.max(1, V)).fill(1.0);
     for (let v = 0; v < V; v++) {
       const g = grown[v];
@@ -10568,21 +10596,25 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
       variantGrowBoost[v] = Math.min(1.85, Math.max(1.0, Math.sqrt(clumpArea / Math.max(twigArea, 1e-5))));
     }
-    const clumpTwigsAttr = new THREE.StorageBufferAttribute(clumpReal.twigs, 4);
-    const clumpTwigsR = storage(clumpTwigsAttr, "vec4", clumpReal.twigs.length / 4).toReadOnly();
-    const clumpSunTex = freedOnceUploaded(new THREE.Data3DTexture(clumpReal.volSun, clumpReal.volDims[0], clumpReal.volDims[1], clumpReal.volDims[2]));
-    const clumpMetaTex = freedOnceUploaded(new THREE.Data3DTexture(clumpReal.volMeta, clumpReal.volDims[0], clumpReal.volDims[1], clumpReal.volDims[2]));
-    for (const vt of [clumpSunTex, clumpMetaTex]) {
-      vt.format = THREE.RGBAFormat;
-      vt.type = THREE.UnsignedByteType;
-      vt.colorSpace = THREE.NoColorSpace;
-      vt.magFilter = vt.minFilter = THREE.LinearFilter;
-      vt.generateMipmaps = false;
-      vt.wrapS = vt.wrapT = vt.wrapR = THREE.ClampToEdgeWrapping;
-      vt.unpackAlignment = 1;
-      vt.needsUpdate = true;
+    const clumpTwigsAttr = new THREE.StorageBufferAttribute(new Float32Array(0), 4);
+    clumpTwigsAttr.name = "far-leaves-clump-twigs";
+    const flBackend = renderer.backend as unknown as {
+      device?: GPUDevice;
+      destroyAttribute?: (a: unknown) => void;
+      get?: (a: unknown) => { buffer?: GPUBuffer } | undefined;
+    };
+    const flDev = flBackend?.device ?? null;
+    if (flDev && flBackend.get) {
+      const byteLen = Math.max(16, Math.ceil(clumpReal.twigs.byteLength / 4) * 4);
+      const buf = flDev.createBuffer({ label: "far-leaves-clump-twigs", size: byteLen, usage: 0x0080 | 0x0020 | 0x0004 | 0x0008 });
+      flDev.queue.writeBuffer(buf, 0, clumpReal.twigs);
+      flBackend.get(clumpTwigsAttr)!.buffer = buf;
     }
-    const uClumpVolPack = uniform(new THREE.Vector4(clumpReal.volPerColumn, clumpReal.volDims[0], clumpReal.volDims[1], clumpReal.volDims[2]));
+    const disposeClumpTwigs = ((attr: THREE.StorageBufferAttribute, b: typeof flBackend) => () => {
+      attr.dispose();
+      if (b?.get?.(attr)?.buffer) b.destroyAttribute?.(attr);
+    })(clumpTwigsAttr, flBackend);
+    const clumpTwigsR = storage(clumpTwigsAttr, "vec4", clumpReal.twigs.length / 4).toReadOnly();
     farLeavesState = createFarLeaves({
       renderer,
       group,
@@ -10603,10 +10635,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       cambiumTwigsR: clumpTwigsR,
       twigsArray: clumpReal.twigs,
       varTwigsArray: clumpReal.varTwigs,
-      volBoxArray: clumpReal.volBox,
-      volSunTex: clumpSunTex,
-      volMetaTex: clumpMetaTex,
-      uCambiumVolPack: uClumpVolPack,
+      volBoxArray: null,
+      volSunTex: null,
+      volMetaTex: null,
+      uCambiumVolPack: null,
       treeById,
       fitOf,
       boneWindVariant,
@@ -10632,11 +10664,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       grade: farLeavesGrade,
       variantGrowBoost,
       letGoOfMaterial: letGoOfNodes,
-      disposeOwned() {
-        clumpTwigsAttr.dispose();
-        clumpSunTex.dispose();
-        clumpMetaTex.dispose();
-      },
+      disposeOwned: disposeClumpTwigs,
     });
     return farLeavesState;
   };
@@ -11731,8 +11759,9 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (impDirty && V > 0 && activeN > 0 && (effMode === "impostor" || effMode === "hybrid" || effMode === "splat" || (leavesActive && (flDetail?.impostorPx ?? 0) > 0))) bakeImpostors(renderer);
       lastSamples = renderer.samples ?? 0;
       uAlphaCut.value = shadowPassActive ? (shadowImpostorsActive ? 0.44 : 0.5) : lastSamples > 1 ? 0.02 : 0.5;
+      const flActive = leavesActive && flDetail ? ensureFarLeaves(renderer) : null;
       for (const { mesh, tier, wood } of meshes) {
-        const hideFarDabs = leavesActive && !activeCambiumTwigs && tier === 2 && !wood && !mesh.name.startsWith("trees-fronds-");
+        const hideFarDabs = Boolean(flActive && flActive.ready && !activeCambiumTwigs && tier === 2 && !wood && !mesh.name.startsWith("trees-fronds-"));
         mesh.visible = !hideFarDabs && activeN > 0 && (tier === 0 ? show.near : tier === 1 ? show.mid : show.far) && (wood ? show.wood : show.leaves) && (mesh !== closeMesh || !shadowPassActive);
       }
       impostorMesh.visible = (!shadowPassActive || allowShadowImp) && V > 0 && activeN > 0 && show.far && show.leaves && (effMode === "impostor" || effMode === "hybrid" || (leavesActive && (flDetail?.impostorPx ?? 0) > 0));
@@ -11800,11 +11829,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         }
         keepShapesInReach();
         renderer.compute(passes);
-        if (leavesActive && flDetail) {
-          const fl = ensureFarLeaves(renderer);
+        if (flActive && flDetail) {
           maybeReadbackScannedLeaves(renderer);
-          fl.setVisible(true);
-          fl.draw({
+          flActive.setVisible(true);
+          flActive.draw({
             camera,
             activeN,
             width: Math.max(1, Math.round(size.x)),
@@ -11942,6 +11970,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         visState.geom.dispose();
         visState.mat.dispose();
       }
+      prepackedFarTwigs = null;
       if (farLeavesState) {
         farLeavesState.dispose();
         farLeavesState = null;

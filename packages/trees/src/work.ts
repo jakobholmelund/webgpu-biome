@@ -5,6 +5,7 @@
 //
 // Plain arithmetic, no three.
 
+import { type ClumpFarLightInput, packClumpFarTwigsVariant } from "./canopy.ts";
 import { decode } from "./decode.ts";
 import { type Pieces, aloneAt, splitNearWoodPieces, tierShapesOf, woodPieces } from "./geometry.ts";
 import { growTree } from "./grow.ts";
@@ -13,6 +14,7 @@ import { ALPHA_CUT, type Pixels, coverageMips } from "./mips.ts";
 import { PALM_CELL } from "./palm.ts";
 import { PALM_ATLAS, PALM_ATLAS_CELL, drawnPalmAtlas, emptyPalmAtlas, finishCell, layPicture, layPictureRows, layStarburst, placeBand, starburstRows } from "./palmAtlas.ts";
 import { type LeafSet } from "./scans.ts";
+import { buildTreeBoneRig } from "./skeletonRig.ts";
 import { type TreeSpecies } from "./species.ts";
 import { type Stand } from "./stand.ts";
 import { keyText, storeDb, storedGet, storedGetMany, storedPut } from "./store.ts";
@@ -40,6 +42,8 @@ export interface VariantWood {
   footFar: Pieces;
   mid: Pieces;
   far: Pieces;
+  /** Optional packed clump far-leaf twigs (`count * 20` floats) precomputed in workers when `farMode === "leaves"`. */
+  farTwigs?: Float32Array;
 }
 
 /** A variant grown, its box of light (light.ts), and its wood where asked for. */
@@ -99,8 +103,8 @@ export type Keep = boolean | "put";
  * `wood`: the wood of a tree already grown (a cooked pack's), built as its growing would have built it.
  */
 export type Job =
-  | { kind: "grow"; args: GrowArgs; lai: number; wood?: WoodFor; keep: Keep }
-  | { kind: "wood"; grown: GrownTree; wood: WoodFor; keep: false }
+  | { kind: "grow"; args: GrowArgs; lai: number; wood?: WoodFor; farMaxBones?: number; keep: Keep }
+  | { kind: "wood"; grown: GrownTree; wood: WoodFor; farLight?: ClumpFarLightInput & { maxBones: number }; keep: false }
   | { kind: "drawnPalms"; keep: Keep }
   | { kind: "laidPalms"; pictures: LaidPicture[]; keep: Keep }
   | { kind: "palmBand"; picture: LaidPicture; cell: number; j0: number; j1: number; keep: false }
@@ -164,18 +168,29 @@ export function growByModel(args: GrowArgs): GrownTree {
 }
 
 /** A variant grown and its light baked, as `createTrees` grows and bakes it; and its wood built, where asked for. */
-export function growVariantWith(args: GrowArgs, lai: number, wood?: WoodFor): GrownVariant {
+export function growVariantWith(args: GrowArgs, lai: number, wood?: WoodFor, farMaxBones?: number): GrownVariant {
   const grown = growByModel(args);
   const volume = bakeLight(grown, { lai });
-  return wood ? { grown, volume, wood: variantWoodOf(grown, wood) } : { grown, volume };
+  if (!wood) return { grown, volume };
+  const built = variantWoodOf(grown, wood);
+  if (farMaxBones && !grown.palm && grown.clumps.count > 0) {
+    const rig = buildTreeBoneRig(grown, { maxBones: farMaxBones });
+    built.farTwigs = packClumpFarTwigsVariant(grown, rig, volume, wood.v);
+  }
+  return { grown, volume, wood: built };
 }
 
 /** A grown variant's wood at each distance, built alone at its number. */
-export function variantWoodOf(grown: GrownTree, wood: WoodFor): VariantWood {
+export function variantWoodOf(grown: GrownTree, wood: WoodFor, farLight?: ClumpFarLightInput & { maxBones: number }): VariantWood {
   const alone = aloneAt(grown, wood.v);
   const shapes = tierShapesOf(wood.real);
   const near = splitNearWoodPieces(alone, shapes[0], wood.ownRoots);
-  return { ...near, mid: woodPieces(alone, shapes[1], wood.ownRoots, false), far: woodPieces(alone, shapes[2], wood.ownRoots, false) };
+  const out: VariantWood = { ...near, mid: woodPieces(alone, shapes[1], wood.ownRoots, false), far: woodPieces(alone, shapes[2], wood.ownRoots, false) };
+  if (farLight && !grown.palm && grown.clumps.count > 0) {
+    const rig = buildTreeBoneRig(grown, { maxBones: farLight.maxBones });
+    out.farTwigs = packClumpFarTwigsVariant(grown, rig, farLight, wood.v);
+  }
+  return out;
 }
 
 /**
@@ -268,7 +283,7 @@ export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) =>
     const albedo = await decodedRecently(job.picture.url);
     return { cell: job.cell, j0: job.j0, data: layPictureRows(job.cell, { set: job.picture.set, albedo }, job.picture.fan, !!job.picture.mirror, job.j0, job.j1) };
   }
-  if (job.kind === "wood") return variantWoodOf(job.grown, job.wood);
+  if (job.kind === "wood") return variantWoodOf(job.grown, job.wood, job.farLight);
   if (job.kind === "starRows") return { j0: job.j0, alpha: starburstRows(PALM_CELL.fanFar, job.j0, job.j1) };
   const key = job.keep ? keyOf(job) : null;
   if (key !== null && job.keep === true) {
@@ -277,7 +292,7 @@ export async function runJob(job: Job, here?: { albedoOf?: (pic: LaidPicture) =>
   }
   const value =
     job.kind === "grow"
-      ? growVariantWith(job.args, job.lai, job.wood)
+      ? growVariantWith(job.args, job.lai, job.wood, job.farMaxBones)
       : job.kind === "drawnPalms"
         ? drawnPalmMipsOf()
         : job.kind === "palmAtlas"

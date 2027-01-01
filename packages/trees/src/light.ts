@@ -494,6 +494,11 @@ export function setQuantizedLight(volume: LightVolume, sigmaQ: Uint8Array, skyQ:
   QUANTIZED_VOLUMES.set(volume, { sigmaQ, skyQ });
 }
 
+/** Retrieve pre-quantized byte light channels attached to an unpacked cooked `LightVolume`, if present. */
+export function getQuantizedLight(volume: LightVolume): { sigmaQ: Uint8Array; skyQ: Uint8Array } | undefined {
+  return QUANTIZED_VOLUMES.get(volume);
+}
+
 export function packLightAtlas(volumes: readonly LightVolume[], cells: readonly [number, number, number] = LIGHT_CELLS, maxDepth = 2048): { data: Uint8Array; width: number; height: number; depth: number; perColumn: number } {
   const [nx, ny, nz] = cells;
   const count = Math.max(1, volumes.length);
