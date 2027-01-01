@@ -3,9 +3,7 @@
 //   cf deploy ./dist-site --dry-run      says what would go up, and sends nothing
 //   cf deploy ./dist-site                puts it on the web
 // (`cf` 1.4 knows how to put up a built folder; 1.0.0-beta.13 does not yet: `pnpm add -g cf@latest`.)
-import { defineConfig } from "cf/config";
-
-export default defineConfig({
+export default {
   worker: {
     name: "biome-graphics",
     compatibilityDate: "2026-12-27",
@@ -14,4 +12,4 @@ export default defineConfig({
     workersDev: false,
     previewUrls: false,
   },
-});
+};
