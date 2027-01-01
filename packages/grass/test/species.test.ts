@@ -101,7 +101,7 @@ test("the species table shares the short-cut fade without clipping stems or text
 
 test("a seed shape selects a distinct deterministic cutout and leaves the stalk intact", () => {
   const table = makeSpeciesTable();
-  const species = [GRASSES.fescueInSeed, GRASSES.crestedDogsTail, GRASSES.yorkshireFog, GRASSES.cottonGrass];
+  const species = [GRASSES.fescueInSeed, GRASSES.crestedDogsTail, GRASSES.yorkshireFog, GRASSES.cottonGrass, GRASSES.wheat, GRASSES.oat];
   packSpecies([...species, GRASSES.rough], table);
   const width = 64, height = 256, stride = width * height * 4;
   const pixels = new Uint8Array(stride * HEADS.length);
@@ -121,6 +121,18 @@ test("a seed shape selects a distinct deterministic cutout and leaves the stalk 
   }
   assert.equal(coverage.size, HEADS.length);
   assert.deepEqual(table[species.length * SPECIES_SLOTS + 20].toArray(), [-1, 0, 0, 1]);
+});
+
+test("all WORLD_GRASSES and GRASSES validate and pack cleanly", () => {
+  const all = Object.values(GRASSES);
+  assert.ok(all.length >= 50, `expected >= 50 named grasses, got ${all.length}`);
+  for (let i = 0; i < all.length; i += 16) {
+    const slice = all.slice(i, i + 16);
+    assert.equal(checkSpecies(slice), null);
+    const table = makeSpeciesTable();
+    packSpecies(slice, table);
+    assert.ok(table.every((v) => [v.x, v.y, v.z, v.w].every(Number.isFinite)));
+  }
 });
 
 test("an older preset, without the settings added since, still reads and is filled in", () => {

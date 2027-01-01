@@ -337,7 +337,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
   for (const s of sown) s.edgeBlend = 1.1;
   const kinds = speciesMap({ ids: site.ids, ...grid });
   const grass = createGrass({
-    height: heightGrid({ heights: site.heights, ...grid }), species: sown, noise, world: { sun: (xz) => max(sunAt(xz), uNoSun) as unknown as Float, air, tint: () => vec3(uGrass) }, livingFields: { canopy: true },
+    height: heightGrid({ heights: site.heights, ...grid }), species: sown, noise, world: { sun: (xz) => max(sunAt(xz), uNoSun) as unknown as Float, air, tint: () => vec3(uGrass) }, livingFields: { canopy: true, farStreaks: true },
     map: { ...kinds, sample: (xz) => { const g = grassAt(xz), kind = kinds.sample(xz); return { ...kind, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y.mul(uTall) }; }, dispose: () => kinds.dispose() },
   });
   lawn = grass.environment.sunTint;
@@ -458,10 +458,10 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
    * a card. (The engine holds `impostorPx` under 0.8 of `farPx`, so that goes along.)
    */
   const plainer = (near: number, card: number, draw: () => void) => {
-    const { nearPx, farPx, impostorPx } = trees.detail;
-    Object.assign(trees.detail, { nearPx: near, farPx: Math.max(farPx, card * 1.25), impostorPx: card });
+    const { nearPx, farPx, impostorPx, farMode } = trees.detail;
+    Object.assign(trees.detail, { nearPx: near, farPx: Math.max(farPx, card * 1.25), impostorPx: card, farMode: farMode === "leaves" ? "hybrid" : farMode });
     draw();
-    Object.assign(trees.detail, { nearPx, farPx, impostorPx });
+    Object.assign(trees.detail, { nearPx, farPx, impostorPx, farMode });
   };
   const looks = new THREE.Frustum(), through = new THREE.Matrix4(), water = new THREE.Box3(new THREE.Vector3(-42, -0.1, -30), new THREE.Vector3(42, 0.1, 22));
   const pondSeen = (camera: THREE.PerspectiveCamera) => looks.setFromProjectionMatrix(through.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), THREE.WebGPUCoordinateSystem, true).intersectsBox(water);
@@ -481,7 +481,14 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     flora.object.visible &&= !whole;
     // (The whole wood as cards that face the sun: a leaf is less than a dot there.)
     trees.setShadowPass(true, whole ? null : walker.position, whole);
-    if (trees.object.visible) { if (whole) trees.update(renderer, eye, seconds, true); else plainer(level.shade.near, level.shade.card, () => trees.update(renderer, eye, seconds, true)); }
+    if (trees.object.visible) {
+      if (whole) {
+        const prevMode = trees.detail.farMode;
+        if (prevMode === "leaves") trees.detail.farMode = "hybrid";
+        trees.update(renderer, eye, seconds, true);
+        trees.detail.farMode = prevMode;
+      } else plainer(level.shade.near, level.shade.card, () => trees.update(renderer, eye, seconds, true));
+    }
     if (!whole) {
       flora.setShadowPass(true);
       rocks.setShadowPass(true);
@@ -497,6 +504,8 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
     for (const [o, was] of kept) o.visible = was;
   }
 
+  const walkerTrail: { x: number; z: number; radius: number; at: number }[] = [];
+  let lastStepX = Infinity, lastStepZ = Infinity;
   const ready = Promise.all([trees.ready, rocks.ready, flora.ready]).then((r) => { shade.again(); return r.every(Boolean); });
   return {
     scene, shade, sun, noise, time: uTime, trees, grass, rocks, flora, ready, stand: site.stand, stones: site.stones,
@@ -513,6 +522,7 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       grass.transitions.reachScale = to.grass.reach;
       grass.transitions.tuftShare = to.grass.tufts;
       grass.distance.horizonLod = to.grass.horizon;
+      grass.show.farStreaks = to.grass.farStreaks;
       shade.use(to.shade);
       mirrored = false;
     },
@@ -534,6 +544,23 @@ export async function makeGrove(renderer: THREE.WebGPURenderer, clouds: GroveSky
       const show = () => { for (const [name, part] of Object.entries(parts)) part.object.visible = !off.has(name) && (part !== litter || level.litter); };
       show();
       walker.copy(camera, false);
+      {
+        const wx = camera.position.x, wz = camera.position.z, wy = heightAt(wx, wz);
+        const stepDist = Math.hypot(wx - lastStepX, wz - lastStepZ);
+        if (stepDist > 8) {
+          walkerTrail.length = 0;
+          lastStepX = wx; lastStepZ = wz;
+        } else if (stepDist > 0.42 && camera.position.y - wy < 3.2) {
+          walkerTrail.push({ x: wx, z: wz, radius: 0.32, at: seconds });
+          if (walkerTrail.length > 24) walkerTrail.shift();
+          lastStepX = wx; lastStepZ = wz;
+        }
+        const nearGround = camera.position.y - wy < 3.2;
+        grass.setThings(nearGround ? [{ x: wx, y: wy + 0.35, z: wz, radius: 0.38 }] : []);
+        grass.setTrail(walkerTrail);
+        flora.setThings(nearGround ? [{ x: wx, y: wy + 0.35, z: wz, radius: 0.42 }] : []);
+        flora.setTrail(walkerTrail);
+      }
       if (!off.has("shade")) shade.update(camera, sun);
       // (Not in the frames the near shadow is drawn in, and not in every other either: the water looks things up as the eye that drew the
       // picture saw them, so a step between is not seen. A turn would bring in what it never had.)

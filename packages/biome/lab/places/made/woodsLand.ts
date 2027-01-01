@@ -155,7 +155,7 @@ const DRESS: Readonly<Record<SetName, Dress>> = {
       ["marshMarigold", 0.7, 2, [0.8, 1.3], (s) => h.bank(s, -0.8, 2.4) * h.patch(s, 17) * 0.5],
     ],
     grasses: () => sown(
-      [GRASSES.rough, { color: "#66703d", height: 0.1, dry: 0.2, blooms: [bloom("daisy", 14, 0.2), bloom("clover", 12, 0.2), bloom("selfheal", 8, 0.14)] }],
+      [GRASSES.rough, { color: "#66703d", height: 0.1, dry: 0.2, tip: "point", blooms: [bloom("daisy", 14, 0.2), bloom("clover", 12, 0.2), bloom("selfheal", 8, 0.14)] }],
       [GRASSES.hayMeadow, { color: "#70804c", height: 0.32, heightSpread: 0.75, width: 0.0034, widthSpread: 0.0022, density: 0.68, dry: 0.14, seedShare: 0.1, patchKind: "blotches", patch: 0.34, patchSize: 5, patchSite: -0.3, patchTint: [0.84, 0.92, 0.82], patchTall: 1.25, mosaic: 0.22, mosaicSize: 2.6, blooms: [bloom("buttercup", 26, 0.4, -0.3), bloom("redClover", 13, 0.2), bloom("knapweed", 6, 0.12)] }],
       [GRASSES.crestedDogsTail, { color: "#86924f", density: 0.95, height: 0.27, blooms: [bloom("oxeye", 12, 0.2), bloom("buttercup", 14, 0.24)] }],
       [GRASSES.tuftedHairGrass, { color: "#6b8248", height: 0.5, dry: 0.25 }],
@@ -185,7 +185,7 @@ const DRESS: Readonly<Record<SetName, Dress>> = {
       ["marshMarigold", 0.7, 2, [0.8, 1.3], (s) => h.bank(s, -0.8, 2.4) * h.patch(s, 17) * 0.4],
     ],
     grasses: (season) => sown(
-      [GRASSES.rough, { color: "#7a7d48", height: 0.075, dry: 0.24, blooms: [bloom("birdsfoot", 14, 0.24), bloom("daisy", 10, 0.16), bloom("selfheal", 8, 0.12)] }],
+      [GRASSES.rough, { color: "#7a7d48", height: 0.075, dry: 0.24, tip: "point", blooms: [bloom("birdsfoot", 14, 0.24), bloom("daisy", 10, 0.16), bloom("selfheal", 8, 0.12)] }],
       [GRASSES.sheepsFescue, { color: "#828f50", height: 0.19, density: 1.15, dry: 0.2, seedShare: 0.12, patchKind: "blotches", patch: 0.36, patchSize: 4, patchSite: 0, patchTint: [0.86, 0.94, 0.84], patchTall: 1.2, mosaic: 0.24, mosaicSize: 2.2, blooms: [bloom("buttercup", 10, 0.2), bloom("harebell", 10, 0.18), bloom("birdsfoot", 14, 0.2)] }],
       [GRASSES.wavyHairGrass, { color: "#96955a", height: 0.25, seedShare: 0.35, dry: 0.25, blooms: [bloom("harebell", 8, 0.16), bloom("catsear", 6, 0.12)] }],
       [MORE_PLANTS.rush, { height: 0.42, color: "#66793f" }],
@@ -247,7 +247,7 @@ const DRESS: Readonly<Record<SetName, Dress>> = {
       ["stingingNettle", 0.45, 3, [0.7, 1.2], (s) => h.rim(s) * h.patch(s, 3) ** 3 * 1.2, { suppressesTurf: true }],
     ],
     grasses: () => sown(
-      [GRASSES.rough, { color: "#66793a", height: 0.12, dry: 0.08, blooms: [bloom("clover", 10, 0.16), bloom("speedwell", 10, 0.16), bloom("buttercup", 8, 0.16)] }],
+      [GRASSES.rough, { color: "#66793a", height: 0.12, dry: 0.08, tip: "point", blooms: [bloom("clover", 10, 0.16), bloom("speedwell", 10, 0.16), bloom("buttercup", 8, 0.16)] }],
       [GRASSES.hayMeadow, { color: "#6d8644", height: 0.46, heightSpread: 0.75, width: 0.0038, widthSpread: 0.0024, density: 0.7, dry: 0.08, seedShare: 0.14, patchKind: "blotches", patch: 0.36, patchSize: 6, patchSite: -0.3, patchTint: [0.82, 0.92, 0.84], patchTall: 1.3, mosaic: 0.24, mosaicSize: 3, blooms: [bloom("buttercup", 30, 0.46, -0.2), bloom("redClover", 8, 0.14)] }],
       [GRASSES.yorkshireFog, { color: "#7d9058", height: 0.42, density: 0.85, seedShare: 0.35, seedTint: [1.32, 1.04, 1.12], dry: 0.06, blooms: [bloom("buttercup", 14, 0.26)] }],
       [GRASSES.pendulousSedge, { color: "#5a7a3c", height: 0.7, dry: 0.14 }],

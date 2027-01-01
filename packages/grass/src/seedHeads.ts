@@ -6,6 +6,8 @@ export const HEADS = [
   { shape: "spike", breadth: 0.03 },
   { shape: "plume", breadth: 0.048 },
   { shape: "cotton", breadth: 0.068 },
+  { shape: "awn", breadth: 0.038 },
+  { shape: "droop", breadth: 0.06 },
 ] as const;
 export type SeedShape = "plain" | (typeof HEADS)[number]["shape"];
 
@@ -69,6 +71,26 @@ export function paintSeedHeads(pixels: Uint8Array, width: number, height: number
         const y = 0.055 + i * 0.016;
         const x = (i % 2 ? 1 : -1) * (0.066 + 0.16 * Math.sin(i * 0.068));
         stroke(0, y, x, y + 0.13 + 0.045 * Math.cos(i * 2.4), 3, 0.45);
+      }
+    } else if (head.shape === "awn") {
+      // Dense grain ear (wheat, barley) with fine upward-sweeping awns.
+      for (let i = 0; i < 14; i++) {
+        const side = i % 2 ? 1 : -1;
+        const y = 0.08 + i * 0.046;
+        const x = side * (0.065 + 0.08 * Math.sin((i / 13) * Math.PI));
+        stroke(0, y, x, y + 0.085, 2.5, 2.9);
+        stroke(x, y + 0.085, x * 1.12 + side * 0.03, Math.min(0.99, y + 0.28 + 0.04 * (i % 3)), 1.0, 0.22);
+      }
+    } else if (head.shape === "droop") {
+      // Arching, nodding panicle (oat, false oat, quaking grass) with pendulous spikelets.
+      for (let i = 0; i < 11; i++) {
+        const side = i % 2 ? 1 : -1;
+        const y = 0.12 + i * 0.068;
+        const reach = side * (0.14 + 0.12 * Math.sin((i / 10) * Math.PI));
+        const apexY = Math.min(0.96, y + 0.16 - 0.008 * i);
+        stroke(0, y, reach * 0.65, apexY, 1.0, 0.65);
+        stroke(reach * 0.65, apexY, reach, apexY - 0.09, 1.2, 2.4);
+        stroke(reach, apexY - 0.09, reach * 1.05, apexY - 0.16, 2.2, 0.5);
       }
     } else {
       for (let i = 0; i < 78; i++) {

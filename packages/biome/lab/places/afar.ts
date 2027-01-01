@@ -153,7 +153,7 @@ export function createAfar(o: AfarOptions) {
   interface Part { from: number; ranks: Float32Array; ball: THREE.Sphere }
   /** All tussocks, or all flowers: every row by its square, and one mesh that holds those of the squares in view. */
   interface Crowd { mesh: THREE.Mesh<THREE.InstancedBufferGeometry>; flowers: boolean; at: Float32Array; look: Float32Array; parts: Part[] }
-  let crowds: Crowd[] = [], amount = 1, bloom = 1, stale = true;
+  let crowds: Crowd[] = [], amount = 1, bloom = 1, hideTufts = false, stale = true;
   const clear = () => { for (const { mesh } of crowds) { group.remove(mesh); mesh.geometry.dispose(); } crowds = []; };
   /** How many of these, the lowest first, are no higher than `most`. */
   const upTo = (ranks: Float32Array, most: number) => { let low = 0, high = ranks.length; while (low < high) { const m = (low + high) >> 1; if (ranks[m] <= most) low = m + 1; else high = m; } return low; };
@@ -167,6 +167,7 @@ export function createAfar(o: AfarOptions) {
     wider.updateProjectionMatrix(); wider.updateMatrixWorld();
     view.setFromProjectionMatrix(through.multiplyMatrices(wider.projectionMatrix, wider.matrixWorldInverse), THREE.WebGPUCoordinateSystem);
     for (const { mesh, flowers, at, look, parts } of crowds) {
+      if (!flowers && hideTufts) { mesh.geometry.instanceCount = 0; mesh.visible = false; continue; }
       const { aAt, aLook } = mesh.geometry.attributes as Record<string, THREE.InstancedBufferAttribute>;
       let n = 0;
       for (const { from, ranks, ball } of parts) {
@@ -221,8 +222,8 @@ export function createAfar(o: AfarOptions) {
       put(tufts, "place-tussocks", tuft, { position: [corner, 3], aSpike: [spike, 4] }, (k) => (tufts[k + 4] * 57.3) % 1);
       put(heads, "place-flowers-afar", head, { position: [dot3, 3] }, (k) => heads[k + 5], true);
     },
-    /** The share of them that is drawn, and how far the plants near by are. */
-    use(share: number, range: number) { stale ||= share !== amount; amount = share; uReach.value = range; },
+    /** The share of them that is drawn, how far the plants near by are, and whether tussock spikes are suppressed (when farStreaks is active). */
+    use(share: number, range: number, noTufts = false) { stale ||= share !== amount || noTufts !== hideTufts; amount = share; hideTufts = noTufts; uReach.value = range; },
     /** The day of the year. */
     year(date: number) { o.species.forEach((s, i) => { kinds[i].w = evalFloraSeason(s.season, date).bloom; }); bloom = Math.max(...kinds.map((k) => k.w)); stale = true; },
     update(camera: THREE.PerspectiveCamera) { eye.value.copy(camera.position); gather(camera); },
