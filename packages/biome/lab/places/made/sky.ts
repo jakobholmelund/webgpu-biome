@@ -186,7 +186,7 @@ export function createMadeSky(
       land: day.land,
       sunOnClouds: nightMode ? undefined : THREE.MathUtils.smoothstep(light.degrees, -4.5, 0.5),
       shafts: Boolean(day.shafts),
-      night: nightMode ? { moon: true, stars: true, eye: true } : false,
+      night: nightMode ? { moon: true, stars: { size: 0.85, gain: 3.5 }, eye: true } : false,
       moon: places ? places.moon : undefined,
       stars: places ? places.stars : undefined,
       onFlash: () => { flashAt = seconds; },

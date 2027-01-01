@@ -90,7 +90,7 @@ export interface NightOptions {
   /** Moon rendering and moonlight key light (default true when `night` is enabled). */
   moon?: boolean | { toward?: SunInput; distance?: number; size?: number };
   /** Lazy-loaded real star catalog rendered at night (default true when `night` is enabled). */
-  stars?: boolean | { readonly size?: number };
+  stars?: boolean | { readonly size?: number; readonly gain?: number };
   /** Optional town/city light glow added to ground bounce (linear RGB). */
   glow?: readonly [number, number, number];
   /** Automatic eye adaptation and night blue shift (default true; false if the app does its own exposure). */
@@ -552,6 +552,8 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
   const starsWanted = (n: boolean | NightOptions | undefined) => Boolean(domes && n && !(typeof n === "object" && n.stars === false));
   const starSigmaOf = (n: boolean | NightOptions | undefined) =>
     typeof n === "object" && n !== null && typeof n.stars === "object" && n.stars !== null && typeof n.stars.size === "number" ? n.stars.size : 0.6;
+  const starGainOf = (n: boolean | NightOptions | undefined) =>
+    typeof n === "object" && n !== null && typeof n.stars === "object" && n.stars !== null && typeof n.stars.gain === "number" && Number.isFinite(n.stars.gain) && n.stars.gain > 0 ? n.stars.gain : 1;
   const ensureStars = (n: boolean | NightOptions | undefined): Promise<void> => {
     if (starField || starsLoading || disposed || !starsWanted(n)) return starsLoading ?? Promise.resolve();
     const sigmaPx = starSigmaOf(n);
@@ -2248,7 +2250,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
         if (starsWanted(nightOpt)) {
           if (!starField) void ensureStars(nightOpt);
           const turnArr = frame.stars ? (Array.isArray(frame.stars) ? frame.stars : (frame.stars as THREE.Matrix3).elements) : undefined;
-          starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance, eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg, farZ: renderer.reversedDepthBuffer ? 0 : 1 });
+          starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance * starGainOf(nightOpt), eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg, farZ: renderer.reversedDepthBuffer ? 0 : 1 });
         } else if (starField) {
           starField.mesh.visible = false;
         }
@@ -2383,7 +2385,7 @@ function makeSkyInternal(boundRenderer: THREE.WebGPURenderer | null, options: Vo
       if (starsWanted(nightOpt)) {
         if (!starField) void ensureStars(nightOpt);
         const turnArr = frame.stars ? (Array.isArray(frame.stars) ? frame.stars : (frame.stars as THREE.Matrix3).elements) : undefined;
-        starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance, eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg, farZ: renderer.reversedDepthBuffer ? 0 : 1 });
+        starField?.update({ turn: turnArr, time: t, eye: eyeNow, eSun: air.sunIlluminance * starGainOf(nightOpt), eyeHighM: high, sunOver: nightLight?.sunOver ?? [1, 1, 1], width: canvasW, height: canvasH, tanHalfFov, sigmaPx: starSigmaOf(nightOpt), sunElevDeg, farZ: renderer.reversedDepthBuffer ? 0 : 1 });
       } else if (starField) {
         starField.mesh.visible = false;
       }
