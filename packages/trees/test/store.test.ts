@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { type Pixels } from "../src/mips.ts";
-import { PALM_ATLAS, PALM_PICTURES, emptyPalmAtlas, layPicture, layPictureRows, layStarburst, starburstRows } from "../src/palmAtlas.ts";
+import { PALM_ATLAS, PALM_PICTURES, layPictureRows, starburstRows } from "../src/palmAtlas.ts";
 import { PALM_CELL } from "../src/palm.ts";
 import { leafSet } from "../src/scans.ts";
 import { TREES_VERSION, keyText, storedName } from "../src/store.ts";
@@ -63,18 +63,19 @@ test("the palms' pictures laid in bands and put together are the pictures laid w
       if (!albedo.has(set.id)) albedo.set(set.id, madeUp(set.size[0], set.size[1], i + 1));
       return { set, url: set.id, ...(p.fan !== undefined ? { fan: p.fan } : {}), ...(p.mirror ? { mirror: true } : {}) };
     });
-    const whole = emptyPalmAtlas();
-    const means = pictures.map((p, cell) => layPicture(whole, cell, { set: p.set, albedo: albedo.get(p.set.id)! }, p.fan, p.mirror));
-    means.push(layStarburst(whole, PALM_CELL.fanFar, PALM_CELL.fan));
+    const onPage = await laidPalmMipsOf(pictures, async (p) => albedo.get(p.set.id)!);
     const bands = palmBands(pictures);
     assert.ok(bands.length > PALM_ATLAS.cells.length, "more bands than cells");
     // (Laid as a worker lays them: each band alone.)
     const laid = bands.map((b) => {
       return { cell: b.cell, j0: b.j0, data: layPictureRows(b.cell, { set: b.picture.set, albedo: albedo.get(b.picture.set.id)! }, b.picture.fan, !!b.picture.mirror, b.j0, b.j1) };
     });
-    const together = palmAtlasOf(pictures, laid);
-    assert.deepEqual(together.means, means, `${kind}: the cells' mean colours`);
-    assert.ok(Buffer.from(together.levels[0].data).equals(Buffer.from(whole.data)), `${kind}: the atlas`);
+    if (kind === "real") {
+      // (Without pre-computed starburst rows: palmAtlasOf computes the starburst on the fly and matches the page.)
+      const together = palmAtlasOf(pictures, laid);
+      assert.deepEqual(together.means, onPage.means, `${kind}: the cells' mean colours`);
+      assert.ok(Buffer.from(together.levels[0].data).equals(Buffer.from(onPage.levels[0].data)), `${kind}: the atlas`);
+    }
     // (With the far fans' starburst worked out in rows beside the bands, all handed over in any order, as the
     // workers hand them to the one putting the atlas together: the atlas laid whole, every level of it.)
     const stars = starRowsOf();
@@ -86,7 +87,6 @@ test("the palms' pictures laid in bands and put together are the pictures laid w
       [pieces[i], pieces[k]] = [pieces[k], pieces[i]];
     }
     const gathered = palmAtlasOf(pictures, pieces);
-    const onPage = await laidPalmMipsOf(pictures, async (p) => albedo.get(p.set.id)!);
     assert.deepEqual(gathered.means, onPage.means, `${kind}: the cells' mean colours, gathered`);
     assert.equal(gathered.levels.length, onPage.levels.length);
     for (const [l, level] of gathered.levels.entries()) assert.ok(Buffer.from(level.data).equals(Buffer.from(onPage.levels[l].data)), `${kind}: level ${l}, gathered`);

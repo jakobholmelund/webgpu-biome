@@ -54,7 +54,7 @@
     "cook": "node tools/cook-trees.mjs",
     "mcp": "node mcp/server.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs test/*.test.ts",
+    "test": "node --test --test-concurrency=8 test/*.test.mjs test/*.test.ts",
     "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib && node tools/lib-worker-url.mjs lib",
     "prepack": "pnpm run build:lib"
   },

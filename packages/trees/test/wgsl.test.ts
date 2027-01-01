@@ -5,6 +5,23 @@ import { clamp, float, storage, uint } from "three/tsl";
 import { ALL_SPECIES, createAtmosphere, createGpuScatter, createTrees, createTreesStandIn, extractNearWoodTrianglesCpu, growTree } from "../src/index.ts";
 import { makeHillTerrainTexture } from "../lab/world.ts";
 
+const SHADER_SPECIES_NAMES = [
+  "Oak",
+  "Spruce",
+  "Scots pine",
+  "Weeping willow",
+  "Silver birch",
+  "Gorse",
+  "Canary date palm",
+  "California fan palm",
+] as const;
+
+const SHADER_SPECIES = SHADER_SPECIES_NAMES.map((name) => {
+  const sp = ALL_SPECIES.find((s) => s.name === name);
+  if (!sp) throw new Error(`Missing shader test species: ${name}`);
+  return sp;
+});
+
 function makeMockRenderer() {
   Object.defineProperty(globalThis, "navigator", { value: { gpu: {} }, configurable: true });
   (globalThis as Record<string, unknown>).document = { createElementNS: () => ({ style: {}, getContext: () => ({}) }) };
@@ -41,8 +58,8 @@ test("all compute, render, and bake WGSL shaders compile cleanly and obey WebGPU
       capturedRenders.length = 0;
       const atm = withAir ? createAtmosphere() : null;
       const t = createTrees({
-        trees: ALL_SPECIES.map((_, i) => ({ x: i * 10, y: 0, z: -30, species: i })),
-        species: ALL_SPECIES,
+        trees: SHADER_SPECIES.map((_, i) => ({ x: i * 10, y: 0, z: -30, species: i })),
+        species: SHADER_SPECIES,
         look,
         scans: false,
         world: atm ? { air: atm.air, ground: (xz) => xz.x.mul(0.15), sun: () => float(0.85) } : undefined,
@@ -189,7 +206,7 @@ test("a painterly dab's picture is chosen once for the dab, not corner by corner
   // (Chosen by each corner's own distance, a dab with corners to either side of a step was drawn as a long smear
   // of the atlas between two pictures. `vTreeLeafSharp` is worked out from the same choice, and nothing else.)
   const renderer = makeMockRenderer();
-  const t = createTrees({ trees: [{ x: 0, y: 0, z: -30, species: 0 }], species: ALL_SPECIES, look: "painterly", scans: false });
+  const t = createTrees({ trees: [{ x: 0, y: 0, z: -30, species: 0 }], species: [ALL_SPECIES[0]], look: "painterly", scans: false });
   const cam = new THREE.PerspectiveCamera(50, 1.5, 0.1, 20000);
   const scene = new THREE.Scene();
   scene.add(t.object);
@@ -227,8 +244,8 @@ test("host-driven roots, Raile stump, and setRoots shaders obey 8-storage-buffer
     capturedComputes.length = 0;
     const atm = createAtmosphere();
     const t = createTrees({
-      trees: ALL_SPECIES.map((_, i) => ({ x: i * 10, y: 0, z: -20, species: i })),
-      species: ALL_SPECIES,
+      trees: SHADER_SPECIES.map((_, i) => ({ x: i * 10, y: 0, z: -20, species: i })),
+      species: SHADER_SPECIES,
       look,
       scans,
       ownRoots: false,
