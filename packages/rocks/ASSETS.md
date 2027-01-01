@@ -192,3 +192,31 @@ Closer than about 0.7 m two of the flints show streaks round the rim of their bl
 - `rocks-coast-searock`: "Texture scan of the surface of a dark wave-worn boulder on a rocky shore: dense charcoal grey rock with a faint green-brown cast, smoothed by the sea, fine speckled grain, tiny pits, a few hair-thin white quartz veinlets, soft paler scuffs, dry and matt; no seaweed, no barnacles, no water; the frame is 100 centimetres wide, " and T
 - `rocks-coast-chalk`: "Texture scan of a natural white chalk rock face: soft matt off-white chalk, broken in small blocks with fine irregular fractures and shallow shell-shaped chips, powdery crumbs, faint cream and pale grey-green staining here and there, a few rusty specks; the frame is 80 centimetres wide, " and T
 - `rocks-coast-flint`: "Exactly two flat texture scans side by side, each filling its half of the frame from edge to edge, divided by one straight vertical line down the middle. Left half: the natural outer rind of flint nodules, a matt white to cream chalky crust with grey mottling, small knobs, pits and dark scratches where the black flint shows through. Right half: the freshly broken inside of black flint, glassy, almost black with smoky grey cloudy patches, pale grey spots and gentle curved fracture ripples. Macro, each half shows 8 centimetres, seen straight on, orthographic flat scan, perfectly even overcast light, no cast shadows, no highlights, no vignette, no text, no border."
+
+## Cliffs, hero rock formations and dead wood (`SCANNED_CLIFFS`)
+
+Baked by `tools/scanned/cliffs.py`.
+
+### Things, cliffs and formations
+
+Seventeen things on eleven sheets (`cliffGranite`, `cliffLimestone`, `cliffSandstone`, `heroArch`, `heroStack`, `heroCave`, `heroPinnacle`, `heroBoulders`, `woodRootPlate`, `woodHollow`, `woodDrift`), all **modelled for this package** by the script (Blender + OpenVDB signed-distance fields); no external scan is in them. Surfaces reuse the existing CC0 1.0 raw textures listed above (`granite.png`, `rocks-coast-limestone.jpg`, `rocks-desert-bedded.jpg`, `rocks-desert-varnish.jpg`, `rocks-coast-searock.jpg`, `rocks-gneiss.jpg`, `rocks-bark.jpg`, `rocks-micro.jpg`). Every cliff face carries a deep embedded back and buried foot so it seats cleanly into steep terrain without gaps; close-up micro-grain is applied in world metres by `createScannedRocks`.
+
+| Thing | Size (m; high: over the ground) | What it is |
+|---|---|---|
+| `graniteCliffWall` | 9.4 by 5.3, 6.1 high | Modular fractured granite cliff face with stepped ledges, vertical joints, and deep buried back |
+| `graniteCliffCorner` | 7.5 by 7.6, 6.1 high | L-shaped granite headland corner buttress matching `graniteCliffWall` |
+| `limestoneCliffWall` | 9.3 by 5.3, 6.1 high | Horizontally stratified limestone cliff wall with recessed shale partings and karst cracks |
+| `limestoneCliffCorner` | 7.5 by 7.6, 6.1 high | Stepped karst limestone corner bastion |
+| `sandstoneCliffWall` | 9.4 by 5.3, 6.1 high | Cross-bedded red sandstone cliff wall with wind-scoured soft strata and desert varnish streaks |
+| `sandstoneCliffCorner` | 7.5 by 7.6, 6.1 high | Cross-bedded red sandstone corner bastion |
+| `rockArch` | 9.1 by 3.6, 5.1 high | Natural weathered sandstone arch with grounded piers and sculpted soffit |
+| `seaStack` | 4.3 by 3.9, 8.2 high | Wave-undercut coastal sea stack with dark intertidal waist and lichen crown |
+| `caveMouth` | 7.7 by 5.4, 4.7 high | Overhanging granite rock shelter and shadowed cave entrance |
+| `rockPinnacle` | 4.0 by 3.7, 7.2 high | Frost-shattered alpine granite spire with stepped shoulders |
+| `riverBoulder` | 2.8 by 2.2, 1.0 high | Water-smoothed dark river gneiss boulder with current flutes |
+| `moraineHeap` | 4.3 by 4.1, 1.6 high | Glacial moraine mound of tightly interlocked angular granite boulders and scree |
+| `mossyBoulderGroup` | 4.2 by 3.6, 1.7 high | Woodland cluster of four nested granite boulders with mossy crevices |
+| `rootPlate` | 3.4 by 2.8, 2.6 high | Upturned windthrow root plate with radial gnarled roots, snapped trunk stub, and clinging earth |
+| `hollowLog` | 4.3 by 1.3, 0.9 high | Fallen decaying woodland trunk with open rotted heartwood cavity and split side |
+| `driftwood` | 3.9 by 1.2, 0.5 high | Sun-bleached silver-grey weathered coastal/river driftwood trunk |
+| `exposedRoots` | 3.0 by 3.2, 0.8 high | Spreading surface tree root cluster for draping over banks and boulders |

@@ -214,16 +214,17 @@ test("setInstances capacity growth after freedOnceDrawn preserves shared geometr
     computeCalls.push(passes.length);
   };
 
+  const plainConk = { ...FLORA_SPECIES.tinderConk, habit: undefined };
   const h0 = packFlora(
     [
       { x: 0, z: 0, species: 0 },
       { x: 2, z: 0, species: 1 },
     ],
-    [FLORA_SPECIES.ladyFern, FLORA_SPECIES.tinderConk],
+    [FLORA_SPECIES.ladyFern, plainConk],
   );
   const set = createFlora({
     instances: h0,
-    species: [FLORA_SPECIES.ladyFern, FLORA_SPECIES.tinderConk],
+    species: [FLORA_SPECIES.ladyFern, plainConk],
     scans: false,
     capacity: 2,
   });

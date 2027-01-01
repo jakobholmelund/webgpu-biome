@@ -4,11 +4,12 @@ Realistic nature for [three.js](https://threejs.org) on WebGPU: trees, grass, pl
 
 [![A pond in a small wood in the morning: willows, a meadow in flower, clouds mirrored in the water](docs/pictures/pond.jpg)](https://biome.graphics)
 
-**See it first: [biome.graphics](https://biome.graphics)** has four places to walk in, a studio that hands out trees, plants and rocks as files, and a ground maker. Everything in the picture above is drawn live in the browser.
+**See it first: [biome.graphics](https://biome.graphics)** has four places to walk in, a **Make your own place** builder with live weather, light shafts, and a 24-hour sky, a live [/clouds](https://biome.graphics/clouds) showcase, a studio that hands out trees, plants and rocks as files, and a ground maker. Everything in the picture above is drawn live in the browser.
 
-- **59 kinds of tree**, grown to the height and width you give them, with bark, leaves, seasons and wind.
-- **83 plants**, from moss and ferns to cacti and bamboo, each through its own year. **30 kinds of grass.**
-- **Rocks and dead wood**: 14 kinds of rock made by rule, and 41 finely modelled stones and logs.
+- **59 kinds of tree**, grown to the height and width you give them, with bark, leaves, seasons, wind and tile-active far foliage (`farMode: "leaves"`).
+- **134 plants**, from moss, fungi and ferns to meadow wildflowers, alpine cushions, cacti and rainforest bamboo, each through its own year. **52 kinds of grass** with persistent far-meadow streaks and walker trails.
+- **Rocks, cliffs and dead wood**: 14 kinds of rock made by rule, and **58** finely modelled stones, modular cliff walls, hero rock formations and dead wood.
+- **Volumetric clouds and 24-hour sky** (`webgpu-clouds`): nine named weathers, smooth transitions, dusk, moon, starfield, crepuscular light shafts and sky reflections.
 - **46 grounds** (woodland floors, paths, sand, snow and more), built leaf by leaf and stone by stone, and a maker for your own.
 - **Files too**: most of it can leave as `.glb` for Blender, Unity, Unreal or Godot.
 
@@ -285,14 +286,14 @@ Measured on 28 December 2026 on an Apple M3 Max, in Chrome, at 1600 × 900, one 
 
 The others are small apps, each with its own `package.json`, to read or to copy:
 
-1. One library at a time: [one tree](examples/one-tree), [a patch of grass](examples/grass-patch), [ferns on a bank](examples/ferns-on-a-bank), [a rock on a slope](examples/rock-on-slope).
+1. One library at a time: [one tree](examples/one-tree), [a patch of grass](examples/grass-patch), [ferns on a bank](examples/ferns-on-a-bank), [a rock on a slope](examples/rock-on-slope), [clouds and sky](examples/clouds-and-sky).
 2. Two together: [grass under trees](examples/grass-under-trees), [ferns around an outcrop](examples/ferns-around-an-outcrop).
 3. [A small woodland by hand](examples/woodland-by-hand): trees, grass, plants and rocks on one terrain, in the order a page has to set them up.
 4. [The same woodland from a recipe](examples/woodland-by-recipe), with a table of what the recipe does for you.
 
 ## Take it to another program
 
-In [the studio](https://biome.graphics/studio) you pick a tree, a plant or a rock, change it, and take it as a `.glb` with levels of detail. From code it is `exportTreeGlb` in `webgpu-trees`, and `plantGlb`, `rockGlb` and `groundGlb` in [webgpu-biome](packages/biome#taking-things-away). 55 of the 59 trees (all but the palms) and 61 of the 83 plants can be exported; the studio has 53 of the trees on its shelf. The files stand still: [how to add wind in your engine](packages/trees/docs/EXPORT.md).
+In [the studio](https://biome.graphics/studio) you pick a tree, a plant or a rock, change it, and take it as a `.glb` with levels of detail. From code it is `exportTreeGlb` in `webgpu-trees`, and `plantGlb`, `rockGlb` and `groundGlb` in [webgpu-biome](packages/biome#taking-things-away). 55 of the 59 trees (all but the palms), all 134 plants, and all 58 scanned rocks, cliffs and dead wood can be exported; the studio has 53 of the trees on its shelf. The files stand still: [how to add wind in your engine](packages/trees/docs/EXPORT.md).
 
 ## Work on the libraries themselves
 

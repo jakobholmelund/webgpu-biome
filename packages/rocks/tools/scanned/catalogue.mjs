@@ -51,7 +51,11 @@ ${["moss", "lichen", "litter", "grain"].map((n) => `    [${url(`cover.${n}.avif`
 } as const;
 `);
 writeFileSync(here("../../src/scanned/catalogue.ts"), base.join("\n"));
-for (const [group, about] of [["desert", "The rocks of the dry lands: red sandstone, and what volcanoes leave."], ["coast", "The rocks of the coast and the hills: chalk, limestone and slate."]]) {
+for (const [group, about] of [
+  ["desert", "The rocks of the dry lands: red sandstone, and what volcanoes leave."],
+  ["coast", "The rocks of the coast and the hills: chalk, limestone and slate."],
+  ["cliffs", "Modular cliff faces, hero formations, and woodland dead wood."],
+]) {
   const G = group.toUpperCase();
   writeFileSync(here(`../../src/scanned/${group}.ts`), list(Object.values(read(`${group}.json`)), `${G}_SHEETS`, `SCANNED_${G}`, `Scanned${group[0].toUpperCase()}${group.slice(1)}Name`, about).join("\n"));
 }

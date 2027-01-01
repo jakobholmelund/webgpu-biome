@@ -31,6 +31,7 @@ import { canopyLighting } from "./canopy.ts";
 import { FLOWER_SLOTS, FLOWERS, type Flower, MAX_BLOOMS, MAX_PETALS, makeFlowerTable, packFlowers } from "./flowers.ts";
 import { MAX_SPECIES, SPECIES_SLOTS, type Species, makeSpeciesTable, packSpecies } from "./species.ts";
 import { HEADS, paintSeedHeads } from "./seedHeads.ts";
+import { type FarStreaksController, type FarStreaksOptions, createFarStreaks } from "./streaks.ts";
 import { unwrapMixedMap } from "./mix.ts";
 import { hashCell, hashCellInline, placeInSquare, rankStore } from "./placement.ts";
 import { cardOnly, releaseArray, releaseOnUpload, released } from "./release.ts";
@@ -467,6 +468,8 @@ export interface LivingFieldsOptions {
   livingRough?: boolean;
   /** Vary the phase of repeating ground layers across the course. Requires courseScale. */
   stochasticGround?: boolean;
+  /** Persistent world-space tile-cached far-meadow streaks (12–228 m) with live wind & gust-light. */
+  farStreaks?: boolean | FarStreaksOptions;
 }
 
 export interface GrassOptions {
@@ -783,8 +786,8 @@ export interface Grass {
    * what it made as it ends.
    */
   prepare(renderer: THREE.WebGPURenderer): Promise<void>;
-  /** Which of it is drawn: the far tufts, the fine leaves. */
-  show: { tufts: boolean; leaves: boolean };
+  /** Which of it is drawn: the far tufts, the fine leaves, and optional far-meadow streaks. */
+  show: { tufts: boolean; leaves: boolean; farStreaks?: boolean };
   /** Distance rendering switches, toggleable at any time. */
   distance: GrassDistance;
   /** Transition borders, curves, and fine-to-tuft matching parameters, tunable at runtime. */
@@ -847,6 +850,8 @@ export function createGrass(options: GrassOptions): Grass {
   const softLod = living !== null && living.smoothTransitions !== false;
   const cutTurf = living !== null && living.cutTurf !== false;
   const livingRough = cutTurf && living?.livingRough ? roughSurface() : null;
+  const farStreaksOpt = living?.farStreaks ? (living.farStreaks === true ? {} : living.farStreaks) : null;
+  const uStreaksOn = uniform(farStreaksOpt ? 1 : 0);
   const canopy = cutTurf && living?.canopy ? canopyLighting() : null;
   const filtering = softLod ? canopy : null;
   const clips = softLod && cutTurf && living?.courseScale ? courseClipmaps() : null;
@@ -3591,11 +3596,14 @@ export function createGrass(options: GrassOptions): Grass {
     // original pointed tip in the distance, on mown grass and on user-painted leaves.
     const headData = seedHeads && fine && !o.spin ? row(k, 20) : null;
     const halfHead = headData ? (() => {
-      const breadth = min(min(stand.x.mul(headData.y), tall.mul(0.15)), float(0.045)).mul(rb.mul(0.4).add(0.8));
-      // Only the taller flowering shoots carry open heads above the leaves.
-      // Shorter shoots retain the tinted, closed tip. Specimens show the ripe form.
+      const breadth = min(min(stand.x.mul(headData.y), tall.mul(0.15)), float(0.048)).mul(rb.mul(0.4).add(0.8));
+      // Open explicit seed-head silhouettes from standing distance (3.2–8.5 px) while keeping
+      // unshaped fertile shoots closed until close range so blades never swell into blunt paddles.
+      const hasShape = headData.x.greaterThanEqual(0);
+      const loPx = pick(hasShape, float(3.2), float(10));
+      const hiPx = pick(hasShape, float(8.5), float(22));
       const open = o.field
-        ? smoothstep(float(10), float(22), breadth.div(max(pixel, float(1e-6)))).mul(smoothstep(float(0.72), float(0.94), rh))
+        ? smoothstep(loPx, hiPx, breadth.div(max(pixel, float(1e-6)))).mul(smoothstep(float(0.68), float(0.92), rh))
         : float(1);
       const plainLeaf = picture.x.lessThan(0).and(mownRow(k).lessThan(0.5)).and(stem.lessThan(0.5)).and(seedShare.greaterThan(0));
       return pick(plainLeaf, breadth.mul(0.5).mul(open).mul(seed).mul(fade ?? 1), float(0));
@@ -4275,7 +4283,13 @@ export function createGrass(options: GrassOptions): Grass {
     const cutCol = leafCol.mul(pale).mul(mix(float(0.9), float(1.15), rh));
     // Reuse the dry-leaf colour for the oldest, flattened leaves.
     const dried = litter && moving ? max(isDry, litter.mul(float(1).sub(moving.mul(0.62))).mul(0.87)) : isDry;
-    const thatch = bent ? max(dried, bent.mul(smoothstep(float(0.952), float(1), cutLuck)).mul(0.54)) : dried;
+    const baseThatch = smoothstep(float(0.32), float(0.02), fine ? sAlong : gPos.y)
+      .mul(float(1).sub(mown))
+      .mul(uWild)
+      .mul(clamp(deadShare.mul(1.8), float(0), float(0.42)))
+      .mul(float(1).sub(toGround))
+      .mul(float(1).sub(flat));
+    const thatch = bent ? max(max(dried, baseThatch), bent.mul(smoothstep(float(0.952), float(1), cutLuck)).mul(0.54)) : max(dried, baseThatch);
     const sunlit = mix(mix(mix(leafCol, cutCol, cutEnd.mul(0.85)), straw, thatch), colLit.mul(vec3(seedTint.x, seedTint.y, seedTint.z)), head.mul(fine ? 0.85 : 0.4));
     // The sun reaches its tip more than its root, by what stands between each and the sun (`sunReach`).
     // (A far tuft is lit root to tip as its top is, because the ground it gives way to is: a tuft with its
@@ -4695,7 +4709,9 @@ export function createGrass(options: GrassOptions): Grass {
             const cosView = clamp(abs(dot(ground.normal, normalize(uCamPos.sub(root)))), float(0), float(1));
             const hStart = uTransTuftC.z;
             const hEnd = max(uTransTuftC.w, hStart.add(2));
-            const handoff = isHorizon.select(smoothstep(hStart, hEnd, dist), mix(float(1), float(1).sub(smoothstep(hStart, hEnd, dist)), uDistCull.w));
+            const giveWayToStreaks = float(1).sub(smoothstep(float(0), float(10), dist.sub(14).sub(rank.mul(12))));
+            const handoff = mix(float(1), isHorizon.select(float(0), giveWayToStreaks), uStreaksOn)
+              .mul(isHorizon.select(smoothstep(hStart, hEnd, dist), mix(float(1), float(1).sub(smoothstep(hStart, hEnd, dist)), uDistCull.w.mul(float(1).sub(uStreaksOn)))));
             const tuftShare = tuftKept(dist, sqKept, cosView).mul(min(density, float(1))).mul(handoff);
             const rawShare = fine ? keepShare : tuftShare;
             // Keep the original viewShare for width and height. Lost coverage
@@ -5116,7 +5132,68 @@ export function createGrass(options: GrassOptions): Grass {
   const horizon = layerNamed("Horizon");
   const wide = layers.wide ? layerNamed("Wide") : null;
   const all = [far, horizon, ...squares.filter((l) => l.isNear && !l.isLieOnly), ...squares.filter((l) => l.isLieOnly), layerNamed("Peak"), layerNamed("Mid"), ...(wide ? [wide] : [])];
-  const shown = { tufts: true, leaves: true };
+  const shown = { tufts: true, leaves: true, farStreaks: Boolean(farStreaksOpt) };
+  const streaks: FarStreaksController | null = farStreaksOpt
+    ? createFarStreaks({
+        group,
+        geometries,
+        materials,
+        options: farStreaksOpt,
+        hasAir: Boolean(options.world?.air),
+        air: options.world?.air,
+        sunWorld: options.world?.sun,
+        windShelter: options.world?.windShelter,
+        sampleHeight: (xz) => height.sample(xz),
+        lookup: (xz) => lookup(xz),
+        row,
+        standColour: (k) => standColour(k, null),
+        tone: (xz, base, site, staticOnly) => tone(xz, base, site, staticOnly),
+        worldTint: options.world?.tint ? (xz) => options.world!.tint!(xz) : undefined,
+        siteTint,
+        inPatch,
+        strainTint,
+        scorchTint,
+        nearestClump,
+        tussockOf,
+        canopyAt,
+        climateAt,
+        climateTint,
+        growthAt: growth ? growthAt : () => null,
+        deadAt,
+        evalLocalForces: (x, z) => evalLocalForcesGpu(x, z),
+        standNoise,
+        noise,
+        hash21,
+        light,
+        inShade,
+        rootDark,
+        skyOpen,
+        gustLightAt,
+        uCamPos,
+        uSun,
+        uSunTint,
+        uShadeTint,
+        uEffWind,
+        uGust,
+        uPhase,
+        uWindStep,
+        uPixel,
+        uAmount,
+        uEyeUp,
+        uThrough,
+        uStraw,
+        uEdgeBlendScale,
+        uTransGround,
+        uGustLight,
+        uSunDirect,
+        edgeKeep: EDGE_KEEP,
+        fringeM,
+        standSun: STAND_SUN,
+        seedPatchM: SEED_PATCH_M,
+        seedDriftM: SEED_DRIFT_M,
+        groundPlanes: (pad) => groundPlanes(uProjView.value.elements, uFrustumPad.value.x, uFrustumPad.value.y, pad),
+      })
+    : null;
 
   const createSpecimen = (at: { x: number; y: number; z: number }): Specimen => {
     const object = new THREE.Group();
@@ -6147,7 +6224,7 @@ export function createGrass(options: GrassOptions): Grass {
 
   // The compute passes, which own pipelines and bind groups in the renderer: none is freed unless disposed by
   // name. (Once more after `dispose` if a `prepare` made them after it.)
-  const computePasses = () => [trackPass, resetDraws, sites.compute, fineForm.compute, tuftForm.compute];
+  const computePasses = () => [trackPass, resetDraws, sites.compute, fineForm.compute, tuftForm.compute, ...(streaks ? [streaks.compute] : [])];
   const disposePasses = () => {
     for (const form of [fineForm, tuftForm]) {
       form.compute.dispose();
@@ -6232,10 +6309,12 @@ export function createGrass(options: GrassOptions): Grass {
     },
     mapChanged() {
       clips?.invalidate();
+      streaks?.invalidate();
       canopyDirty = 2;
     },
     moved(next) {
       clips?.invalidate();
+      streaks?.invalidate();
       const bounds = map.bounds;
       if (!bounds !== !reach) throw new Error(`moved: the map ${bounds ? "has bounds now, and had none" : "has no bounds now, and had"} when the grass was made`);
       reach = bounds;
@@ -6267,6 +6346,7 @@ export function createGrass(options: GrassOptions): Grass {
     setSpecies(list) {
       if (list.length > MAX_SPECIES) throw new Error(`At most ${MAX_SPECIES} species, got ${list.length}`);
       clips?.invalidate();
+      streaks?.invalidate();
       if (pileAtlas) {
         canopyDirtyRows = true;
         for (let i = 0; i < MAX_SPECIES; i++) {
@@ -6541,7 +6621,10 @@ export function createGrass(options: GrassOptions): Grass {
       uProjView.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       const [padX, padY] = frustumPlanesPad(uProjView.value.elements);
       uFrustumPad.value.set(padX, padY);
-      const horizonOn = distanceFlags.horizonLod;
+      const streaksActive = Boolean(streaks && shown.tufts && shown.farStreaks !== false);
+      if (streaks) streaks.enabled = streaksActive;
+      uStreaksOn.value = streaksActive ? 1 : 0;
+      const horizonOn = distanceFlags.horizonLod && !streaksActive;
       const tr = clampTransitions(transitions);
       const fadeEnd = Math.min(tr.leafFadeEnd, tr.leafFadeStart);
       const tuftFull = Math.max(tr.tuftFull, tr.tuftStart);
@@ -6672,6 +6755,9 @@ export function createGrass(options: GrassOptions): Grass {
         stats.dispatched += dispatch[0] * dispatch[1] * 64;
         renderer.compute(form.compute, dispatch);
       }
+      if (streaks) {
+        stats.dispatched += streaks.frame(renderer, eye, uAmount.value, distanceFlags.frustumCull);
+      }
 
       uTrackFresh.value = 0;
 
@@ -6712,6 +6798,8 @@ export function createGrass(options: GrassOptions): Grass {
         sunCam.updateMatrixWorld();
         // (Flowers cast no shadow on the leaves: they are not in the sun's picture.)
         for (const m of bloomMeshes) m.visible = false;
+        const streakWas = streaks ? streaks.mesh.visible : false;
+        if (streaks) streaks.mesh.visible = false;
         const were = all.map((l) => l.mesh.visible);
         for (const l of all) l.mesh.visible = l.mesh.visible && l.fine && !l.isLieOnly && l.range < SHADOW_NEAR_RANGE_M;
         const before = renderer.getRenderTarget();
@@ -6724,6 +6812,7 @@ export function createGrass(options: GrassOptions): Grass {
           uFromSun.value = 0;
           renderer.setRenderTarget(before);
           all.forEach((l, i) => (l.mesh.visible = were[i]));
+          if (streaks) streaks.mesh.visible = streakWas;
           for (const m of bloomMeshes) m.visible = look.blooms && anyBlooms;
         }
         shadowMats[write].multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse);
@@ -6785,6 +6874,7 @@ export function createGrass(options: GrassOptions): Grass {
       if (ownNoise) noiseTex.dispose();
       livingRough?.dispose();
       canopy?.dispose();
+      streaks?.dispose();
       clips?.dispose();
       pileAtlas?.dispose();
       leafTex.dispose();

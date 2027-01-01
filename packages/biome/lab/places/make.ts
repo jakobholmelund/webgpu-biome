@@ -437,7 +437,7 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     const at = { nx: N, nz: N, x0: X0, z0: X0, cell }, kinds = speciesMap({ ids: site.ids, ...at }, room && o.grass.species.length), lies = heightGrid({ heights: site.heights, ...at });
     regrow = () => { lies.set({ heights: site.heights, ...at }); kinds.set(site.ids); grass!.moved(); };
     grass = createGrass({
-      height: lies, species: [...(o.grass.through?.(first.season) ?? o.grass.species)], noise, world: { sun: (xz) => max(sunAt(xz), uNoSun) as unknown as Float, air, tint: (xz) => (afar ? afar.patches(xz).mul(uGrass) : vec3(uGrass)).mul(marks(xz).a.mul(0.62).add(0.38)) as unknown as Vec3, light: () => vec3(uGrass) }, livingFields: { canopy: true },
+      height: lies, species: [...(o.grass.through?.(first.season) ?? o.grass.species)], noise, world: { sun: (xz) => max(sunAt(xz), uNoSun) as unknown as Float, air, tint: (xz) => (afar ? afar.patches(xz).mul(uGrass) : vec3(uGrass)).mul(marks(xz).a.mul(0.62).add(0.38)) as unknown as Vec3, light: () => vec3(uGrass) }, livingFields: { canopy: true, farStreaks: true },
       map: { ...kinds, sample: (xz) => { const g = much(xz), kind = kinds.sample(xz); return { ...kind, species: o.grass!.among?.(kind.species, g.z) ?? kind.species, density: g.x.mul(step(kind.species, float(NO_GRASS - 0.5))), vigor: g.y.mul(uTall) }; }, dispose: () => kinds.dispose() },
     });
     lawn = grass.environment.sunTint;
@@ -582,10 +582,10 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
   // ---- Frame by frame ----
   const plainer = (near: number, card: number, draw: (set: Trees) => void) => {
     for (const set of woods()) {
-      const { nearPx, farPx, impostorPx } = set.detail;
-      Object.assign(set.detail, { nearPx: near, farPx: Math.max(farPx, card * 1.25), impostorPx: card });
+      const { nearPx, farPx, impostorPx, farMode } = set.detail;
+      Object.assign(set.detail, { nearPx: near, farPx: Math.max(farPx, card * 1.25), impostorPx: card, farMode: farMode === "leaves" ? "hybrid" : farMode });
       draw(set);
-      Object.assign(set.detail, { nearPx, farPx, impostorPx });
+      Object.assign(set.detail, { nearPx, farPx, impostorPx, farMode });
     }
   };
   const looks = new THREE.Frustum(), through = new THREE.Matrix4();
@@ -609,7 +609,16 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
     land.position.y = -0.75;
     if (trees) {
       for (const set of woods()) set.setShadowPass(true, whole ? null : walker.position, whole);
-      if (trees.object.visible) { if (whole) for (const set of woods()) set.update(renderer, eye, seconds, true); else plainer(level.shade.near, level.shade.card, (set) => set.update(renderer, eye, seconds, true)); }
+      if (trees.object.visible) {
+        if (whole) {
+          for (const set of woods()) {
+            const prevMode = set.detail.farMode;
+            if (prevMode === "leaves") set.detail.farMode = "hybrid";
+            set.update(renderer, eye, seconds, true);
+            set.detail.farMode = prevMode;
+          }
+        } else plainer(level.shade.near, level.shade.card, (set) => set.update(renderer, eye, seconds, true));
+      }
     }
     // (Over the whole place only what is tall: a stone or a shrub far off shades less than a dot of that picture.)
     const fine = { ...flora.detail };
@@ -629,6 +638,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
 
   const ready = Promise.all([...woods().map((set) => set.ready), rocks?.ready ?? true, flora.ready]).then((r) => { shade.again(); return r.every(Boolean); });
   const colliderOf = () => site.stones && o.stones ? (site.stones.collider ?? createScannedCollider(site.stones.drawn, o.stones.assets)) : null, countsNow = () => ({ trees: site.stand.length, rocks: rocks?.count ?? 0, plants: site.plants.length / 8, cookedGrounds: cooked ? grounds.length : 0 });
+  const walkerTrail: { x: number; z: number; radius: number; at: number }[] = [];
+  let lastStepX = Infinity, lastStepZ = Infinity;
   const self: Changing = {
     scene, shade, sun, noise, time: uTime, ready, posts: site.posts, stones: colliderOf(), counts: countsNow(),
     async prepare(wood) {
@@ -673,7 +684,8 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
         grass.transitions.reachScale = to.grass.reach;
         grass.transitions.tuftShare = to.grass.tufts;
         grass.distance.horizonLod = to.grass.horizon;
-        afar?.use(to.grass.amount * to.grass.tufts, to.flora.rangeScale);
+        grass.show.farStreaks = to.grass.farStreaks;
+        afar?.use(to.grass.amount * to.grass.tufts, to.flora.rangeScale, to.grass.farStreaks);
       }
       shade.use(to.shade);
       mirrored = false;
@@ -694,6 +706,26 @@ export async function makePlace(o: PlaceOf, renderer: THREE.WebGPURenderer, clou
       const show = () => { for (const [name, part] of Object.entries(parts)) if (part) part.object.visible = !off.has(name) && (part !== litter || level.litter); if (own) own.set.object.visible = !off.has("trees") && own.set.count > 0; };
       show();
       walker.copy(camera, false);
+      // Walker contact & recovering footstep trail through meadows and ferns.
+      {
+        const wx = camera.position.x, wz = camera.position.z, wy = o.heightAt(wx, wz);
+        const stepDist = Math.hypot(wx - lastStepX, wz - lastStepZ);
+        if (stepDist > 8) {
+          walkerTrail.length = 0;
+          lastStepX = wx; lastStepZ = wz;
+        } else if (stepDist > 0.42 && camera.position.y - wy < 3.2) {
+          walkerTrail.push({ x: wx, z: wz, radius: 0.32, at: seconds });
+          if (walkerTrail.length > 24) walkerTrail.shift();
+          lastStepX = wx; lastStepZ = wz;
+        }
+        const nearGround = camera.position.y - wy < 3.2;
+        if (grass) {
+          grass.setThings(nearGround ? [{ x: wx, y: wy + 0.35, z: wz, radius: 0.38 }] : []);
+          grass.setTrail(walkerTrail);
+        }
+        flora.setThings(nearGround ? [{ x: wx, y: wy + 0.35, z: wz, radius: 0.42 }] : []);
+        flora.setTrail(walkerTrail);
+      }
       afar?.update(camera);
       // (What stood too far off to be in the whole place's shade when it was drawn is there once the walker has come nearer.)
       if (shadedFrom.distanceTo(camera.position) > 24) shade.again();

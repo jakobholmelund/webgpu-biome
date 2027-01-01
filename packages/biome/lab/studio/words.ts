@@ -1,7 +1,7 @@
 // What the studio's page calls things, the shelves they stand on, and the ground that belongs under each.
 
 import { PLAIN_FLORA_SPECIES } from "webgpu-flora";
-import { SCANNED, SCANNED_COAST, SCANNED_DESERT, type ScannedAsset } from "webgpu-rocks/scanned";
+import { SCANNED, SCANNED_CLIFFS, SCANNED_COAST, SCANNED_DESERT, type ScannedAsset } from "webgpu-rocks/scanned";
 import { ALL_SPECIES, type TreeSpecies } from "webgpu-trees";
 import type { GroundRecipeId } from "../../src/index.ts";
 
@@ -29,27 +29,36 @@ const TREE_SHELVES: [string, string[]][] = [
   ["Small trees and shrubs", ["Hawthorn", "Blackthorn", "Elder", "Grey willow", "Sea buckthorn", "Gorse", "Scotch broom"]],
 ];
 const PLANT_SHELVES: [string, string[], Floor][] = [
-  ["Ferns", ["ladyFern", "bracken", "royalFern", "swordFern", "hartstongueFern"], "leafMould"],
-  ["Woodland", ["foxglove", "bluebell", "woodAnemone", "ramsons", "woodSorrel", "cowParsley", "redCampion", "dogsMercury", "groundIvy", "bramble", "hazelSapling", "fireweed", "snowdrop"], "leafMould"],
-  ["Heath and bog", ["bilberry", "crowberry", "cloudberry", "cottonGrassTussock"], "leafMould"],
-  ["Meadow and wayside", ["oxeyeDaisy", "poppy", "cornflower", "yarrow", "whiteClover", "daffodil", "lupin", "lupinPink", "lupinWhite", "sunflower", "goldenrod", "spearThistle", "broadDock", "stingingNettle", "dogRose"], "meadowThatch"],
+  ["Ferns", ["ladyFern", "bracken", "royalFern", "swordFern", "hartstongueFern", "maidenhairFern", "staghornFern"], "leafMould"],
+  ["Woodland", ["foxglove", "bluebell", "woodAnemone", "ramsons", "woodSorrel", "cowParsley", "redCampion", "dogsMercury", "groundIvy", "bramble", "hazelSapling", "fireweed", "snowdrop", "forestSedge", "climbingIvy", "wildStrawberry", "lilyOfTheValley", "primrose", "herbRobert", "deadNettle", "trillium", "bleedingHeart", "solomonsSeal"], "leafMould"],
+  ["Fungi and lichens", ["flyAgaric", "chanterelle", "boletus", "inkcap", "morel", "puffball", "parasolMushroom", "tinderConk", "sulphurShelf", "turkeyTail", "beardLichen", "reindeerLichen", "nurseLog"], "leafMould"],
+  ["Heath and bog", ["bilberry", "crowberry", "cloudberry", "cottonGrassTussock", "bogMyrtle", "bogAsphodel", "sundew"], "leafMould"],
+  ["Meadow and wayside", ["oxeyeDaisy", "poppy", "cornflower", "yarrow", "whiteClover", "redClover", "daffodil", "lupin", "lupinPink", "lupinWhite", "sunflower", "goldenrod", "spearThistle", "broadDock", "stingingNettle", "dogRose", "buttercup", "dandelion", "purpleLoosestrife", "wildCarrot", "knapweed", "chicory", "eveningPrimrose", "blackEyedSusan", "purpleConeflower"], "meadowThatch"],
   ["Open water", ["waterLily", "lotus"], "water"],
-  ["Wet ground", ["yellowFlag", "reedmace", "marshMarigold", "meadowsweet", "giantHorsetail", "horsetail"], "reedEdge"],
-  ["Mountain and shore", ["edelweiss", "gentian", "thrift"], "scree"],
-  ["Dry land", ["saguaro", "pricklyPear", "barrelCactus", "agave", "agaveMast", "yucca", "aloe", "cistusScrub", "sagebrush", "lavender", "brittlebush", "tumbleweed"], "desertPavement"],
-  ["Rainforest", ["monstera", "banana", "elephantEar", "treeFern", "birdsNestFern", "heliconia", "bamboo", "bromeliad", "calathea", "birdOfParadise"], "rainforest"],
+  ["Wet ground", ["yellowFlag", "reedmace", "marshMarigold", "meadowsweet", "giantHorsetail", "horsetail", "waterMint", "arrowhead", "sweetFlag", "pickerelweed"], "reedEdge"],
+  ["Mountain and shore", ["edelweiss", "gentian", "thrift", "seaHolly", "samphire", "seaKale", "yellowHornedPoppy", "seaLavender", "icePlant", "alpinePasqueflower", "mountainAvens", "purpleSaxifrage", "alpineArnica", "arcticPoppy"], "scree"],
+  ["Dry land", ["saguaro", "pricklyPear", "barrelCactus", "agave", "agaveMast", "yucca", "aloe", "cistusScrub", "sagebrush", "lavender", "brittlebush", "tumbleweed", "rosemary", "thyme", "agapanthus", "redHotPoker", "desertMarigold", "acanthus"], "desertPavement"],
+  ["Rainforest", ["monstera", "banana", "elephantEar", "treeFern", "birdsNestFern", "heliconia", "bamboo", "bromeliad", "calathea", "birdOfParadise", "anthurium", "gingerTorch", "gingerLily"], "rainforest"],
 ];
 
 const all = (g: object) => Object.values(g) as ScannedAsset[], spoken = (id: string) => id.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()).replace(/ [A-Z]/g, (c) => c.toLowerCase());
-export const ROCKS: readonly ScannedAsset[] = [...all(SCANNED), ...all(SCANNED_DESERT), ...all(SCANNED_COAST)];
+export const ROCKS: readonly ScannedAsset[] = [...all(SCANNED), ...all(SCANNED_DESERT), ...all(SCANNED_COAST), ...all(SCANNED_CLIFFS)];
 const ROCK_NAMES: Readonly<Record<string, string>> = {
   boulderRugged: "Rugged boulder", boulderErratic: "Boulder left by the ice", boulderSplit: "Split boulder", outcropSlabs: "Outcrop in slabs", stoneAngular: "Angular stone", stoneRound: "Round stone", stoneSlab: "Flat stone", stoneTall: "Tall stone",
   branchForked: "Forked branch", branchShort: "Short branch", trunkDown: "Fallen trunk", snag: "Dead standing trunk",
   sandstoneHoodoo: "Balanced rock", basaltColumnFallen: "Fallen basalt column", lavaRope: "Ropy lava", lavaCinders: "Cinders", obsidianChunk: "Obsidian",
+  graniteCliffWall: "Granite cliff wall", graniteCliffCorner: "Granite cliff corner",
+  limestoneCliffWall: "Limestone cliff wall", limestoneCliffCorner: "Limestone cliff corner",
+  sandstoneCliffWall: "Sandstone cliff wall", sandstoneCliffCorner: "Sandstone cliff corner",
+  rockArch: "Natural stone arch", seaStack: "Coastal sea stack", caveMouth: "Cave mouth", rockPinnacle: "Alpine rock pinnacle",
+  riverBoulder: "River-worn boulder", moraineHeap: "Glacial moraine heap", mossyBoulderGroup: "Mossy boulder group",
+  rootPlate: "Upturned root plate", hollowLog: "Hollow decaying log", driftwood: "Bleached driftwood", exposedRoots: "Exposed surface roots",
 };
 const ROCK_SHELVES: [string, string[], Floor][] = [
   ["Stones of the woods", all(SCANNED).filter((a) => a.stuff === "stone").map((a) => a.name), "mixedWood"],
-  ["Deadwood", all(SCANNED).filter((a) => a.stuff === "wood").map((a) => a.name), "leafMould"],
+  ["Deadwood", [...all(SCANNED).filter((a) => a.stuff === "wood").map((a) => a.name), "rootPlate", "hollowLog", "driftwood", "exposedRoots"], "leafMould"],
+  ["Cliff faces", ["graniteCliffWall", "graniteCliffCorner", "limestoneCliffWall", "limestoneCliffCorner", "sandstoneCliffWall", "sandstoneCliffCorner"], "scree"],
+  ["Rock formations", ["rockArch", "seaStack", "caveMouth", "rockPinnacle", "riverBoulder", "moraineHeap", "mossyBoulderGroup"], "scree"],
   ["Red sandstone", ["sandstoneHoodoo", "sandstoneLedge", "sandstoneBoulder", "sandstoneBlock", "sandstoneStone", "sandstoneSlabs", "sandstoneRubble"], "redDesert"],
   ["Volcanic rock", ["basaltColumns", "basaltColumnFallen", "lavaBlock", "lavaRope", "lavaCinders", "obsidianChunk"], "lavaGravel"],
   ["Limestone and chalk", ["limestoneBoulder", "limestoneStack", "limestonePavement", "limestoneRubble", "chalkBlock"], "scree"],

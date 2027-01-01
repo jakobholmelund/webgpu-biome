@@ -894,6 +894,200 @@ export const NATIVE_GRASSES: {
 };
 
 /**
+ * Meadows, crops, wetlands, prairies, arid tussocks, and ornamental grasses from around the world.
+ * Leaf breadths, heights, and head habits follow Kew GrassBase, Flora of North America, Flora Europaea,
+ * and Flora of Australia.
+ */
+export const WORLD_GRASSES: {
+  timothy: Species;
+  cocksfoot: Species;
+  quakingGrass: Species;
+  falseOat: Species;
+  wheat: Species;
+  barley: Species;
+  oat: Species;
+  rice: Species;
+  commonReed: Species;
+  reedCanaryGrass: Species;
+  lesserSedge: Species;
+  bigBluestem: Species;
+  littleBluestem: Species;
+  switchgrass: Species;
+  blueGrama: Species;
+  buffaloGrass: Species;
+  featherGrass: Species;
+  spinifex: Species;
+  pampasGrass: Species;
+  fountainGrass: Species;
+  blueFescue: Species;
+  redTussock: Species;
+} = {
+  // ---- Hay meadows & pastures ----
+  timothy: turf("Timothy", 5, {
+    seedShape: "spike",
+    height: 0.68, heightSpread: 0.55, density: 0.9, tufted: true, width: 0.0055, widthSpread: 0.002, tip: "point",
+    splay: 0.72, droop: 0.75, twist: 0.6, seedHead: 1, seedShare: 0.48, stiffness: 0.42, clump: 0.75, tussock: 0.18, disorder: 0.85,
+    color: "#6a8e54", tipTint: [1.1, 1.07, 0.9], seedTint: [1.48, 1.42, 1.1], rootShade: 0.4, variation: 0.2, dry: 0.14, sheen: 0.3, edgeBlend: 0.9,
+    blooms: [],
+  }),
+  cocksfoot: turf("Cocksfoot (Orchard grass)", 5, {
+    seedShape: "panicle",
+    height: 0.74, heightSpread: 0.65, density: 0.95, tufted: true, width: 0.0068, widthSpread: 0.0025, tip: "point",
+    splay: 0.88, droop: 0.95, twist: 0.7, seedHead: 1, seedShare: 0.4, stiffness: 0.38, clump: 0.95, clumpScale: 1.35, tussock: 0.42, disorder: 0.9,
+    color: "#5f854d", tipTint: [1.08, 1.06, 0.92], seedTint: [1.46, 1.24, 1.22], rootShade: 0.36, variation: 0.22, dry: 0.16, sheen: 0.35, edgeBlend: 0.9,
+    blooms: [],
+  }),
+  quakingGrass: turf("Quaking grass", 4, {
+    seedShape: "droop",
+    height: 0.38, heightSpread: 0.58, density: 0.8, tufted: true, width: 0.0032, widthSpread: 0.0012, tip: "point",
+    splay: 0.7, droop: 0.85, twist: 0.65, seedHead: 1, seedShare: 0.55, stiffness: 0.22, clump: 0.6, tussock: 0.2, disorder: 0.9,
+    color: "#729456", tipTint: [1.12, 1.08, 0.92], seedTint: [1.52, 1.18, 1.28], rootShade: 0.45, variation: 0.22, dry: 0.15, sheen: 0.3, edgeBlend: 0.85,
+    blooms: [],
+  }),
+  falseOat: turf("False oat-grass", 5, {
+    seedShape: "droop",
+    height: 0.86, heightSpread: 0.62, density: 0.85, tufted: true, width: 0.0052, widthSpread: 0.0018, tip: "point",
+    splay: 0.78, droop: 0.88, twist: 0.65, seedHead: 1, seedShare: 0.46, stiffness: 0.32, clump: 0.8, tussock: 0.25, disorder: 0.9,
+    color: "#698c4e", tipTint: [1.14, 1.1, 0.92], seedTint: [1.62, 1.48, 1.18], rootShade: 0.38, variation: 0.22, dry: 0.18, sheen: 0.4, edgeBlend: 1,
+    blooms: [],
+  }),
+
+  // ---- Crops & cereals ----
+  wheat: turf("Wheat", 5, {
+    seedShape: "awn",
+    height: 0.92, heightSpread: 0.24, density: 1.25, tufted: true, width: 0.0072, widthSpread: 0.0018, tip: "point",
+    splay: 0.38, droop: 0.45, twist: 0.35, seedHead: 1, seedShare: 0.72, stiffness: 0.52, clump: 0.25, tussock: 0, disorder: 0.42,
+    color: "#b89c4f", tipTint: [1.22, 1.12, 0.78], seedTint: [1.56, 1.38, 0.84], rootShade: 0.44, variation: 0.16, dry: 0.45, sheen: 0.45, edgeBlend: 0.3,
+    blooms: [],
+  }),
+  barley: turf("Barley", 5, {
+    seedShape: "awn",
+    height: 0.78, heightSpread: 0.26, density: 1.3, tufted: true, width: 0.0078, widthSpread: 0.002, tip: "point",
+    splay: 0.42, droop: 0.62, twist: 0.38, seedHead: 1, seedShare: 0.78, stiffness: 0.46, clump: 0.22, tussock: 0, disorder: 0.45,
+    color: "#c0aa64", tipTint: [1.24, 1.16, 0.84], seedTint: [1.68, 1.54, 0.98], rootShade: 0.46, variation: 0.18, dry: 0.52, sheen: 0.55, edgeBlend: 0.3,
+    blooms: [],
+  }),
+  oat: turf("Oat", 5, {
+    seedShape: "droop",
+    height: 0.95, heightSpread: 0.3, density: 1.15, tufted: true, width: 0.0085, widthSpread: 0.0024, tip: "point",
+    splay: 0.48, droop: 0.7, twist: 0.42, seedHead: 1, seedShare: 0.68, stiffness: 0.4, clump: 0.25, tussock: 0, disorder: 0.5,
+    color: "#98a462", tipTint: [1.18, 1.14, 0.88], seedTint: [1.6, 1.48, 1.02], rootShade: 0.44, variation: 0.18, dry: 0.3, sheen: 0.38, edgeBlend: 0.35,
+    blooms: [],
+  }),
+  rice: turf("Rice", 5, {
+    seedShape: "droop",
+    height: 0.88, heightSpread: 0.28, density: 1.2, tufted: true, width: 0.009, widthSpread: 0.0025, tip: "point",
+    splay: 0.58, droop: 0.95, twist: 0.4, seedHead: 1, seedShare: 0.62, stiffness: 0.38, clump: 0.85, clumpScale: 0.8, tussock: 0.22, disorder: 0.48,
+    color: "#6d9d3c", tipTint: [1.16, 1.14, 0.84], seedTint: [1.58, 1.44, 0.88], rootShade: 0.42, variation: 0.15, dry: 0.1, sheen: 0.5, edgeBlend: 0.3,
+    blooms: [],
+  }),
+
+  // ---- Wetlands & waterside reeds ----
+  commonReed: turf("Common reed", 5, {
+    seedShape: "plume",
+    height: 1.85, heightSpread: 0.45, density: 1.05, tufted: true, width: 0.016, widthSpread: 0.005, tip: "point",
+    splay: 0.45, droop: 0.55, twist: 0.3, seedHead: 1, seedShare: 0.52, stiffness: 0.62, clump: 0.65, clumpScale: 1.6, tussock: 0.15, disorder: 0.72,
+    color: "#688253", tipTint: [1.15, 1.08, 0.88], seedTint: [1.32, 1.06, 1.14], rootShade: 0.34, variation: 0.22, dry: 0.32, sheen: 0.35, edgeBlend: 0.75,
+    blooms: [],
+  }),
+  reedCanaryGrass: turf("Reed canary-grass", 5, {
+    seedShape: "plume",
+    height: 1.25, heightSpread: 0.5, density: 1.1, tufted: true, width: 0.012, widthSpread: 0.004, tip: "point",
+    splay: 0.62, droop: 0.72, twist: 0.45, seedHead: 1, seedShare: 0.44, stiffness: 0.48, clump: 0.75, clumpScale: 1.4, tussock: 0.2, disorder: 0.78,
+    color: "#628b4e", tipTint: [1.12, 1.08, 0.9], seedTint: [1.52, 1.38, 1.24], rootShade: 0.36, variation: 0.2, dry: 0.18, sheen: 0.4, edgeBlend: 0.8,
+    blooms: [],
+  }),
+  lesserSedge: turf("Lesser pond-sedge", 5, {
+    seedShape: "spike",
+    height: 0.82, heightSpread: 0.52, density: 1.05, tufted: true, width: 0.0085, widthSpread: 0.0025, tip: "point",
+    splay: 0.95, droop: 1.15, twist: 0.5, seedHead: 1, seedShare: 0.32, stiffness: 0.35, clump: 0.9, clumpScale: 1.3, tussock: 0.32, disorder: 0.82,
+    color: "#4a7646", tipTint: [1.08, 1.08, 0.94], seedTint: [0.92, 0.78, 0.56], rootShade: 0.36, variation: 0.18, dry: 0.14, sheen: 0.6, edgeBlend: 0.75,
+    blooms: [],
+  }),
+
+  // ---- Prairies & steppes ----
+  bigBluestem: turf("Big bluestem", 5, {
+    seedShape: "panicle",
+    height: 1.45, heightSpread: 0.55, density: 0.9, tufted: true, width: 0.0075, widthSpread: 0.0025, tip: "point",
+    splay: 0.68, droop: 0.75, twist: 0.55, seedHead: 1, seedShare: 0.45, stiffness: 0.5, clump: 0.95, clumpScale: 1.5, tussock: 0.42, disorder: 0.85,
+    color: "#6b8457", tipTint: [1.26, 0.94, 0.74], seedTint: [1.42, 0.96, 0.86], rootShade: 0.38, variation: 0.26, dry: 0.28, sheen: 0.35, edgeBlend: 0.9,
+    blooms: [],
+  }),
+  littleBluestem: turf("Little bluestem", 5, {
+    seedShape: "plume",
+    height: 0.72, heightSpread: 0.58, density: 0.9, tufted: true, width: 0.0042, widthSpread: 0.0014, tip: "point",
+    splay: 0.65, droop: 0.65, twist: 0.55, seedHead: 1, seedShare: 0.48, stiffness: 0.48, clump: 0.95, clumpScale: 1.25, tussock: 0.52, disorder: 0.85,
+    color: "#6e8868", tipTint: [1.34, 0.92, 0.68], seedTint: [1.72, 1.62, 1.54], rootShade: 0.4, variation: 0.28, dry: 0.3, sheen: 0.4, edgeBlend: 0.85,
+    blooms: [],
+  }),
+  switchgrass: turf("Switchgrass", 5, {
+    seedShape: "panicle",
+    height: 1.28, heightSpread: 0.52, density: 0.95, tufted: true, width: 0.008, widthSpread: 0.0028, tip: "point",
+    splay: 0.6, droop: 0.68, twist: 0.48, seedHead: 1, seedShare: 0.52, stiffness: 0.52, clump: 0.9, clumpScale: 1.45, tussock: 0.38, disorder: 0.8,
+    color: "#698a56", tipTint: [1.18, 1.06, 0.82], seedTint: [1.56, 1.22, 1.08], rootShade: 0.38, variation: 0.24, dry: 0.24, sheen: 0.42, edgeBlend: 0.85,
+    blooms: [],
+  }),
+  blueGrama: turf("Blue grama", 4, {
+    seedShape: "spike",
+    height: 0.3, heightSpread: 0.55, density: 0.85, tufted: true, width: 0.0018, widthSpread: 0.0006, tip: "point",
+    splay: 0.95, droop: 0.85, twist: 0.85, seedHead: 1, seedShare: 0.46, stiffness: 0.38, clump: 0.8, clumpScale: 1.1, tussock: 0.45, disorder: 0.9,
+    color: "#7b9167", tipTint: [1.18, 1.12, 0.92], seedTint: [1.54, 1.38, 1.02], rootShade: 0.48, variation: 0.22, dry: 0.32, sheen: 0.3, edgeBlend: 0.8,
+    blooms: [],
+  }),
+  buffaloGrass: turf("Buffalo grass", 4, {
+    seedShape: "plain",
+    height: 0.14, heightSpread: 0.45, density: 1.05, tufted: false, width: 0.0016, widthSpread: 0.0005, tip: "point",
+    splay: 1.25, droop: 1.2, twist: 0.9, seedHead: 0.2, seedShare: 0.12, stiffness: 0.35, clump: 0.4, disorder: 0.85,
+    color: "#7f966a", tipTint: [1.12, 1.08, 0.92], seedTint: [1.38, 1.3, 1.05], rootShade: 0.52, variation: 0.2, dry: 0.26, sheen: 0.2, edgeBlend: 0.85,
+    blooms: [],
+  }),
+  featherGrass: turf("Mexican feather-grass", 4, {
+    seedShape: "plume",
+    height: 0.52, heightSpread: 0.55, density: 1.15, tufted: true, width: 0.0009, widthSpread: 0.0003, tip: "point",
+    splay: 1.1, droop: 1.35, twist: 0.75, seedHead: 1, seedShare: 0.65, stiffness: 0.14, clump: 1, clumpScale: 1.15, tussock: 0.65, disorder: 0.95,
+    color: "#869c5d", tipTint: [1.26, 1.2, 0.92], seedTint: [1.78, 1.66, 1.28], rootShade: 0.46, variation: 0.22, dry: 0.3, sheen: 0.65, edgeBlend: 0.8,
+    blooms: [],
+  }),
+
+  // ---- Dry lands & ornamental grasses ----
+  spinifex: turf("Spinifex", 5, {
+    seedShape: "spike",
+    height: 0.65, heightSpread: 0.42, density: 0.85, tufted: true, width: 0.0024, widthSpread: 0.0008, tip: "point",
+    splay: 1.05, droop: 0.12, twist: 0.15, seedHead: 1, seedShare: 0.22, stiffness: 0.92, clump: 1, clumpScale: 1.9, tussock: 0.9, stem: 0.8, disorder: 0.55,
+    color: "#8a9868", tipTint: [1.25, 1.16, 0.86], seedTint: [1.62, 1.48, 1.04], rootShade: 0.54, variation: 0.2, dry: 0.42, sheen: 0.45, edgeBlend: 0.7,
+    blooms: [],
+  }),
+  pampasGrass: turf("Pampas grass", 5, {
+    seedShape: "plume",
+    height: 1.95, heightSpread: 0.48, density: 1.1, tufted: true, width: 0.013, widthSpread: 0.004, tip: "point",
+    splay: 1.05, droop: 1.25, twist: 0.5, seedHead: 1, seedShare: 0.42, stiffness: 0.45, clump: 1, clumpScale: 2.2, tussock: 0.82, disorder: 0.78,
+    color: "#738b66", tipTint: [1.14, 1.1, 0.94], seedTint: [2.05, 1.98, 1.84], rootShade: 0.36, variation: 0.2, dry: 0.26, sheen: 0.4, edgeBlend: 0.8,
+    blooms: [],
+  }),
+  fountainGrass: turf("Fountain grass", 5, {
+    seedShape: "plume",
+    height: 0.78, heightSpread: 0.5, density: 1.05, tufted: true, width: 0.0052, widthSpread: 0.0016, tip: "point",
+    splay: 1.1, droop: 1.25, twist: 0.45, seedHead: 1, seedShare: 0.58, stiffness: 0.32, clump: 1, clumpScale: 1.35, tussock: 0.72, disorder: 0.75,
+    color: "#63844a", tipTint: [1.15, 1.08, 0.88], seedTint: [1.72, 1.48, 1.36], rootShade: 0.4, variation: 0.2, dry: 0.18, sheen: 0.45, edgeBlend: 0.75,
+    blooms: [],
+  }),
+  blueFescue: turf("Blue fescue", 4, {
+    seedShape: "spike",
+    height: 0.24, heightSpread: 0.35, density: 1.15, tufted: true, width: 0.0011, widthSpread: 0.0003, tip: "point",
+    splay: 0.85, droop: 0.38, twist: 0.2, seedHead: 1, seedShare: 0.25, stiffness: 0.72, clump: 1, clumpScale: 0.9, tussock: 0.78, disorder: 0.45,
+    color: "#6e9296", tipTint: [1.12, 1.15, 1.14], seedTint: [1.54, 1.46, 1.18], rootShade: 0.48, variation: 0.15, dry: 0.12, sheen: 0.75, edgeBlend: 0.6,
+    blooms: [],
+  }),
+  redTussock: turf("Red tussock", 5, {
+    seedShape: "panicle",
+    height: 0.92, heightSpread: 0.52, density: 0.95, tufted: true, width: 0.0034, widthSpread: 0.001, tip: "point",
+    splay: 1.05, droop: 1.2, twist: 0.45, seedHead: 1, seedShare: 0.3, stiffness: 0.42, clump: 1, clumpScale: 1.55, tussock: 0.76, disorder: 0.8,
+    color: "#9a6c3c", tipTint: [1.24, 0.96, 0.68], seedTint: [1.58, 1.42, 1.04], rootShade: 0.38, variation: 0.26, dry: 0.36, sheen: 0.5, edgeBlend: 0.85,
+    blooms: [],
+  }),
+};
+
+/**
  * Every species here by a name: a host makes its own list from them (`cloneSpecies` the ones it wants, in
  * the order of its map's numbers), as a course has the grasses it has.
  */
@@ -910,6 +1104,7 @@ export const GRASSES = {
   bluegrassLawn: MORE_TURF.bluegrass,
   ...MORE_GRASSES,
   ...NATIVE_GRASSES,
+  ...WORLD_GRASSES,
   softRush: MORE_PLANTS.rush,
 } satisfies Record<string, Species>;
 

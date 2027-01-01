@@ -15,7 +15,8 @@ import { FOREST_HABITS } from "../src/herbs/forestSpecies.ts";
 import { FOREST_CELLS } from "../src/herbs/forestCells.ts";
 import { TROPIC_CELLS } from "../src/herbs/tropicCells.ts";
 import { WILD_CELLS } from "../src/herbs/wildCells.ts";
-import { ALL_FLORA_SPECIES, DRY_SPECIES, HERB_FLORA_SPECIES, FLORA_HABITS, FLORA_SPECIES, FLORA_STRIDE, TROPIC_SPECIES, WILD_SPECIES, checkFloraSpecies, scatterFlora } from "../src/index.ts";
+import { WORLD_CELLS } from "../src/herbs/worldCells.ts";
+import { ALL_FLORA_SPECIES, DRY_SPECIES, HERB_FLORA_SPECIES, FLORA_HABITS, FLORA_SPECIES, FLORA_STRIDE, TROPIC_SPECIES, WILD_SPECIES, WORLD_SPECIES, checkFloraSpecies, scatterFlora } from "../src/index.ts";
 
 const withHabit = [...ALL_FLORA_SPECIES, ...HERB_FLORA_SPECIES].filter((s) => s.habit);
 
@@ -26,7 +27,7 @@ test("every habit has a shipped species, and a species with a habit is a sound p
     assert.equal(checkFloraSpecies(sp), null);
   }
   // (Hosts plant one of each of `ALL_FLORA_SPECIES`; those with pictures of their own are listed apart, group by group.)
-  assert.equal(HERB_FLORA_SPECIES.length, 16 + [DRY_SPECIES, TROPIC_SPECIES, WILD_SPECIES].reduce((n, g) => n + Object.keys(g).length, 0));
+  assert.equal(HERB_FLORA_SPECIES.length, 16 + [DRY_SPECIES, TROPIC_SPECIES, WILD_SPECIES, WORLD_SPECIES].reduce((n, g) => n + Object.keys(g).length, 0));
   assert.equal(ALL_FLORA_SPECIES.length + HERB_FLORA_SPECIES.length, Object.keys(FLORA_SPECIES).length);
   assert.match(checkFloraSpecies({ ...FLORA_SPECIES.cowParsley, habit: "oak" })!, /habit is not one of umbel/);
 });
@@ -64,7 +65,7 @@ test("a set reads only the sheets its habits need, and every sheet is there and 
   // A set loads the sheets that the first shape reads: no other shape may need one more (it would silently wear another's picture).
   for (const h of FLORA_HABITS) { const loaded = new Set(herbSheets(h)); for (let seed = 1; seed <= HERB_VARIANTS; seed++) for (const m of growHerb(h, seed)) for (const s of new Set(m.sheet)) assert.ok(loaded.has(s), `${h} ${seed} reads ${s}, which is not loaded`); }
   // No two groups give a picture or a sheet the same name.
-  const groups = { base: BASE_CELLS, dry: DRY_CELLS, forest: FOREST_CELLS, tropic: TROPIC_CELLS, wild: WILD_CELLS } as Record<string, Record<string, { sheet: string }>>;
+  const groups = { base: BASE_CELLS, dry: DRY_CELLS, forest: FOREST_CELLS, tropic: TROPIC_CELLS, wild: WILD_CELLS, world: WORLD_CELLS } as Record<string, Record<string, { sheet: string }>>;
   const names = Object.values(groups).flatMap((g) => Object.keys(g)), sheets = Object.values(groups).flatMap((g) => [...new Set(Object.values(g).map((c) => c.sheet))]);
   assert.equal(new Set(names).size, names.length);
   assert.equal(new Set(sheets).size, sheets.length);
@@ -127,7 +128,8 @@ test("a species of a host's own with a forest plant's traits and no habit still 
   }
   // Those that keep a simple shape are left alone.
   for (const id of ["heather", "bellHeather"] as const) { const { habit: _, ...simple } = FLORA_SPECIES[id]; assert.equal(habitOf(simple), undefined, id); }
-  for (const id of ["forestSedge", "bracken", "ladyFern", "royalFern", "flyAgaric", "climbingIvy"] as const) assert.equal(habitOf(FLORA_SPECIES[id]), undefined, id);
+  for (const id of ["bracken", "ladyFern", "royalFern", "swordFern", "hartstongueFern"] as const) assert.equal(habitOf(FLORA_SPECIES[id]), undefined, id);
+  for (const id of ["forestSedge", "flyAgaric", "climbingIvy"] as const) { const { habit: _, ...plain } = FLORA_SPECIES[id]; assert.equal(habitOf(plain), undefined, id); }
   const { habit: _, ...foxglove } = FLORA_SPECIES.foxglove;
   assert.equal(habitOf(foxglove), undefined, "a foxglove without its habit is the simple spire");
 });

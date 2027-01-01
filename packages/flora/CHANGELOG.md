@@ -40,8 +40,11 @@ Changes in `webgpu-flora`, newest first. The release on npm before 0.5.0 was 0.4
 
 ### Added
 
+- `MAX_FLORA_SPECIES` raised from 96 to 256 (uniform buffers remain well within WebGPU's 64 KB ceiling).
+- Upgraded all 11 remaining legacy core woodland and fungi species (`flyAgaric`, `chanterelle`, `boletus`, `inkcap`, `tinderConk`, `sulphurShelf`, `turkeyTail`, `climbingIvy`, `beardLichen`, `nurseLog`, `forestSedge`) onto sculptural 3D `habit` growers (`LEGACY_HABITS`), so 100% of shipped species export cleanly via `plainPlant`.
+- Added 51 new world flora species (`WORLD_SPECIES`, `WORLD_HABITS`, 134 total species across meadow, woodland, coastal, alpine, wetland, bog, arid, tropical, and fungi biomes) backed by 8 new CC0 studio botanical scan AVIF sheet pairs (`ASSETS.md`) with full 3-tier LOD dice parity and smooth phenology (`worldYear`).
 - `FloraScatterRule.even`: how evenly a kind stands at a spot, 0 to 1. Left out, it keeps to its colonies as before; at 1 it stands as in a sown field.
-- These eleven leave as files too (`plainPlant`), which makes 72 of the 83.
+- All 134 shipped plants now export as `.glb` files via `plainPlant`.
 - `FOREST_HABITS`, the names of their habits, and the habit `giantHorsetail`.
 
 ## 0.5.1

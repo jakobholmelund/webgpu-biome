@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = {
-  clouds: { pkg: "webgpu-clouds", dir: "packages/clouds", example: null },
+  clouds: { pkg: "webgpu-clouds", dir: "packages/clouds", example: "examples/clouds-and-sky" },
   stage: { pkg: "webgpu-stage", dir: "packages/stage", example: null, uses: ["clouds"] },
   clusters: { pkg: "webgpu-clusters", dir: "packages/clusters", example: null, uses: ["stage", "clouds"] },
   grass: { pkg: "webgpu-grass", dir: "packages/grass", example: "examples/grass-patch" },
@@ -49,6 +49,7 @@ const TARGETS = {
   grove: { pkgs: ["biome", "stage", "grass", "trees", "rocks", "flora"], example: "examples/grove", uses: ["clouds", "clusters"] },
 };
 TARGETS["woodland-by-recipe"] = TARGETS.biome;
+TARGETS["clouds-and-sky"] = TARGETS.clouds;
 /** The libraries a target installs directly: itself, or the ones it composes. */
 const libsOf = (t) => (t.pkgs ? t.pkgs.map((k) => TARGETS[k]) : [t]);
 /** The libraries a target's packages bring in as their own dependencies. */

@@ -266,3 +266,35 @@ test("each grass layer's vertex shader is under 100 KB, with the things' and the
   for (const [name, bytes] of Object.entries(sizes)) assert.ok(bytes < MOST_VERTEX_BYTES, `${name}'s vertex shader is ${bytes} bytes`);
   grass.dispose();
 });
+
+test("persistent tile-cached farStreaks compiles cleanly to WGSL within storage limits", () => {
+  const rows = STARTER_SPECIES.length;
+  const ids = new Uint8Array(N * N).map((_, i) => i % rows);
+  const grass = createGrass({
+    height: heightGrid(terrain),
+    map: speciesMap({ ids, nx: N, nz: N, x0: -4, z0: -4, cell: 1 }, rows),
+    species: STARTER_SPECIES,
+    livingFields: { canopy: true, farStreaks: true },
+  });
+  const scene = new THREE.Scene();
+  scene.add(grass.object);
+  const cam = new THREE.PerspectiveCamera();
+  let streaksCompiled = false;
+  grass.object.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || mesh.name !== "grass-Streaks") return;
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; material: THREE.Material; context: Record<string, unknown>; vertexShader: string; fragmentShader: string; build(): void };
+    b.scene = scene;
+    b.camera = cam;
+    b.material = mesh.material as THREE.Material;
+    b.context.material = mesh.material;
+    b.build();
+    assert.ok(b.vertexShader.length > 200 && b.vertexShader.length < MOST_VERTEX_BYTES, `grass-Streaks vertex WGSL size ${b.vertexShader.length}`);
+    assert.ok(b.fragmentShader.length > 50, "grass-Streaks fragment WGSL compiled");
+    const storageCount = (b.vertexShader.match(/var<storage,/g) ?? []).length;
+    assert.ok(storageCount <= 8, `grass-Streaks vertex storage buffers ${storageCount} <= 8`);
+    streaksCompiled = true;
+  });
+  assert.ok(streaksCompiled, "grass-Streaks mesh was present and compiled");
+  grass.dispose();
+});

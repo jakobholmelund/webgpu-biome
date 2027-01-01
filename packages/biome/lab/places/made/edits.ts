@@ -16,7 +16,7 @@ export const FLOWER_KINDS = {
 } as const;
 /** The days of the year on which they flower, all of them (the flora library's own season for them; the fern has no flowers). */
 export const FLOWERING = [153, 244] as const;
-export const STONE_KINDS = ["boulder", "slab", "standing", "stack"] as const;
+export const STONE_KINDS = ["boulder", "slab", "standing", "stack", "cliff", "arch", "pinnacle", "cave", "log", "roots"] as const;
 export const PLACE_WEATHERS = ["clear", "fair", "broken", "overcast", "rain", "flocks", "veiled", "towers", "storm"] as const;
 export type TreeKind = keyof typeof TREE_KINDS;
 export type FlowerKind = keyof typeof FLOWER_KINDS;
@@ -33,7 +33,7 @@ export const PLACE_WORDS = {
     turn: { is: "number", least: -180, most: 180, unit: "degrees", may: true, says: "Which side of the first is seen from where the place opens: 0 its front, 90 its right side, as in the studio's pictures. Left out, chance turns it; a tree of the person's own shows its front." } } },
   clearing: { says: "Takes away every tree in a circle. Grass and flowers of the open meadow come in their place; stones stay.", args: { ahead, right, across: { is: "number", least: 3, most: 120, unit: "m", usual: 20, says: "How wide it is." } } },
   remove: { says: "Takes one tree or stone away, by the name that `look` with `near`, the map or the answer to a change gives it.", args: { id: { is: "id", says: "Its name, such as w3817." } } },
-  stone: { says: "Puts a stone down.", args: { ahead, right, kind: { is: "word", of: STONE_KINDS, usual: "boulder", says: "Its shape: a boulder, a flat slab, a lone standing stone, or a limestone stack." }, size: { is: "number", least: 0.3, most: 3, usual: 1, says: "1 is 1.5 m wide, 2 is 3 m." } } },
+  stone: { says: "Puts a stone, cliff face, rock formation, or dead wood down.", args: { ahead, right, kind: { is: "word", of: STONE_KINDS, usual: "boulder", says: "Its shape: boulder, slab, standing stone, limestone stack, cliff wall, stone arch, rock pinnacle, cave mouth, hollow log, or upturned root plate." }, size: { is: "number", least: 0.3, most: 3, usual: 1, says: "1 is 1.5 m wide for stones, or natural full size for cliffs, formations, and dead wood." } } },
   flowers: { says: "Sows one kind of flower in a patch, or takes it out of there (much: 0). `any` with much 0 leaves plain grass. They flower from 2 June to 1 September; on other days there are only leaves.", args: {
     kind: { is: "word", of: Object.keys(FLOWER_KINDS), says: "Which." }, ahead, right, across: { is: "number", least: 2, most: 120, unit: "m", usual: 14, says: "How wide the patch is." }, much: { is: "number", least: 0, most: 1, usual: 0.8, says: "How thick it stands there." } } },
   path: { says: "Lays the path anew through these points, round water and the steepest ground. Without points there is no path.", args: { points: { is: "points", most: 12, may: true, says: "Where it goes by, in order, each as [ahead, right]." } } },

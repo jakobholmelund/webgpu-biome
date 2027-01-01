@@ -2,6 +2,7 @@
 // Kept apart from `webgpu-rocks` itself, so that a page which does not use them does not ship their pictures.
 
 export { type ScannedName, SCANNED } from "./catalogue.ts";
+export { type ScannedCliffsName, CLIFFS_SHEETS, SCANNED_CLIFFS } from "./cliffs.ts";
 export { type ScannedCoastName, SCANNED_COAST } from "./coast.ts";
 export { type ScannedDesertName, SCANNED_DESERT } from "./desert.ts";
 export {

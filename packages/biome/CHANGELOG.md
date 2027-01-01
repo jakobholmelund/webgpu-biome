@@ -12,6 +12,11 @@ Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1
 
 ### Added
 
+- `webgpu-clouds` integration in Made Places and the public site: nine named weathers (`clear` through `storm`), per-frame crepuscular light shafts, full 24-hour dusk/moon/starfield lighting, a live `Customize` drawer (`Deal another`, `Copy link`, `Take home (.json)`), a front-page "Make your own place" launcher, and the `/clouds` showcase page.
+- Tile-active far foliage (`farMode: "leaves"` on `ultra`/`high`, with `"hybrid"` fallback for shadow and water reflection passes) and persistent tile-cached `farStreaks` wired into the grove and places, plus walker contact parting and recovering footstep trails through grass and flora.
+- Upgraded jungle vines (`vines.ts`): double-sided curved botanical leaf sprays with sunlit backlit translucency, feathered hanging moss / beard-lichen curtains, and leafy cliff climbers draping the north waterfall wall.
+- Studio shelves expanded to all 134 plants (including a dedicated `Fungi and lichens` shelf) and all 58 scanned rocks, modular cliff walls, hero rock formations, and deadwood.
+- Made Places opt-in steering additions (keeping all 24 approved daytime seeds bit-identical): standalone standing monoliths, richer valley mist (`mist` up to `2`), and opt-in `cliff`, `arch`, `pinnacle`, `cave`, `log`, and `roots` stone kinds.
 - `rustyNeedles`.
 - `GroundScans.colorOf`: one look at a layer's colour and height, for what stands in the ground and has some of it on.
 - `createGroundLitter`: `kinds` picks what is strewn, `pebbles` is a new kind, and `rock` gives its colours. Left out, it strews what it did.

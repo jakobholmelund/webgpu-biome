@@ -6,7 +6,7 @@ export { DEFAULT_LAYERS, type Grass, type GrassLayer, type GrassThing, MAX_THING
 export { DEFAULT_DISTANCE, type GrassDistance, frustumPlanesPad, hexTileWeights, inFrustumSphere, isHorizonOccluded, resolveDistance } from "./distance.ts";
 export { DEFAULT_TRANSITIONS, type GrassTransitions, clampTransitions, groundUnderFar, leafSeenShare, leavesAtShare, resolveTransitions, tuftHalfWidth, tuftWidth } from "./transitions.ts";
 export { type FieldMap, type GrassMap, type HeightGrid, type HeightSource, type MapSource, type MowSource, type MowStripes, type MowPattern, type CourseMower, MOW_PATTERNS, NO_GRASS, type SpeciesMapSource, type FieldMapSource, type HeightGridSource, heightAt, fieldMap, heightGrid, mowStripes, speciesMap } from "./field.ts";
-export { GRASSES, type GrassName, MAX_SPECIES, MORE_GRASSES, MORE_PLANTS, MORE_TURF, NATIVE_GRASSES, type PatchKind, STARTER_SPECIES, TURF_SPECIES, type Species, type TextureMode, type TipShape, checkSpecies, cloneSpecies, parseSpecies } from "./species.ts";
+export { GRASSES, type GrassName, MAX_SPECIES, MORE_GRASSES, MORE_PLANTS, MORE_TURF, NATIVE_GRASSES, WORLD_GRASSES, type PatchKind, STARTER_SPECIES, TURF_SPECIES, type Species, type TextureMode, type TipShape, checkSpecies, cloneSpecies, parseSpecies } from "./species.ts";
 export { type Bloom, FLOWERS, type Flower, MAX_BLOOMS, MAX_FLOWERS, MAX_PETALS } from "./flowers.ts";
 export { type SeedShape } from "./seedHeads.ts";
 export { mixedMap } from "./mix.ts";
@@ -30,3 +30,4 @@ export {
   packWindForces,
 } from "./wind.ts";
 export { MAX_IMPRINTS, type TurfImprint } from "./imprints.ts";
+export { DEFAULT_FAR_STREAKS, type FarStreaksOptions } from "./streaks.ts";
