@@ -15,6 +15,7 @@ import { keepAlphaWhole } from "./cutEdge.ts";
 import type { FloraWorld } from "./engine.ts";
 import { DRY_YEAR } from "./herbs/drySpecies.ts";
 import { FOREST_RED, forestYear } from "./herbs/forestSpecies.ts";
+import { worldYear } from "./herbs/worldSpecies.ts";
 import { halfAttribute, indexAttribute } from "./half.ts";
 import { HERB_SHADE, HERB_SHADES, HERB_SETUP, growHerb, herbSheets } from "./herbs.ts";
 import { PETAL_AGE, TWO_TONED, wildYear } from "./herbs/wildSpecies.ts";
@@ -94,6 +95,8 @@ const spell = (w: readonly [number, number, number, number] | undefined, day: nu
 export function evalHerbYear(sp: Pick<FloraSpecies, "season" | "habit">, day: number): { scale: number; leaf: number; bloom: number; fruit: number; autumn: number } {
   const forest = sp.habit && forestYear(sp.habit, sp.season, day);
   if (forest) return forest;
+  const world = sp.habit && worldYear(sp.habit, sp.season, day);
+  if (world) return world;
   const own = sp.season === "evergreen" && sp.habit !== undefined ? DRY_YEAR[sp.habit] : undefined;
   if (own) return { scale: 1, leaf: 1, bloom: spell(own.bloom, day), fruit: spell(own.fruit, day), autumn: 0 };
   const s = (sp.habit && wildYear(sp.habit, day)) ?? evalFloraSeason(sp.season, day), woody = sp.habit !== undefined && WOODY_HABITS.has(sp.habit);

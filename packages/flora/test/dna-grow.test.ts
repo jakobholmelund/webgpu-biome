@@ -292,7 +292,7 @@ test("createFlora supports curated variantPools (FloraVariantSet & FloraPoolReci
   const curatedFern = fernPool.pick([0, 2, 4]);
   const foxRecipe = growFloraPool(FLORA_SPECIES.foxglove, { count: 4, seed: 9 }).pick([1, 3]).toRecipe();
 
-  const species = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.foxglove, FLORA_SPECIES.flyAgaric];
+  const species = [FLORA_SPECIES.ladyFern, FLORA_SPECIES.foxglove, { ...FLORA_SPECIES.flyAgaric, habit: undefined }];
   const instances = packFlora(
     [
       { x: 0, z: 0, species: 0, seed: 0 },

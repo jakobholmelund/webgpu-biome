@@ -11,6 +11,7 @@ import { daisy, meadowsweet, rose } from "./herbs/field.ts";
 import { FOREST_GROWERS } from "./herbs/forest.ts";
 import { TROPIC_GROWERS } from "./herbs/tropic.ts";
 import { WILD_GROWERS, about, body, outline, strap } from "./herbs/wild.ts";
+import { LEGACY_GROWERS, WORLD_GROWERS } from "./herbs/world.ts";
 import type { FloraHabit } from "./species.ts";
 
 export { HERB_SETUP, HERB_SHADE, HERB_SHADES, type HerbMesh, type HerbTier } from "./herbPen.ts";
@@ -584,7 +585,7 @@ export const HERB_GROWERS: Record<FloraHabit, Grower> = {
   ivyCarpet: carpet("ivy"), mercury: carpet("mercury"), clover: carpet("clover"),
   hazel, rose,
   daisy, campion: tall("campion"), meadowsweet, thistle: tall("thistle"), dock: tall("dock"),
-  ...DRY_GROWERS, ...TROPIC_GROWERS, ...WILD_GROWERS, ...FOREST_GROWERS,
+  ...DRY_GROWERS, ...TROPIC_GROWERS, ...WILD_GROWERS, ...FOREST_GROWERS, ...LEGACY_GROWERS, ...WORLD_GROWERS,
 };
 
 /** How full of leaf each small block of the plant is, to tell what sees the sky. */

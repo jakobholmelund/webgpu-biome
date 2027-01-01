@@ -2,7 +2,7 @@
 // Hard limits come from `FLORA_SPECIES_RULES`; the slider ranges are the useful part of them.
 
 import type { FieldSpec } from "../../../tooling/studio/form.ts";
-import { DRY_HABITS, FLORA_ARCHETYPES, FLORA_HABITS, FLORA_SPECIES_RULES, type FloraHabit, SEASON_CODE, TROPIC_HABITS, WILD_HABITS, FOREST_HABITS } from "../src/index.ts";
+import { DRY_HABITS, FLORA_ARCHETYPES, FLORA_HABITS, FLORA_SPECIES_RULES, type FloraHabit, LEGACY_HABITS, SEASON_CODE, TROPIC_HABITS, WILD_HABITS, FOREST_HABITS, WORLD_HABITS } from "../src/index.ts";
 
 const ARCHETYPE_LABEL: Record<(typeof FLORA_ARCHETYPES)[number], string> = {
   cushion: "Cushion (heather, bilberry, moss)",
@@ -42,7 +42,7 @@ const HABIT_LABEL: Record<FloraHabit, string> = {
   meadowsweet: "Cream plumes (meadowsweet)",
   thistle: "Prickly, purple heads (thistle)",
   dock: "Broad leaves, rusty spikes (dock)",
-  ...DRY_HABITS, ...TROPIC_HABITS, ...WILD_HABITS, ...FOREST_HABITS,
+  ...DRY_HABITS, ...TROPIC_HABITS, ...WILD_HABITS, ...FOREST_HABITS, ...LEGACY_HABITS, ...WORLD_HABITS,
 };
 
 const number = (key: keyof typeof FLORA_SPECIES_RULES, label: string, slider: readonly [number, number], step: number, extra: Partial<FieldSpec> = {}): FieldSpec => {

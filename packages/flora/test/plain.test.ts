@@ -12,7 +12,7 @@ const SOME = ["cowParsley", "saguaro", "heliconia", "waterLily", "dogRose", "hor
 const FERNS = ["ladyFern", "bracken", "swordFern", "royalFern", "hartstongueFern"].map(of);
 
 test("every plant with a habit of its own, and every fern, comes at three distances, its foot on the ground", () => {
-  assert.equal(PLAIN_FLORA_SPECIES.length, HERB_FLORA_SPECIES.length + 17);
+  assert.equal(PLAIN_FLORA_SPECIES.length, HERB_FLORA_SPECIES.length + 28);
   for (const s of [...SOME, ...FERNS]) {
     const p = plainPlant(s);
     assert.equal(p.levels.length, 3, s.id);
@@ -170,7 +170,7 @@ test("the seed it is shown from bears what the kind is known by", () => {
 });
 
 test("a plant the library draws in its own way only is refused by name", () => {
-  const others = ALL_FLORA_SPECIES.filter((s) => !PLAIN_FLORA_SPECIES.includes(s));
-  assert.equal(others.length, 11);
-  for (const s of others) assert.throws(() => plainPlant(s), new RegExp(s.id));
+  assert.equal(ALL_FLORA_SPECIES.filter((s) => !PLAIN_FLORA_SPECIES.includes(s)).length, 0);
+  const custom: FloraSpecies = { ...ALL_FLORA_SPECIES[0], id: "customNonHabit", archetype: "fungi", habit: undefined };
+  assert.throws(() => plainPlant(custom), /customNonHabit/);
 });
