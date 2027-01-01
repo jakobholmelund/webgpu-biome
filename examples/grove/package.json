@@ -17,12 +17,12 @@
   },
   "dependencies": {
     "three": "^0.187.0",
-    "webgpu-biome": "0.2.0",
-    "webgpu-flora": "0.5.1",
-    "webgpu-grass": "0.2.8",
-    "webgpu-rocks": "0.4.0",
-    "webgpu-stage": "0.2.0",
-    "webgpu-trees": "0.6.1"
+    "webgpu-biome": "0.3.0",
+    "webgpu-flora": "0.6.0",
+    "webgpu-grass": "0.3.0",
+    "webgpu-rocks": "0.5.0",
+    "webgpu-stage": "0.3.0",
+    "webgpu-trees": "0.7.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

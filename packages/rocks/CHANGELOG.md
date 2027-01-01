@@ -2,7 +2,7 @@
 
 Changes in `webgpu-rocks`, newest first. The release on npm before 0.4.0 was 0.3.1.
 
-## Unreleased
+## 0.5.0
 
 ### Changed
 

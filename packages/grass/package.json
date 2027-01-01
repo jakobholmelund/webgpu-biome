@@ -1,6 +1,6 @@
 {
   "name": "webgpu-grass",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "description": "Grass for three.js on WebGPU, from mown lawn to flowering meadow and dune grass. It grows on your terrain and bends in the wind.",
   "license": "MIT",
   "repository": {

@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "three": "^0.187.0",
-    "webgpu-flora": "^0.5.1"
+    "webgpu-flora": "^0.6.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

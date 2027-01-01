@@ -2,7 +2,7 @@
 
 Changes in `webgpu-clouds`, newest first.
 
-## Unreleased
+## 0.1.0
 
 ### Steps 7–9: dusk, night, stars, shafts, haze, reflections, and public packaging
 

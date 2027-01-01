@@ -1,6 +1,6 @@
 {
   "name": "webgpu-flora",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Plants for three.js on WebGPU: 83 kinds, from moss, ferns and mushrooms to flowers, cacti and bamboo, each through its own year.",
   "license": "MIT",
   "repository": {

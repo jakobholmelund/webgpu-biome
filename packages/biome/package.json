@@ -1,6 +1,6 @@
 {
   "name": "webgpu-biome",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Whole landscapes for three.js on WebGPU: ground, trees, undergrowth, grass and rocks laid out from one recipe, with weather and seasons.",
   "license": "MIT",
   "repository": {

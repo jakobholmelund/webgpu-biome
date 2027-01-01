@@ -2,7 +2,7 @@
 
 Changes in `webgpu-biome`, newest first. The release on npm before 0.2.0 was 0.1.2.
 
-## Unreleased
+## 0.3.0
 
 ### Changed
 

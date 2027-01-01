@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "three": "^0.187.0",
-    "webgpu-grass": "^0.2.8",
-    "webgpu-trees": "^0.6.1"
+    "webgpu-grass": "^0.3.0",
+    "webgpu-trees": "^0.7.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

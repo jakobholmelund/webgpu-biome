@@ -2,7 +2,7 @@
 
 Changes in `webgpu-grass`, newest first. The release on npm before 0.2.8 was 0.2.7.
 
-## Unreleased
+## 0.3.0
 
 ### Added
 

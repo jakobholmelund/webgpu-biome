@@ -2,7 +2,7 @@
 
 Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5.4.
 
-## Unreleased
+## 0.7.0
 
 ### Changed
 
