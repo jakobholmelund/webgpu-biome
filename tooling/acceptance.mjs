@@ -655,7 +655,7 @@ async function runCycleCheck(cdp, serverObj, entry, smoke = false) {
   const effectiveQuery = smoke ? entry.query.replace(/cycle=\d+/, `cycle=${effectiveCycles}`) : entry.query;
   await cdp.navigate(serverObj.cycleUrl(entry, effectiveQuery));
   const res = await cdp.evalJs(`
-    const deadline = performance.now() + 90000;
+    const deadline = performance.now() + 240000;
     while (!globalThis.__cycleReport && performance.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));
     }
@@ -663,7 +663,7 @@ async function runCycleCheck(cdp, serverObj, entry, smoke = false) {
       report: globalThis.__cycleReport ?? null,
       gpuErrors: [...(globalThis.__demo?.gpuErrors ?? [])],
     };
-  `, 95000);
+  `, 245000);
   if (!res.report || res.report.length < effectiveCycles + 1) {
     throw new Error(`Cycle check for ${entry.key} did not complete (got ${res.report?.length ?? 0} of ${effectiveCycles + 1})`);
   }

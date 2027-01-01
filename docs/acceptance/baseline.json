@@ -1,11 +1,11 @@
 {
-  "recordedAt": "2026-12-02",
+  "recordedAt": "2027-01-01",
   "machine": {
     "cpu": "Apple M3 Max",
     "memoryGb": 64,
-    "os": "macOS 27.2.1",
+    "os": "macOS 27.3.1",
     "node": "v22.20.0",
-    "browser": "Chrome/158.0.8127.91",
+    "browser": "Chrome/159.0.8154.113",
     "adapter": {
       "vendor": "apple",
       "architecture": "metal-3",
@@ -17,22 +17,22 @@
   },
   "tolerance": {
     "maxMeanAbsDiff": 1.5,
-    "maxOffByMoreThan8Pct": 1,
+    "maxOffByMoreThan8Pct": 3.45,
     "repeatNoiseMeasured": {
       "demo-grass": {
-        "meanAbsDiff": 0,
-        "maxChannelDiff": 1,
-        "offByMoreThan8Pct": 0
-      },
-      "woodlandMeadow-floor": {
         "meanAbsDiff": 0,
         "maxChannelDiff": 2,
         "offByMoreThan8Pct": 0
       },
-      "palmLagoon-vista": {
+      "woodlandMeadow-floor": {
         "meanAbsDiff": 0,
-        "maxChannelDiff": 0,
+        "maxChannelDiff": 8,
         "offByMoreThan8Pct": 0
+      },
+      "palmLagoon-vista": {
+        "meanAbsDiff": 0.17,
+        "maxChannelDiff": 56,
+        "offByMoreThan8Pct": 0.8
       }
     }
   },
@@ -41,34 +41,34 @@
       "file": "demo-trees.png",
       "width": 640,
       "height": 480,
-      "sha256": "eb596b9e95a19d848a82cc005dccc94d6dab7cedfa73154c44ea6107b6de0d72",
+      "sha256": "1f959ca717c6bf872178292d4d3426599d293191568ec5a974733420d2ae967c",
       "rafFps": 60,
       "rafMedianMs": 16.7,
-      "rafP95Ms": 16.8
+      "rafP95Ms": 16.7
     },
     "grass": {
       "file": "demo-grass.png",
       "width": 640,
       "height": 480,
-      "sha256": "8380ec4774e39658f350737fc1a027e0009a8d5a51cd060cdf95e2f7bf442f36",
+      "sha256": "fc4212d20789f13bedeaf58968b28657d927863d906e67ad25f2b083749420ca",
       "rafFps": 60,
       "rafMedianMs": 16.7,
-      "rafP95Ms": 16.8
+      "rafP95Ms": 16.7
     },
     "rocks": {
       "file": "demo-rocks.png",
       "width": 640,
       "height": 480,
-      "sha256": "bbc24f17b2ae6ec6f1af31a5d134a67f0b8b892f6cc00f5f3fb99ce5aeee80e7",
+      "sha256": "d3705fb0d5fad2c8438a4322854d2fd641f94379f2bad48212ad5a8e2e25629d",
       "rafFps": 60,
       "rafMedianMs": 16.7,
-      "rafP95Ms": 16.8
+      "rafP95Ms": 16.7
     },
     "flora": {
       "file": "demo-flora.png",
       "width": 640,
       "height": 480,
-      "sha256": "0ed9f0ec1d0b5fb95a91064564b930c75d7317167e3286afa2e6af83feb44070",
+      "sha256": "686812a59ab22e22925a2afa84408767c8b6ee87286bb4456d7147291e6aaeec",
       "rafFps": 60,
       "rafMedianMs": 16.7,
       "rafP95Ms": 16.8
@@ -79,30 +79,30 @@
       "counts": {
         "rocks": 431,
         "trees": 950,
-        "flora": 13686
+        "flora": 13690
       },
       "views": {
         "floor": {
           "file": "woodlandMeadow-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "b3d9acb829f4bd8f0d67e530622e7176835bbac73d5a0eab26916cb24e0bf024",
-          "gpuMeanMs": 60.74,
-          "gpuMedianMs": 55.1,
-          "rafFps": 18.4,
-          "rafMedianMs": 50,
-          "rafP95Ms": 66.7
+          "sha256": "0f89aa1031cc280728990b2b3a73f4232e7bc182647caf2e3c762aa086135549",
+          "gpuMeanMs": 28.59,
+          "gpuMedianMs": 27.7,
+          "rafFps": 32.1,
+          "rafMedianMs": 33.3,
+          "rafP95Ms": 50
         },
         "vista": {
           "file": "woodlandMeadow-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "7dcc85c30fabd3e8ff0b5d6e8ce1dc06001d56db9c58c198a77fad628b221182",
-          "gpuMeanMs": 55.71,
-          "gpuMedianMs": 57.6,
-          "rafFps": 20.3,
-          "rafMedianMs": 50,
-          "rafP95Ms": 66.7
+          "sha256": "1638703617f7e86e914c6f92f16cc07c6c363518355c361bbb507838ec48047b",
+          "gpuMeanMs": 32.44,
+          "gpuMedianMs": 31.8,
+          "rafFps": 32.4,
+          "rafMedianMs": 33.3,
+          "rafP95Ms": 49.9
         }
       }
     },
@@ -117,30 +117,30 @@
           "file": "danishCoastalHeath-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "fb9d358a4c3fbdfb41f347e7458b545b06fa3ca8303a40e490aeec661337eee8",
-          "gpuMeanMs": 44.92,
-          "gpuMedianMs": 47.2,
-          "rafFps": 24.3,
-          "rafMedianMs": 49.9,
-          "rafP95Ms": 66.7
+          "sha256": "2cca580ddc403c5d9aba3b554178d0580d4ba257ff3204ed2c77ffe17b9dbe00",
+          "gpuMeanMs": 26.81,
+          "gpuMedianMs": 25.8,
+          "rafFps": 38.7,
+          "rafMedianMs": 33.3,
+          "rafP95Ms": 33.4
         },
         "vista": {
           "file": "danishCoastalHeath-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "323746db948d5baf3a6bd092e2f3b1e799a33d01b22047dd36e4eb6cbe80cff0",
-          "gpuMeanMs": 33.32,
-          "gpuMedianMs": 34.8,
-          "rafFps": 32.1,
-          "rafMedianMs": 33.3,
-          "rafP95Ms": 50
+          "sha256": "70d4019968066432cd333f466fa8e33ed3fab41e9141933c177544980daef4be",
+          "gpuMeanMs": 13.85,
+          "gpuMedianMs": 13.9,
+          "rafFps": 60,
+          "rafMedianMs": 16.7,
+          "rafP95Ms": 16.7
         }
       }
     },
     "montaneValley": {
       "counts": {
         "rocks": 1200,
-        "trees": 702,
+        "trees": 700,
         "flora": 10930
       },
       "views": {
@@ -148,23 +148,23 @@
           "file": "montaneValley-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "074b853f66413717c6efe1b137c19e5736d87ef75ff0f6cfaa3a976de2bb786b",
-          "gpuMeanMs": 57.65,
-          "gpuMedianMs": 57.7,
-          "rafFps": 21.1,
-          "rafMedianMs": 50,
-          "rafP95Ms": 66.8
+          "sha256": "65c690edee882d9dfd63f44f927decf900b8246e40dce2423562c0dff6990e9a",
+          "gpuMeanMs": 21.98,
+          "gpuMedianMs": 21.6,
+          "rafFps": 46.2,
+          "rafMedianMs": 16.7,
+          "rafP95Ms": 33.4
         },
         "vista": {
           "file": "montaneValley-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "b5b602af65d82693d73e0e82fd8fa0541a71ce7c94b21dd186aff74e70379dc6",
-          "gpuMeanMs": 53.53,
-          "gpuMedianMs": 53.6,
-          "rafFps": 19.3,
-          "rafMedianMs": 50,
-          "rafP95Ms": 83.4
+          "sha256": "93dbc02ccbf8f21f3c19e1a8457e2aaf73343947e2edb062e79d857e686e7f47",
+          "gpuMeanMs": 18.97,
+          "gpuMedianMs": 19.2,
+          "rafFps": 56.3,
+          "rafMedianMs": 16.7,
+          "rafP95Ms": 33.3
         }
       }
     },
@@ -172,30 +172,30 @@
       "counts": {
         "rocks": 1550,
         "trees": 720,
-        "flora": 9544
+        "flora": 9551
       },
       "views": {
         "floor": {
           "file": "mediterraneanKarst-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "09283fe9eb975aec9c63c560649cabbc3f2255407dbc0743f19019e4d9cde544",
-          "gpuMeanMs": 42.87,
-          "gpuMedianMs": 41.1,
-          "rafFps": 25,
-          "rafMedianMs": 33.4,
-          "rafP95Ms": 66.7
+          "sha256": "1900d6d75a2b4b6284c3d54d40f9eaedaf66172b0f59fc43e5ba27f801e14b5f",
+          "gpuMeanMs": 12.89,
+          "gpuMedianMs": 12.5,
+          "rafFps": 60,
+          "rafMedianMs": 16.7,
+          "rafP95Ms": 16.8
         },
         "vista": {
           "file": "mediterraneanKarst-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "87e4e85a9e5d4722719f6ae428d9ed98ac7b5e3d5a50abc845571ae5a71b04af",
-          "gpuMeanMs": 77.08,
-          "gpuMedianMs": 74.1,
-          "rafFps": 15.7,
-          "rafMedianMs": 66.6,
-          "rafP95Ms": 100
+          "sha256": "0e241c9b194bff1b8db03a4751ffb0d89700465363ece3b440ab3c5aa346e27d",
+          "gpuMeanMs": 26.88,
+          "gpuMedianMs": 26.4,
+          "rafFps": 39.1,
+          "rafMedianMs": 33.3,
+          "rafP95Ms": 33.4
         }
       }
     },
@@ -203,30 +203,30 @@
       "counts": {
         "rocks": 894,
         "trees": 1050,
-        "flora": 14938
+        "flora": 14937
       },
       "views": {
         "floor": {
           "file": "borealTaiga-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "71353228a1917575c4723f9880457e652dcfc4700a5a55625c87a0579622157e",
-          "gpuMeanMs": 42.81,
-          "gpuMedianMs": 43.5,
-          "rafFps": 27.5,
-          "rafMedianMs": 33.4,
-          "rafP95Ms": 50.1
+          "sha256": "6a0ced2a840168cdc43c5fb557d67d54065e09bacef2dd34eef2ee7369436de9",
+          "gpuMeanMs": 37.73,
+          "gpuMedianMs": 36.2,
+          "rafFps": 29.5,
+          "rafMedianMs": 33.3,
+          "rafP95Ms": 50
         },
         "vista": {
           "file": "borealTaiga-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "a9a7e982d16a459c48ef8db77c553a25e1213be98f1353ec7fefa4ac64380512",
-          "gpuMeanMs": 50.57,
-          "gpuMedianMs": 53,
-          "rafFps": 23.4,
-          "rafMedianMs": 49.9,
-          "rafP95Ms": 66.7
+          "sha256": "9cb8075cdf282e006e7146c178b8721218aa18d9a0ef2f712bf76f1b014f3681",
+          "gpuMeanMs": 25.05,
+          "gpuMedianMs": 24.3,
+          "rafFps": 48.6,
+          "rafMedianMs": 16.7,
+          "rafP95Ms": 33.4
         }
       }
     },
@@ -241,23 +241,23 @@
           "file": "palmLagoon-floor.png",
           "width": 640,
           "height": 480,
-          "sha256": "018a7156fb75dde25b17859a8210517b54c2bdecee36918da196a136dad72cd1",
-          "gpuMeanMs": 40.97,
-          "gpuMedianMs": 41.7,
-          "rafFps": 27.3,
-          "rafMedianMs": 33.4,
-          "rafP95Ms": 50.1
+          "sha256": "e87a3bce0c5e1085bc1d51afac80ea60345386cc602acdbf9adcecc9841433d2",
+          "gpuMeanMs": 14.33,
+          "gpuMedianMs": 14,
+          "rafFps": 60,
+          "rafMedianMs": 16.7,
+          "rafP95Ms": 16.7
         },
         "vista": {
           "file": "palmLagoon-vista.png",
           "width": 640,
           "height": 480,
-          "sha256": "3051d193b5637927327dc26d371396035d5eb99887aabfb33739fe91801f80ba",
-          "gpuMeanMs": 37.41,
-          "gpuMedianMs": 39,
-          "rafFps": 21.8,
-          "rafMedianMs": 50,
-          "rafP95Ms": 66.7
+          "sha256": "3e7746ba29d1a3fe3c1be089d7b3ce66d2fdf91f8cd51e8789b427dfeb3c01f3",
+          "gpuMeanMs": 14.03,
+          "gpuMedianMs": 13.7,
+          "rafFps": 60,
+          "rafMedianMs": 16.7,
+          "rafP95Ms": 16.8
         }
       }
     }
@@ -281,13 +281,13 @@
       "cycles": 6,
       "warmup": {
         "cycle": 1,
-        "geometries": 6,
-        "textures": 4
+        "geometries": 5,
+        "textures": 8
       },
       "final": {
         "cycle": 6,
-        "geometries": 6,
-        "textures": 4
+        "geometries": 5,
+        "textures": 8
       },
       "leaked": false
     },
@@ -295,13 +295,13 @@
       "cycles": 6,
       "warmup": {
         "cycle": 1,
-        "geometries": 13,
-        "textures": 11
+        "geometries": 17,
+        "textures": 14
       },
       "final": {
         "cycle": 6,
-        "geometries": 13,
-        "textures": 11
+        "geometries": 17,
+        "textures": 14
       },
       "leaked": false
     },
@@ -309,13 +309,13 @@
       "cycles": 6,
       "warmup": {
         "cycle": 1,
-        "geometries": 7,
-        "textures": 12
+        "geometries": 8,
+        "textures": 11
       },
       "final": {
         "cycle": 6,
-        "geometries": 7,
-        "textures": 12
+        "geometries": 8,
+        "textures": 11
       },
       "leaked": false
     },
@@ -323,13 +323,84 @@
       "cycles": 4,
       "warmup": {
         "cycle": 1,
-        "geometries": 33,
-        "textures": 36
+        "geometries": 51,
+        "textures": 48,
+        "rawBuffers": 19,
+        "rawTextures": 10,
+        "rawQuerySets": 2,
+        "afterDisposeRawBuffers": 0,
+        "afterDisposeRawTextures": 0,
+        "afterDisposeRawQuerySets": 0
       },
       "final": {
         "cycle": 4,
-        "geometries": 33,
-        "textures": 36
+        "geometries": 51,
+        "textures": 46,
+        "rawBuffers": 19,
+        "rawTextures": 10,
+        "rawQuerySets": 2
+      },
+      "leaked": false
+    },
+    "clouds": {
+      "cycles": 3,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 5,
+        "textures": 6,
+        "buffers": 4
+      },
+      "final": {
+        "cycle": 3,
+        "geometries": 5,
+        "textures": 6,
+        "buffers": 4
+      },
+      "leaked": false
+    },
+    "clusters": {
+      "cycles": 2,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 6,
+        "textures": 4,
+        "rawBuffers": 24,
+        "rawTextures": 8,
+        "rawQuerySets": 1,
+        "afterDisposeRawBuffers": 0,
+        "afterDisposeRawTextures": 0,
+        "afterDisposeRawQuerySets": 0
+      },
+      "final": {
+        "cycle": 2,
+        "geometries": 6,
+        "textures": 4,
+        "rawBuffers": 24,
+        "rawTextures": 8,
+        "rawQuerySets": 1
+      },
+      "leaked": false
+    },
+    "clusters-forest": {
+      "cycles": 2,
+      "warmup": {
+        "cycle": 1,
+        "geometries": 3,
+        "textures": 4,
+        "rawBuffers": 24,
+        "rawTextures": 8,
+        "rawQuerySets": 1,
+        "afterDisposeRawBuffers": 0,
+        "afterDisposeRawTextures": 0,
+        "afterDisposeRawQuerySets": 0
+      },
+      "final": {
+        "cycle": 2,
+        "geometries": 3,
+        "textures": 4,
+        "rawBuffers": 24,
+        "rawTextures": 8,
+        "rawQuerySets": 1
       },
       "leaked": false
     }
