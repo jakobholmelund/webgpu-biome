@@ -10,6 +10,7 @@ Changes in `webgpu-rocks`, newest first. The release on npm before 0.4.0 was 0.3
 
 ### Added
 
+- `webgpu-rocks/scanned`: `SCANNED_CLIFFS` (`CLIFFS_SHEETS`, `ScannedCliffsName`) — 17 new sculpted cliff walls, hero rock formations, and deadwood assets across 11 AVIF texture triples (58 scanned assets total): 6 modular granite/limestone/sandstone cliff walls & corners (`6–9 m`), 7 hero formations (`rockArch`, `seaStack`, `caveMouth`, `rockPinnacle`, `riverBoulder`, `moraineHeap`, `mossyBoulderGroup`), and 4 deadwood assets (`rootPlate`, `hollowLog`, `driftwood`, `exposedRoots`), all shaded with world-metre biplanar micro-grain for close-up inspection.
 - `webgpu-rocks/scanned`: `world.floor(xz)` gives the ground as it is drawn, colour and height. With it a stone goes into that ground at a ragged line one to three centimetres up, with damp over it, and has no collar of litter. Without it the collar is as before, in the colour of `world.soil`.
 - `webgpu-rocks/scanned`: `world.grown(xz)`, with `world.floor`, gives how high the grass stands round a stone. Up to there the stone is darker and a little earthy, as it is among blades. Left out, nothing changes.
 

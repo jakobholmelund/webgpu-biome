@@ -9,6 +9,10 @@ Changes in `webgpu-stage`, newest first. The release on npm before 0.2.0 was 0.1
 - The volumetric clouds are a library of their own now, `webgpu-clouds`, which this package depends on and installs. `createCloudLayer` and its types are still exported here, and draw the same picture. An app's Vite settings need no change.
 - `SceneAdopter` leaves a node material's blending as it is. Before, it took one with blending of its own for a multiplied shadow and made it transparent.
 
+### Fixed
+
+- Near sun shadow camera snaps by texel pairs to prevent shadow-edge shimmer during smooth camera travel.
+
 ### Added
 
 - `createCloudLayer` takes `form: "domes"`: fair-weather clouds with a flat base and a round top. `createTslAtmosphere({ clouds })` takes it too.

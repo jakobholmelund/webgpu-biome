@@ -2,6 +2,12 @@
 
 Changes in `webgpu-trees`, newest first. The release on npm before 0.6.0 was 0.5.4.
 
+## Unreleased
+
+### Added
+
+- `detail.farMode = "leaves"` (`FAR_MODES`, `FAR_LEAVES_MODES`, `DEFAULT_FAR_LEAVES`, `FarLeavesDetail`, `FarLeavesMode`): tile-active compute far-leaf rendering for distant and elevated tree crowns, with smooth twig-by-twig handover and optional post-shade colour grading (`world.gradeFarLeaves`, `trees.setFarLeavesGrade`, `FarLeavesGradeFn`) plus `trees.farLeavesStats()`.
+
 ## 0.6.1
 
 ### Fixed

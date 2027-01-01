@@ -198,7 +198,7 @@ Given to `createTrees` or `createTreesAsync`. The second grows the trees in a wo
 | `day` | Day of the year, for leaf colour and bare winter crowns; `null` (the default) for full summer leaf |
 | `wetness`, `snow` | 0 to 1 |
 
-`trees.detail` sets how far each way of drawing reaches. `trees.setForces` adds gusts and blasts at a place.
+`trees.detail` sets how far each way of drawing reaches. Set `trees.detail.farMode = "leaves"` (with optional `trees.detail.farLeaves` tuning and `world.gradeFarLeaves` / `trees.setFarLeavesGrade(...)` post-shade colour grading, and `trees.farLeavesStats()` telemetry) for crisp tile-active compute far-leaf foliage instead of impostor cards. `trees.setForces` adds gusts and blasts at a place.
 
 ## What it costs
 
