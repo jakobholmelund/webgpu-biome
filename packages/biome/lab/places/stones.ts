@@ -1,15 +1,16 @@
 // The stones of a mountain valley (lake.ts) as plain numbers: what lies where, how wide it is, and a name for each that
 // stays the same whatever else is changed there. The valley lays them, and a made place tells of them (made/tell.ts).
 
-import { SCANNED, SCANNED_COAST, type ScannedAsset, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
+import { SCANNED, SCANNED_CLIFFS, SCANNED_COAST, type ScannedAsset, type ScannedPlacement, dice, scannedGroup, strewScanned } from "webgpu-rocks/scanned";
 import { turned } from "./turned.ts";
 
 // Limestone country, with a granite boulder here and there that the ice brought from elsewhere.
-const { limestoneBoulder, limestonePavement, limestoneRubble, limestoneStack } = SCANNED_COAST, S = SCANNED;
+const { limestoneBoulder, limestonePavement, limestoneRubble, limestoneStack } = SCANNED_COAST, S = SCANNED, C = SCANNED_CLIFFS;
 const GREY: readonly ScannedAsset[] = [limestoneBoulder, limestoneBoulder, S.boulderErratic, S.stoneAngular, S.stoneRound];
 const FLAT: readonly ScannedAsset[] = [limestonePavement, S.stoneSlab], STANDING: readonly ScannedAsset[] = [S.stoneTall], STACKS: readonly ScannedAsset[] = [limestoneStack];
+const EXTRA: readonly ScannedAsset[] = [C.graniteCliffWall, C.rockArch, C.rockPinnacle, C.caveMouth, C.hollowLog, C.rootPlate];
 export const SMALL: readonly ScannedAsset[] = [limestoneRubble, S.stoneRound, S.stoneAngular], PEBBLES: readonly ScannedAsset[] = [S.cobbles, S.pebbles];
-export const ASSETS = [...new Set([...GREY, ...FLAT, ...SMALL, ...PEBBLES, ...STANDING, ...STACKS])];
+export const ASSETS = [...new Set([...GREY, ...FLAT, ...SMALL, ...PEBBLES, ...STANDING, ...STACKS, ...EXTRA])];
 
 type Roll = () => number;
 export const pick = <T,>(of: readonly T[], roll: Roll) => of[Math.floor(roll() * of.length)];
@@ -17,8 +18,19 @@ export const bump = (x: number, z: number, cx: number, cz: number, rx: number, r
 
 /** One stone, without the small ones beside it: how wide it is and how high over the ground (m). */
 export interface Stone { name: string; x: number; z: number; kind: StoneShape; wide: number; high: number }
-export type StoneShape = "boulder" | "slab" | "standing" | "stack";
-const shapeOf = (a: ScannedAsset): StoneShape => (FLAT.includes(a) ? "slab" : STANDING.includes(a) ? "standing" : STACKS.includes(a) ? "stack" : "boulder"), sizeOf = (a: ScannedAsset, scale: number) => ({ kind: shapeOf(a), wide: 2 * a.bounds.radius * scale, high: a.bounds.top * scale });
+export type StoneShape = "boulder" | "slab" | "standing" | "stack" | "cliff" | "arch" | "pinnacle" | "cave" | "log" | "roots";
+const shapeOf = (a: ScannedAsset): StoneShape =>
+  FLAT.includes(a) ? "slab"
+  : STANDING.includes(a) ? "standing"
+  : STACKS.includes(a) ? "stack"
+  : a === C.graniteCliffWall ? "cliff"
+  : a === C.rockArch ? "arch"
+  : a === C.rockPinnacle ? "pinnacle"
+  : a === C.caveMouth ? "cave"
+  : a === C.hollowLog ? "log"
+  : a === C.rootPlate ? "roots"
+  : "boulder";
+const sizeOf = (a: ScannedAsset, scale: number) => ({ kind: shapeOf(a), wide: 2 * a.bounds.radius * scale, high: a.bounds.top * scale });
 /** A stone's name is the half metre it lies on. */
 const nameAt = (x: number, z: number) => `b${(Math.round(2 * (x + 160)) * 641 + Math.round(2 * (z + 160))).toString(36)}`;
 
@@ -113,8 +125,23 @@ const WIDE = 1.5;
 /** Which stone it is, how large, and what lies beside it. */
 export function putStone(s: Put, seed: number) {
   const roll = dice(900 + seed + (s.key ?? 0));
-  let main: ScannedAsset = s.kind === "slab" ? S.stoneSlab : s.kind === "standing" ? S.stoneTall : s.kind === "stack" ? limestoneStack : pick(GREY, roll);
+  let main: ScannedAsset =
+    s.kind === "slab" ? S.stoneSlab
+    : s.kind === "standing" ? S.stoneTall
+    : s.kind === "stack" ? limestoneStack
+    : s.kind === "cliff" ? C.graniteCliffWall
+    : s.kind === "arch" ? C.rockArch
+    : s.kind === "pinnacle" ? C.rockPinnacle
+    : s.kind === "cave" ? C.caveMouth
+    : s.kind === "log" ? C.hollowLog
+    : s.kind === "roots" ? C.rootPlate
+    : pick(GREY, roll);
   if (!s.kind) return { main, scale: s.scale, ...sizeOf(main, s.scale), roll };
+  // Large hero formations and deadwood keep their natural world scale (size=1 -> native metres).
+  if (s.kind === "cliff" || s.kind === "arch" || s.kind === "pinnacle" || s.kind === "cave" || s.kind === "log" || s.kind === "roots") {
+    const scale = s.scale;
+    return { main, scale, ...sizeOf(main, scale), roll };
+  }
   // (A small one made far larger than it is shows it.)
   if (WIDE * s.scale > 4.4 * main.bounds.radius && s.kind === "boulder") main = limestoneBoulder;
   const scale = (WIDE * s.scale) / (2 * main.bounds.radius);
@@ -122,7 +149,8 @@ export function putStone(s: Put, seed: number) {
 }
 export const putStones = (stones: readonly Put[], seed: number): ScannedPlacement[] => stones.flatMap((s, i) => {
   const { main, scale, roll } = putStone({ key: i, ...s }, seed);
-  // Dealt stones (!s.kind) stay bit-identical for approved seeds 1..24; explicit monoliths/stacks stand alone without cairn scatter.
-  const count: [number, number] = !s.kind ? [Math.floor(roll() * 3), 1] : s.kind === "standing" || s.kind === "stack" ? [0, 0] : [Math.floor(roll() * 2), 0];
+  // Dealt stones (!s.kind) stay bit-identical for approved seeds 1..24; explicit monoliths/formations stand alone without cairn scatter.
+  const lone = s.kind === "standing" || s.kind === "stack" || s.kind === "cliff" || s.kind === "arch" || s.kind === "pinnacle" || s.kind === "cave" || s.kind === "log" || s.kind === "roots";
+  const count: [number, number] = !s.kind ? [Math.floor(roll() * 3), 1] : lone ? [0, 0] : [Math.floor(roll() * 2), 0];
   return scannedGroup({ x: s.x, z: s.z, main, scale, moss: 0.8, beside: SMALL, count, roll });
 });

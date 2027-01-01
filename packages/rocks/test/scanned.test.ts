@@ -3,15 +3,16 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { COVER, SHEETS } from "../src/scanned/catalogue.ts";
+import { CLIFFS_SHEETS } from "../src/scanned/cliffs.ts";
 import { COAST_SHEETS } from "../src/scanned/coast.ts";
 import { DESERT_SHEETS } from "../src/scanned/desert.ts";
 import {
-  MAX_SCANNED_ASSETS, SCANNED, SCANNED_COAST, SCANNED_DESERT, SCANNED_STRIDE, type ScannedAsset, type ScannedPlacement, createScannedCollider, createScannedRocks, dice, packScannedRocks, scannedCover, scannedGroup, strewScanned,
+  MAX_SCANNED_ASSETS, SCANNED, SCANNED_CLIFFS, SCANNED_COAST, SCANNED_DESERT, SCANNED_STRIDE, type ScannedAsset, type ScannedPlacement, createScannedCollider, createScannedRocks, dice, packScannedRocks, scannedCover, scannedGroup, strewScanned,
 } from "../src/scanned/index.ts";
 import { inflate, readScannedMesh } from "../src/scanned/mesh.ts";
 
 /** The woodland's, and every group's. */
-const ALL = Object.values(SCANNED) as ScannedAsset[], EVERY = [SCANNED, SCANNED_DESERT, SCANNED_COAST].flatMap((g) => Object.values(g) as ScannedAsset[]), file = (url: string) => fileURLToPath(url);
+const ALL = Object.values(SCANNED) as ScannedAsset[], EVERY = [SCANNED, SCANNED_DESERT, SCANNED_COAST, SCANNED_CLIFFS].flatMap((g) => Object.values(g) as ScannedAsset[]), file = (url: string) => fileURLToPath(url);
 const flat = () => 0;
 const lie = (asset: ScannedAsset, more: Partial<ScannedPlacement> = {}, ground: (x: number, z: number) => number = flat) => packScannedRocks([{ x: 0, z: 0, asset, yaw: 0, seed: 0.5, ...more }], ALL, ground);
 
@@ -23,11 +24,11 @@ test("every thing's files are there, and none takes more than 700 KB", () => {
     assert.ok(a.credit.length > 10, a.name);
   }
   for (const f of COVER.layers.flat()) assert.ok(existsSync(file(f)), f);
-  for (const g of [SHEETS, DESERT_SHEETS, COAST_SHEETS]) assert.ok(Object.keys(g).length <= 12);
+  for (const g of [SHEETS, DESERT_SHEETS, COAST_SHEETS, CLIFFS_SHEETS]) assert.ok(Object.keys(g).length <= 12);
   // (Each group fits in one set of rocks, and no two groups give a thing or a sheet the same name.)
-  for (const g of [SCANNED, SCANNED_DESERT, SCANNED_COAST]) assert.ok(Object.keys(g).length <= MAX_SCANNED_ASSETS);
+  for (const g of [SCANNED, SCANNED_DESERT, SCANNED_COAST, SCANNED_CLIFFS]) assert.ok(Object.keys(g).length <= MAX_SCANNED_ASSETS);
   assert.equal(new Set(EVERY.map((a) => a.name)).size, EVERY.length);
-  const sheets = [SHEETS, DESERT_SHEETS, COAST_SHEETS].flatMap((g) => Object.keys(g));
+  const sheets = [SHEETS, DESERT_SHEETS, COAST_SHEETS, CLIFFS_SHEETS].flatMap((g) => Object.keys(g));
   assert.equal(new Set(sheets).size, sheets.length);
 });
 

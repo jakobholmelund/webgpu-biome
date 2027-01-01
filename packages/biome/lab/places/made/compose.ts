@@ -492,7 +492,8 @@ export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flo
       if (!good(x, z)) return { not: `a stone does not lie there: in deep water, on the path, against a trunk, or in the visitor's way${instead(e, good)}` };
       const stone = { id: `r${key.toString(36)}`, x, z, scale: e.size, key, kind: e.kind }, { wide, high } = putStone(stone, seed * 13);
       stones.push(stone);
-      const label = e.kind === "boulder" ? "boulder" : e.kind === "slab" ? "flat stone" : e.kind === "standing" ? "standing stone" : "stone stack";
+      const labels: Record<StoneKind, string> = { boulder: "boulder", slab: "flat stone", standing: "standing stone", stack: "stone stack", cliff: "cliff face", arch: "stone arch", pinnacle: "rock pinnacle", cave: "cave mouth", log: "hollow log", roots: "upturned root plate" };
+      const label = labels[e.kind];
       return `a ${label} ${wide.toFixed(1)} m wide and ${high.toFixed(1)} m high lies there, named ${stone.id}`;
     },
     flowers(e: { kind: FlowerKind; ahead: number; right: number; across: number; much: number }) {
