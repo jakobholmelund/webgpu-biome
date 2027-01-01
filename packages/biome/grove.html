@@ -31,6 +31,14 @@
       p { margin: 0; padding: 0 16px; text-align: center; transition: opacity 0.8s; }
       p.gone { opacity: 0; }
       :is(#say, #lacks span) { display: inline-block; padding: 7px 16px; border-radius: 18px; background: #10160fa6; backdrop-filter: blur(10px); text-shadow: none; }
+      #say.loading { position: relative; display: inline-flex; align-items: center; gap: 9px; overflow: hidden; }
+      #say.loading::before { content: ""; width: 13px; height: 13px; flex: none; border: 2px solid #f4f1e63d; border-top-color: #f4f1e6; border-radius: 50%; animation: say-spin 0.85s linear infinite; }
+      #say.loading::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #f4f1e688; transform-origin: left center; transform: scaleX(var(--pct, 0.08)); transition: transform 0.25s ease-out; }
+      #say.loading[data-busy="1"]::after { width: 42%; transform: none; animation: say-busy 1.4s ease-in-out infinite; }
+      @keyframes say-spin { to { transform: rotate(360deg); } }
+      @keyframes say-busy { 0% { left: -42%; opacity: 0.4; } 50% { opacity: 0.9; } 100% { left: 100%; opacity: 0.4; } }
+      @media (prefers-reduced-motion: reduce) { #say.loading::before { animation: say-pulse 1.6s ease-in-out infinite; border-color: #f4f1e6a6; } #say.loading[data-busy="1"]::after { left: 0; width: 100%; animation: say-pulse 1.6s ease-in-out infinite; } }
+      @keyframes say-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
       #day { display: grid; grid-template-columns: 44px minmax(0, 1fr) 6.4em; align-items: center; column-gap: 12px; width: min(560px, calc(100vw - 32px)); box-sizing: border-box; padding: 6px 18px 6px 8px; border-radius: 30px; background: #10160fa6; backdrop-filter: blur(10px); pointer-events: auto; opacity: 1; transition: opacity 0.4s; }
       #day[hidden] { display: none; }
       #play { grid-row: 1 / 3; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #f4f1e6; color: #1a211c; cursor: pointer; display: grid; place-items: center; }
@@ -113,7 +121,7 @@
     </section>
     <div id="foot">
       <p id="lacks" hidden><span>This browser lacks a part of WebGPU that Biome uses, so many plants and rocks will be missing here.</span></p>
-      <p><span id="say" role="status">Opening</span></p>
+      <p><span id="say" role="status" class="loading">Opening</span></p>
       <noscript><style>#say { display: none !important; } #home, #noscript { pointer-events: auto; }</style><p id="noscript">This place is drawn with JavaScript, which is off in this browser. <a href="./">To the front page</a></p></noscript>
       <div id="day" hidden>
         <button id="play" type="button" aria-pressed="false" aria-label="Let the day pass">

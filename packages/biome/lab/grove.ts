@@ -30,8 +30,10 @@ const canvas = document.querySelector<HTMLCanvasElement>("#view")!, say = docume
 
 // ---- Where ----
 const placeName = placeAsked();
+let clearLoading = () => { say.classList.remove("loading"); delete say.dataset.busy; say.style.removeProperty("--pct"); };
 /** The page ends here: it says why, and nothing after this runs. */
 const stop = (why: Why, fault: unknown): never => {
+  clearLoading();
   // (Who runs the page from its source is told how the file is made.)
   shut(why, { note: import.meta.env.DEV && fault instanceof MissingFile ? fault.make : undefined });
   throw fault;
@@ -77,14 +79,38 @@ const year = document.querySelector<HTMLInputElement>("#year")!, dateSaid = docu
 const report = { ready: false, frames: 0, errors: [] as string[], counts: {} as Record<string, number>, pictures: false, steps: {} as Record<string, number>, /** Metres over a walker's eye, for a film. */ rise: 0 };
 /** What is being done, and how much of all that is fetched has come: the trees and grounds as they come, the rest file by file. */
 const what = new Text("Opening"), far = Object.assign(document.createElement("span"), { ariaHidden: "true" });
-let come = 0, lost = false;
+let come = 0, lost = false, lastBytes = 0, lastByteAt = performance.now();
+say.classList.add("loading");
 say.replaceChildren(what, far);
 const ALL = asked.megabytes;
 // (A dev server has the files uncut, and the code in pieces: what comes there is another number.)
-const sayFar = () => { if (!import.meta.env.DEV) far.textContent = `, ${Math.min(ALL, Math.round((come + arrived.bytes) / 1e6))} of ${ALL} MB`; };
+const sayFar = () => {
+  const bytes = come + arrived.bytes;
+  if (bytes > lastBytes) { lastBytes = bytes; lastByteAt = performance.now(); }
+  const fetching = arrived.active > 0 || /^Opening|^Fetching/i.test(what.data);
+  if (fetching) {
+    const pct = Math.min(0.95, Math.max(0.06, bytes / (ALL * 1e6)));
+    say.style.setProperty("--pct", pct.toFixed(3));
+    let suffix = import.meta.env.DEV ? "" : `, ${Math.min(ALL, Math.round(bytes / 1e6))} of ${ALL} MB`;
+    if (arrived.retries > 0) {
+      suffix += " — retrying…";
+      say.dataset.busy = "1";
+    } else if (arrived.active > 0 && performance.now() - lastByteAt >= 4000) {
+      suffix += " — waiting on server…";
+      say.dataset.busy = "1";
+    } else {
+      delete say.dataset.busy;
+    }
+    far.textContent = suffix;
+  } else {
+    far.textContent = "";
+    say.dataset.busy = "1";
+  }
+};
 const telling = (step: string) => { what.data = step; sayFar(); report.steps[step] ??= Math.round(performance.now()); };
 new PerformanceObserver((list) => { for (const e of list.getEntries() as PerformanceResourceTiming[]) if (!/\.(ctrees|grounds)(\?|$)/.test(e.name)) come += e.encodedBodySize; }).observe({ type: "resource", buffered: true });
 const sayOn = setInterval(sayFar, 250);
+clearLoading = () => { clearInterval(sayOn); say.classList.remove("loading"); delete say.dataset.busy; say.style.removeProperty("--pct"); };
 Object.assign(window, { __grove: report });
 
 const boot = await initWebGpuRenderer(canvas, { antialias: false, onDeviceLost: (why) => { console.warn(why); lost = true; shut("lost"); } });
@@ -258,7 +284,7 @@ const uncover = () => {
   else gone.remove();
   canvas.classList.add("there");
   // (Only now does a drag turn anything that can be seen.)
-  clearInterval(sayOn);
+  clearLoading();
   const touch = matchMedia("(pointer: coarse)").matches;
   say.textContent = `${touch ? "Drag to look, hold a second finger down to walk" : "Drag to look, W A S D to walk"}${take ? (touch ? ", tap a tree to take it home" : ", click a tree to take it home") : ""}`;
   for (const id of ["day", "fine", "where"]) document.getElementById(id)!.hidden = false;

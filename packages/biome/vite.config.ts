@@ -147,8 +147,8 @@ function siteFiles(): Plugin {
         const lay = (fileName: string, source: string | Buffer) => this.emitFile({ type: "asset", fileName, source });
         for (const name of readdirSync(shared)) lay(`share/${name}`, readFileSync(resolve(shared, name)));
         for (const name of ["favicon.ico", "apple-touch-icon.png"]) lay(name, readFileSync(page(`lab/assets/front/${name}`)));
-        // (An hour, not a year, though a file's name changes with what is in it: the header goes on a "not found" too, and one asked for while a new version is going up would stay missing for as long.)
-        lay("_headers", ["/assets/*", "  Cache-Control: public, max-age=3600", "/share/*", "  Cache-Control: public, max-age=86400", "/grove-starter.zip", "  Cache-Control: public, max-age=3600", "/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", ""].join("\n"));
+        // (A day, not a year, though each asset's name carries its hash: reduces cold edge misses while bounding any transient missing-file cache.)
+        lay("_headers", ["/assets/*", "  Cache-Control: public, max-age=86400", "/share/*", "  Cache-Control: public, max-age=86400", "/grove-starter.zip", "  Cache-Control: public, max-age=3600", "/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", ""].join("\n"));
         // (examples/grove, for whoever wants to begin from it.)
         lay("grove-starter.zip", starterZip());
         lay("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}sitemap.xml\n`);

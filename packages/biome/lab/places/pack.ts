@@ -8,35 +8,87 @@ declare const __MADE__: Readonly<Record<string, readonly string[]>>;
 /** Where a file lies, piece by piece, for a page beside index.html. */
 export const piecesOf = (path: string): string[] => (__MADE__[path] ?? [path]).map((p) => new URL(p, import.meta.env.DEV ? location.origin : document.baseURI).href);
 
-/** Bytes of such files that have come so far, all together: a page says how far it is while they still come. */
-export const arrived = { bytes: 0 };
+/** Timeout and retry bounds for baked pack downloads (`pieceOf`). */
+export interface PackTimeouts {
+  /** Max time (ms) waiting for response headers before aborting and retrying. */
+  responseMs: number;
+  /** Max time (ms) between response body chunks before aborting and retrying. */
+  stallMs: number;
+  /** Base delay (ms) before a retry attempt (multiplied by attempt index). */
+  retryMs: number;
+  /** Total fetch attempts per piece before failing. */
+  attempts: number;
+}
 
-/** One piece, or null where it is missing. What does not come, or breaks off, is asked for once more. */
-async function pieceOf(address: string): Promise<Uint8Array[] | null> {
-  for (const last of [false, true]) {
-    const got: Uint8Array[] = [];
-    try {
-      const answer = await fetch(address);
-      // (A dev server answers for a missing file with its own page.)
-      if (answer.status === 404 || (answer.ok && answer.headers.get("content-type")?.includes("html"))) return null;
-      if (answer.ok) {
-        const reader = answer.body!.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) return got;
-          got.push(value);
-          arrived.bytes += value.length;
+export const PACK_TIMEOUTS: PackTimeouts = { responseMs: 18_000, stallMs: 15_000, retryMs: 1200, attempts: 3 };
+
+/** Bytes of such files that have come so far, plus active/retry state for loading status UI. */
+export const arrived = { bytes: 0, active: 0, retries: 0, lastAt: 0 };
+
+/** One piece, or null where it is missing. Stalled or dropped connections abort and retry cleanly. */
+async function pieceOf(address: string, timeouts: PackTimeouts = PACK_TIMEOUTS): Promise<Uint8Array[] | null> {
+  arrived.active++;
+  arrived.lastAt = performance.now();
+  try {
+    for (let attempt = 0; attempt < timeouts.attempts; attempt++) {
+      const got: Uint8Array[] = [];
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const arm = (ms: number, why: string) => {
+        if (timer !== null) clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(new Error(why)), ms);
+      };
+      const disarm = () => {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+      };
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      try {
+        arm(timeouts.responseMs, "response timeout");
+        const answer = await fetch(address, { signal: controller.signal });
+        disarm();
+        // (A dev server answers for a missing file with its own page.)
+        if (answer.status === 404 || (answer.ok && answer.headers.get("content-type")?.includes("html"))) return null;
+        if (answer.ok) {
+          if (!answer.body) {
+            const buf = new Uint8Array(await answer.arrayBuffer());
+            arrived.bytes += buf.length;
+            arrived.lastAt = performance.now();
+            arrived.retries = 0;
+            return [buf];
+          }
+          reader = answer.body.getReader();
+          for (;;) {
+            arm(timeouts.stallMs, "stream stall timeout");
+            const { done, value } = await reader.read();
+            disarm();
+            if (done) return got;
+            got.push(value);
+            arrived.bytes += value.length;
+            arrived.lastAt = performance.now();
+            arrived.retries = 0;
+          }
         }
+      } catch {
+        for (const p of got) arrived.bytes -= p.length;
+        reader?.cancel().catch(() => {});
+      } finally {
+        disarm();
       }
-    } catch { for (const p of got) arrived.bytes -= p.length; }
-    if (!last) await new Promise((r) => setTimeout(r, 1200));
+      if (attempt + 1 < timeouts.attempts) {
+        arrived.retries++;
+        await new Promise((r) => setTimeout(r, timeouts.retryMs * (attempt + 1)));
+      }
+    }
+    return null;
+  } finally {
+    arrived.active = Math.max(0, arrived.active - 1);
+    if (arrived.active === 0) arrived.retries = 0;
   }
-  return null;
 }
 
 /** A file put together from its pieces, or null where one is missing. */
-export async function fetchMade(pieces: readonly string[]): Promise<Uint8Array<ArrayBuffer> | null> {
-  const got = await Promise.all(pieces.map(pieceOf));
+export async function fetchMade(pieces: readonly string[], timeouts: PackTimeouts = PACK_TIMEOUTS): Promise<Uint8Array<ArrayBuffer> | null> {
+  const got = await Promise.all(pieces.map((p) => pieceOf(p, timeouts)));
   if (got.some((g) => !g)) return null;
   const chunks = got.flatMap((g) => g!), file = new Uint8Array(chunks.reduce((n, p) => n + p.length, 0));
   let at = 0;
@@ -56,8 +108,8 @@ export class MissingFile extends Error {
 }
 
 /** Baked trees. `pieces`: where they lie, for a worker, which knows no page. */
-export async function openPack(path: string, pieces: readonly string[] = piecesOf(path)): Promise<CookedTreesPack> {
-  const file = await fetchMade(pieces);
+export async function openPack(path: string, pieces: readonly string[] = piecesOf(path), timeouts: PackTimeouts = PACK_TIMEOUTS): Promise<CookedTreesPack> {
+  const file = await fetchMade(pieces, timeouts);
   if (!file) throw new MissingFile(path);
   return unpackCookedTrees(await openCookedTrees(file));
 }
