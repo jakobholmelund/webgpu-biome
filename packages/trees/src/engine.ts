@@ -1447,6 +1447,72 @@ function buildTwigPrototypeBank(
   };
 }
 
+/**
+ * Module-level helper to build a clump far-leaves table so temporary `albData`, `nrmData`, and
+ * `clumpBank` typed arrays are never hoisted into a long-lived `ensureFarLeaves` closure context.
+ */
+function buildClumpFarLeafTable(
+  clumpBank: ReturnType<typeof buildTwigPrototypeBank>,
+  species: readonly TreeSpecies[],
+  usedSpecies: readonly number[],
+) {
+  const L = clumpBank.leafIds.length;
+  const S = PROC_TWIG_LEAF_TEX_SIZE;
+  const albData = new Uint8Array(S * S * 4 * L);
+  const nrmData = new Uint8Array(S * S * 4 * L);
+  for (let layer = 0; layer < L; layer++) {
+    const lid = clumpBank.leafIds[layer];
+    const repSp = clumpBank.leafIdRepSpecies[layer] ?? 0;
+    const synth = buildProceduralLeafSheet256(leafSet(lid), species[repSp]?.leafColor ?? "#4d6b2e");
+    albData.set(synth.albedo, layer * S * S * 4);
+    nrmData.set(synth.normal, layer * S * S * 4);
+  }
+  return buildLeafTable({
+    species,
+    usedSpecies,
+    twigVerts: clumpBank.protoVerts,
+    speciesBucket: clumpBank.speciesBucket,
+    leafLayerOfSpecies: clumpBank.leafLayerOfSpecies,
+    firstCorner: (si) => clumpBank.protoOffsets[si * 3],
+    cornersOf: (b) => clumpBank.bucketMaxVerts[b][0],
+    albedoData: albData,
+    normalData: nrmData,
+    texSize: S,
+    layers: L,
+    neutralColor: true,
+  });
+}
+
+/** Module-level GPU-only StorageBufferAttribute factory + disposer (retains zero CPU backing arrays). */
+function createGpuOnlyFloatAttr(
+  renderer: THREE.WebGPURenderer,
+  data: Float32Array,
+  itemSize: number,
+  label: string,
+): { attr: THREE.StorageBufferAttribute; dispose: () => void } {
+  const attr = new THREE.StorageBufferAttribute(new Float32Array(0), itemSize);
+  attr.name = label;
+  const backend = renderer.backend as unknown as {
+    device?: GPUDevice;
+    destroyAttribute?: (a: unknown) => void;
+    get?: (a: unknown) => { buffer?: GPUBuffer } | undefined;
+  } | undefined;
+  const dev = backend?.device ?? null;
+  if (dev && backend?.get) {
+    const byteLen = Math.max(16, Math.ceil(data.byteLength / 4) * 4);
+    const buf = dev.createBuffer({ label, size: byteLen, usage: 0x0080 | 0x0020 | 0x0004 | 0x0008 });
+    dev.queue.writeBuffer(buf, 0, data);
+    backend.get(attr)!.buffer = buf;
+  }
+  return {
+    attr,
+    dispose: () => {
+      attr.dispose();
+      if (backend?.get?.(attr)?.buffer) backend.destroyAttribute?.(attr);
+    },
+  };
+}
+
 /** A tree's Raile stump (its own, else the set's), or null where it has none: a shrub, or a tree with no trunk to meet. */
 function stumpOf(trees: TreesOptions["trees"], packed: Float32Array, i: number, sp: TreeSpecies | undefined, stump: TreesOptions["stump"]): number | null {
   const tree = trees instanceof Float32Array ? undefined : trees[i];
@@ -2019,6 +2085,8 @@ async function grownAndPut(
         palmDealt();
       })()
     : (palmDealt(), Promise.resolve());
+  const prepareFarClump = options.farMode === "leaves" && !resolveFoliageSetup(options).useCambiumTwigs;
+  const farMaxBones = prepareFarClump ? Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES))) : undefined;
   const growing: Promise<GrownVariant[]> = options.grow
     ? (async () => {
         growDealt();
@@ -2031,8 +2099,6 @@ async function grownAndPut(
         return out;
       })()
     : (async () => {
-        const prepareFarClump = options.farMode === "leaves" && !resolveFoliageSetup(options).useCambiumTwigs;
-        const farMaxBones = prepareFarClump ? Math.max(1, Math.min(DEFAULT_MAX_TREE_BONES, Math.round(options.maxBones ?? ENGINE_MAX_BONES))) : undefined;
         const jobs: Job[] = variants.map((v, i) => ({ kind: "grow", args: growArgs(options, v), lai: laiOf(species[v.species]), wood: { v: i, ownRoots: pre.globalOwnRoots, real: options.look === "real" }, ...(farMaxBones ? { farMaxBones } : {}), keep }));
         const cookedHits: (GrownVariant | null)[] = cookedByKey
           ? variants.map((v) => {
@@ -2085,11 +2151,13 @@ async function grownAndPut(
       })();
   const [made] = await Promise.all([growing, palming]);
   const wood = made.every((m) => m.wood) ? made.map((m) => m.wood!) : undefined;
-  const farTwigs = made.some((m) => m.wood?.farTwigs) ? made.map((m) => {
-    const f = m.wood?.farTwigs;
-    if (m.wood) m.wood.farTwigs = undefined;
-    return f;
-  }) : undefined;
+  const farTwigs = farMaxBones && made.some((m) => m.wood?.farTwigs && m.wood.farMaxBones === farMaxBones)
+    ? made.map((m) => {
+        const f = m.wood?.farMaxBones === farMaxBones ? m.wood.farTwigs : undefined;
+        if (m.wood) m.wood.farTwigs = undefined;
+        return f;
+      })
+    : undefined;
   // (Put together a step at a time, the page given its turn whenever a frame's worth has gone by.)
   const steps = buildSteps(options, pre, { grown: made.map((m) => m.grown), volumes: made.map((m) => m.volume), ...(wood ? { wood } : {}), ...(farTwigs ? { farTwigs } : {}) });
   for (;;) {
@@ -10477,7 +10545,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       texSize,
       layers,
     });
-  const ensureFarLeaves = (renderer: THREE.WebGPURenderer): FarLeavesController => {
+  const ensureFarLeaves = (renderer: THREE.WebGPURenderer, initDetail?: FarLeavesDetail | null): FarLeavesController => {
     if (farLeavesState) return farLeavesState;
     const variantSizes = plan.variants.map((v, i) => ({
       height: grown[i]?.size.height ?? v.size.height,
@@ -10535,6 +10603,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
         table,
         grade: farLeavesGrade,
         letGoOfMaterial: letGoOfNodes,
+        initialMode: initDetail?.mode,
+        initialMean: initDetail?.mean,
       });
       // Late-toggle upgrade: if scanned textures already loaded before `farMode = "leaves"` was turned on,
       // read back the uploaded 256x256 layers once asynchronously (retrying if texture hasn't uploaded yet).
@@ -10545,33 +10615,11 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
     // Non-Cambium / clump-based forest (e.g. painterly or shared-card real):
     // build LOD-0 prototypes + packed clump shoots (reusing worker pre-pack or quantized `skyQ`/`sigmaQ`
     // without rebuilding 3D directional canopy atlases) and release CPU arrays immediately after GPU upload.
+    // Module-level helpers ensure zero long-lived closures share a V8 context with temporary typed arrays.
     const clumpBank = buildTwigPrototypeBank(species, usedSpecies, looks, false, undefined, false, null, true);
     const clumpReal = packClumpFarTwigsAll(grown, plan.variants, boneRigs, volumes, clumpBank.speciesBucket, prepackedFarTwigs ?? undefined);
     prepackedFarTwigs = null;
-    const L = clumpBank.leafIds.length;
-    const S = PROC_TWIG_LEAF_TEX_SIZE;
-    const albData = new Uint8Array(S * S * 4 * L);
-    const nrmData = new Uint8Array(S * S * 4 * L);
-    clumpBank.leafIds.forEach((lid, layer) => {
-      const repSp = clumpBank.leafIdRepSpecies[layer] ?? 0;
-      const synth = buildProceduralLeafSheet256(leafSet(lid), species[repSp]?.leafColor ?? "#4d6b2e");
-      albData.set(synth.albedo, layer * S * S * 4);
-      nrmData.set(synth.normal, layer * S * S * 4);
-    });
-    const table = buildLeafTable({
-      species,
-      usedSpecies,
-      twigVerts: clumpBank.protoVerts,
-      speciesBucket: clumpBank.speciesBucket,
-      leafLayerOfSpecies: clumpBank.leafLayerOfSpecies,
-      firstCorner: (si) => clumpBank.protoOffsets[si * 3],
-      cornersOf: (b) => clumpBank.bucketMaxVerts[b][0],
-      albedoData: albData,
-      normalData: nrmData,
-      texSize: S,
-      layers: L,
-      neutralColor: true,
-    });
+    const table = buildClumpFarLeafTable(clumpBank, species, usedSpecies);
     // Calibrate per-variant leaf coverage conservatively against `grown.clumps` without expanding
     // twig reach outside the crown silhouette (avoiding overlapping-clump shrub bloat).
     const variantGrowBoost = new Float32Array(Math.max(1, V)).fill(1.0);
@@ -10596,24 +10644,7 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       }
       variantGrowBoost[v] = Math.min(1.85, Math.max(1.0, Math.sqrt(clumpArea / Math.max(twigArea, 1e-5))));
     }
-    const clumpTwigsAttr = new THREE.StorageBufferAttribute(new Float32Array(0), 4);
-    clumpTwigsAttr.name = "far-leaves-clump-twigs";
-    const flBackend = renderer.backend as unknown as {
-      device?: GPUDevice;
-      destroyAttribute?: (a: unknown) => void;
-      get?: (a: unknown) => { buffer?: GPUBuffer } | undefined;
-    };
-    const flDev = flBackend?.device ?? null;
-    if (flDev && flBackend.get) {
-      const byteLen = Math.max(16, Math.ceil(clumpReal.twigs.byteLength / 4) * 4);
-      const buf = flDev.createBuffer({ label: "far-leaves-clump-twigs", size: byteLen, usage: 0x0080 | 0x0020 | 0x0004 | 0x0008 });
-      flDev.queue.writeBuffer(buf, 0, clumpReal.twigs);
-      flBackend.get(clumpTwigsAttr)!.buffer = buf;
-    }
-    const disposeClumpTwigs = ((attr: THREE.StorageBufferAttribute, b: typeof flBackend) => () => {
-      attr.dispose();
-      if (b?.get?.(attr)?.buffer) b.destroyAttribute?.(attr);
-    })(clumpTwigsAttr, flBackend);
+    const { attr: clumpTwigsAttr, dispose: disposeClumpTwigs } = createGpuOnlyFloatAttr(renderer, clumpReal.twigs, 4, "far-leaves-clump-twigs");
     const clumpTwigsR = storage(clumpTwigsAttr, "vec4", clumpReal.twigs.length / 4).toReadOnly();
     farLeavesState = createFarLeaves({
       renderer,
@@ -10665,6 +10696,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       variantGrowBoost,
       letGoOfMaterial: letGoOfNodes,
       disposeOwned: disposeClumpTwigs,
+      initialMode: initDetail?.mode,
+      initialMean: initDetail?.mean,
     });
     return farLeavesState;
   };
@@ -11759,9 +11792,10 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
       if (impDirty && V > 0 && activeN > 0 && (effMode === "impostor" || effMode === "hybrid" || effMode === "splat" || (leavesActive && (flDetail?.impostorPx ?? 0) > 0))) bakeImpostors(renderer);
       lastSamples = renderer.samples ?? 0;
       uAlphaCut.value = shadowPassActive ? (shadowImpostorsActive ? 0.44 : 0.5) : lastSamples > 1 ? 0.02 : 0.5;
-      const flActive = leavesActive && flDetail ? ensureFarLeaves(renderer) : null;
+      const flActive = leavesActive && flDetail ? ensureFarLeaves(renderer, flDetail) : null;
+      const flReady = Boolean(flActive && flDetail && flActive.readyFor(flDetail));
       for (const { mesh, tier, wood } of meshes) {
-        const hideFarDabs = Boolean(flActive && flActive.ready && !activeCambiumTwigs && tier === 2 && !wood && !mesh.name.startsWith("trees-fronds-"));
+        const hideFarDabs = Boolean(flReady && !activeCambiumTwigs && tier === 2 && !wood && !mesh.name.startsWith("trees-fronds-"));
         mesh.visible = !hideFarDabs && activeN > 0 && (tier === 0 ? show.near : tier === 1 ? show.mid : show.far) && (wood ? show.wood : show.leaves) && (mesh !== closeMesh || !shadowPassActive);
       }
       impostorMesh.visible = (!shadowPassActive || allowShadowImp) && V > 0 && activeN > 0 && show.far && show.leaves && (effMode === "impostor" || effMode === "hybrid" || (leavesActive && (flDetail?.impostorPx ?? 0) > 0));
@@ -11803,7 +11837,8 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
 
       if (activeN > 0 && V > 0) {
         const splatOn = !shadowPassActive && show.far && show.leaves && effMode === "splat" && !!visState;
-        const key = `${occMode}:${splatOn ? 1 : 0}:${rootsOn ? 1 : 0}:${effWindIdx}:${twigsOn ? 1 : 0}:${flowersOn ? 1 : 0}:${shadowPassActive ? 1 : 0}:${skipWindStep ? 1 : 0}`;
+        const flBatch = Boolean(flReady && flActive?.canBatch && flDetail);
+        const key = `${occMode}:${splatOn ? 1 : 0}:${rootsOn ? 1 : 0}:${effWindIdx}:${twigsOn ? 1 : 0}:${flowersOn ? 1 : 0}:${shadowPassActive ? 1 : 0}:${skipWindStep ? 1 : 0}:${flBatch ? 1 : 0}`;
         let passes = passCache.get(key);
         if (!passes) {
           passes = [];
@@ -11825,26 +11860,37 @@ function* buildSteps(options: TreesOptions, pre: TreesPlan, made?: Made): Genera
           if (splatOn && visState) {
             passes.push(visState.clear, visState.prepare, visState.splatPatches, visState.splatMicro, visState.finish);
           }
+          if (flBatch && flActive) passes.push(flActive.placeCompute);
           passCache.set(key, passes);
         }
         keepShapesInReach();
-        renderer.compute(passes);
-        if (flActive && flDetail) {
+        const flParams = flActive && flDetail ? {
+          camera,
+          activeN,
+          width: Math.max(1, Math.round(size.x)),
+          height: Math.max(1, Math.round(size.y)),
+          pxPerM: uPxPerM.value,
+          reversedDepth: Boolean(renderer.reversedDepthBuffer),
+          detail: flDetail,
+          twigReach: detail.twigReach,
+          drawLeaves: show.leaves,
+        } : null;
+        let flBatched = false;
+        if (flActive && flParams) {
           maybeReadbackScannedLeaves(renderer);
           flActive.setVisible(true);
-          flActive.draw({
-            camera,
-            activeN,
-            width: Math.max(1, Math.round(size.x)),
-            height: Math.max(1, Math.round(size.y)),
-            pxPerM: uPxPerM.value,
-            reversedDepth: Boolean(renderer.reversedDepthBuffer),
-            detail: flDetail,
-            twigReach: detail.twigReach,
-            drawLeaves: show.leaves,
-          });
+          if (flBatch) flBatched = flActive.beginBatch(passes, flParams);
         } else if (farLeavesState) {
           farLeavesState.setVisible(false);
+        }
+        let batchOk = false;
+        try {
+          renderer.compute(passes);
+        } finally {
+          if (flBatched && flActive) batchOk = flActive.endBatch();
+        }
+        if (flActive && flParams && !batchOk) {
+          flActive.draw(flParams);
         }
       } else if (farLeavesState) {
         farLeavesState.setVisible(false);

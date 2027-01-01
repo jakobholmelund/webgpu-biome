@@ -736,3 +736,151 @@ test("farMode: 'leaves' reuses overlay mesh/material across resizes, ignores tin
 
   t.dispose();
 });
+
+test("farMode: 'leaves' keeps dabs visible during initial async compile and switches mean/mode seamlessly in single-pass batch", async () => {
+  type Deferred = { label: string; entry: string; resolve: (p: unknown) => void };
+  const pending: Deferred[] = [];
+  const dispatches: string[] = [];
+  let submits = 0;
+  const backendMap = new WeakMap<object, Record<string, unknown>>();
+  const getRec = (k: object) => {
+    let r = backendMap.get(k);
+    if (!r) { r = {}; backendMap.set(k, r); }
+    return r;
+  };
+  const fakeDev = {
+    features: new Set(["atomic-vec2u-min-max"]),
+    limits: { maxStorageBufferBindingSize: 134_217_728 },
+    pushErrorScope: () => {},
+    popErrorScope: async () => null,
+    createShaderModule: (d: { label?: string; code: string }) => {
+      // Single-entry modules (`far-leaves-prep`, `far-leaves-tile-compact`) must stay <= 8 storage buffers;
+      // multi-entry modules (`far-leaves-64`/`32`) are validated per-bind-group below.
+      if (d.label === "far-leaves-prep" || d.label === "far-leaves-tile-compact") {
+        const storageCount = (d.code.match(/var<storage\b/g) ?? []).length;
+        assert.ok(storageCount <= 8, `${d.label} uses ${storageCount} storage buffers (> 8)`);
+      }
+      return { label: d.label ?? "mod", code: d.code };
+    },
+    createComputePipelineAsync: (d: { compute: { module: { label: string }; entryPoint: string } }) =>
+      new Promise((resolve) => {
+        pending.push({
+          label: d.compute.module.label,
+          entry: d.compute.entryPoint,
+          resolve: () => resolve({ label: `${d.compute.module.label}:${d.compute.entryPoint}`, getBindGroupLayout: () => ({}) }),
+        });
+      }),
+    createBuffer: (d: { label?: string; size: number }) => ({ label: d.label ?? "buf", size: d.size, destroy: () => {} }),
+    createBindGroup: (d: { layout: unknown; entries: unknown[] }) => {
+      // Binding 0 is the uniform buffer; remaining entries are storage buffers (WebGPU limit <= 8).
+      assert.ok(d.entries.length - 1 <= 8, `bind group uses ${d.entries.length - 1} storage buffers (> 8)`);
+      return { layout: d.layout, entries: d.entries };
+    },
+    createCommandEncoder: () => ({
+      beginComputePass: () => ({
+        setPipeline: (p: { label?: string }) => dispatches.push(p?.label ?? "p"),
+        setBindGroup: () => {},
+        dispatchWorkgroups: () => {},
+        dispatchWorkgroupsIndirect: () => {},
+        end: () => {},
+      }),
+      copyBufferToBuffer: () => {},
+      finish: () => ({}),
+    }),
+    queue: {
+      writeBuffer: () => {},
+      submit: () => { submits++; },
+    },
+  };
+
+  const renderer = makeMockRenderer(true);
+  renderer.getDrawingBufferSize = (v: THREE.Vector2) => v.set(1280, 720);
+  renderer.render = (() => {}) as unknown as THREE.WebGPURenderer["render"];
+  (renderer as unknown as { backend: unknown }).backend = {
+    device: fakeDev,
+    get: getRec,
+    createStorageAttribute: (a: object) => { getRec(a).buffer = fakeDev.createBuffer({ label: "stor", size: 64 }); },
+    createIndirectStorageAttribute: (a: object) => { getRec(a).buffer = fakeDev.createBuffer({ label: "ind", size: 64 }); },
+    destroyAttribute: (a: object) => { backendMap.delete(a); },
+  };
+  (renderer as unknown as { getArrayBufferAsync: () => Promise<ArrayBuffer> }).getArrayBufferAsync = async () => new Uint32Array(12).buffer;
+  renderer.compute = ((nodes: unknown) => {
+    const list = Array.isArray(nodes) ? nodes : [nodes];
+    const rec = getRec(nodes as object);
+    rec.passEncoderGPU = {
+      setPipeline: (p: { label?: string }) => dispatches.push(p?.label ?? "p"),
+      setBindGroup: () => {},
+      dispatchWorkgroups: () => {},
+      dispatchWorkgroupsIndirect: () => {},
+    };
+    for (const n of list) {
+      const cn = n as { getUpdateBeforeType?: (f: { compute: unknown }) => string; getUpdateAfterType?: (f: { compute: unknown }) => string; updateBefore?: () => void; updateAfter?: () => void };
+      if (cn.getUpdateBeforeType?.({ compute: cn }) !== THREE.NodeUpdateType.NONE) cn.updateBefore?.();
+      if (cn.getUpdateAfterType?.({ compute: cn }) !== THREE.NodeUpdateType.NONE) cn.updateAfter?.();
+    }
+    delete rec.passEncoderGPU;
+  }) as unknown as THREE.WebGPURenderer["compute"];
+
+  const oak = ALL_SPECIES.find((s) => s.name === "Oak")!;
+  const t = createTrees({
+    trees: [{ x: 0, y: 0, z: -90, species: 0 }],
+    species: [oak],
+    look: "painterly",
+    growthModel: "classic",
+    farMode: "leaves",
+    scans: false,
+  });
+  const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 20000);
+  cam.position.set(0, 6, 10);
+  cam.lookAt(0, 4, -90);
+  cam.updateMatrixWorld();
+
+  // Frame 1: pipelines still compiling -> dabs MUST remain visible and screen stays 1x1.
+  t.update(renderer, cam, 1.0);
+  const dabs = t.object.children.find((c) => c.name === "trees-dabs-2");
+  assert.equal(dabs?.visible, true, "dabs stay visible while initial pipelines compile");
+  assert.equal((await t.farLeavesStats())?.width, 1, "stays 1x1 during initial async compile");
+
+  // Resolve initial pipelines (prep, tile-compact, 64bit mean=1).
+  while (pending.length) pending.shift()!.resolve(null);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Frame 2: single-pass batch executes all far-leaves passes with ZERO extra queue.submit calls.
+  dispatches.length = 0;
+  submits = 0;
+  t.update(renderer, cam, 1.1);
+  assert.equal(dabs?.visible, false, "dabs hide once far-leaves pipelines are ready");
+  assert.equal(submits, 0, "zero extra queue.submit() calls when batched into host compute pass");
+  assert.ok(dispatches.includes("far-leaves-prep:main"), "treePrep ran in-batch");
+  assert.ok(dispatches.includes("far-leaves-64:main"), "64bit raster ran in-batch");
+  assert.ok(dispatches.includes("far-leaves-64:light"), "64bit light ran in-batch");
+  assert.equal((await t.farLeavesStats())?.width, 1280);
+
+  // Switch mean 1 -> 2 while mean=2 compiles: MUST keep rendering live (not freeze stale frame).
+  t.detail.farLeaves.mean = 2;
+  dispatches.length = 0;
+  t.update(renderer, cam, 1.2);
+  assert.equal(dabs?.visible, false, "dabs stay hidden during seamless mean switch");
+  assert.ok(dispatches.includes("far-leaves-64:main"), "still renders live with mean=1 while mean=2 compiles");
+
+  // Switch mode 64bit -> 32bit while 32bit compiles: MUST keep rendering 64bit seamlessly (no vanishing trees).
+  t.detail.farLeaves.mode = "32bit";
+  dispatches.length = 0;
+  t.update(renderer, cam, 1.3);
+  assert.equal(dabs?.visible, false, "dabs stay hidden while 64bit continues rendering seamlessly");
+  assert.ok(dispatches.includes("far-leaves-64:main"), "continues rendering 64bit while 32bit compiles");
+  assert.equal((await t.farLeavesStats())?.mode, "64bit");
+
+  // Resolve 32bit pipelines -> swaps cleanly to 32bit on next frame.
+  while (pending.length) pending.shift()!.resolve(null);
+  await Promise.resolve();
+  await Promise.resolve();
+  dispatches.length = 0;
+  t.update(renderer, cam, 1.4);
+  assert.ok(dispatches.includes("far-leaves-32:mainDepth"), "swapped cleanly to 32bit depth pass");
+  assert.ok(dispatches.includes("far-leaves-32:mainWho"), "swapped cleanly to 32bit who pass");
+  assert.equal((await t.farLeavesStats())?.mode, "32bit");
+
+  t.dispose();
+});

@@ -44,6 +44,8 @@ export interface VariantWood {
   far: Pieces;
   /** Optional packed clump far-leaf twigs (`count * 20` floats) precomputed in workers when `farMode === "leaves"`. */
   farTwigs?: Float32Array;
+  /** `maxBones` used to pack `farTwigs` (guards cached results against mismatched bone budgets). */
+  farMaxBones?: number;
 }
 
 /** A variant grown, its box of light (light.ts), and its wood where asked for. */
@@ -176,6 +178,7 @@ export function growVariantWith(args: GrowArgs, lai: number, wood?: WoodFor, far
   if (farMaxBones && !grown.palm && grown.clumps.count > 0) {
     const rig = buildTreeBoneRig(grown, { maxBones: farMaxBones });
     built.farTwigs = packClumpFarTwigsVariant(grown, rig, volume, wood.v);
+    built.farMaxBones = farMaxBones;
   }
   return { grown, volume, wood: built };
 }
@@ -189,6 +192,7 @@ export function variantWoodOf(grown: GrownTree, wood: WoodFor, farLight?: ClumpF
   if (farLight && !grown.palm && grown.clumps.count > 0) {
     const rig = buildTreeBoneRig(grown, { maxBones: farLight.maxBones });
     out.farTwigs = packClumpFarTwigsVariant(grown, rig, farLight, wood.v);
+    out.farMaxBones = farLight.maxBones;
   }
   return out;
 }

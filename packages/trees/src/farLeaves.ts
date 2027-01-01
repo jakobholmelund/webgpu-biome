@@ -202,6 +202,21 @@ export interface FarLeavesContext<TTree extends FarLeavesTreeRows = FarLeavesTre
   disposeOwned?: () => void;
   /** Optional hook to release Three.js material node cache entries on dispose. */
   letGoOfMaterial?: (mat: THREE.Material) => void;
+  /** Optional initial mode/mean requested on first activation (avoids compiling unused default pipelines). */
+  initialMode?: FarLeavesDetail["mode"];
+  initialMean?: number;
+}
+
+export interface FarLeavesDrawParams {
+  camera: THREE.Camera;
+  activeN: number;
+  width: number;
+  height: number;
+  pxPerM: number;
+  reversedDepth: boolean;
+  detail: FarLeavesDetail;
+  twigReach: number;
+  drawLeaves: boolean;
 }
 
 export interface FarLeavesStats {
@@ -225,23 +240,19 @@ export interface FarLeavesController {
   readonly faults: string[];
   readonly resolvedMode: "64bit" | "32bit";
   readonly ready: boolean;
+  readonly canBatch: boolean;
   readonly width: number;
   readonly height: number;
   readonly placeCompute: THREE.ComputeNode;
+  readyFor(detail: FarLeavesDetail): boolean;
   setVisible(visible: boolean): void;
   setGrade(grade: FarLeavesGradeFn | null): void;
   rebuildTable(table: LeafTable): void;
-  draw(params: {
-    camera: THREE.Camera;
-    activeN: number;
-    width: number;
-    height: number;
-    pxPerM: number;
-    reversedDepth: boolean;
-    detail: FarLeavesDetail;
-    twigReach: number;
-    drawLeaves: boolean;
-  }): void;
+  /** Prepare frame state and arm single-pass batching inside the host's `renderer.compute(computeGroup)` call. */
+  beginBatch(computeGroup: unknown, params: FarLeavesDrawParams): boolean;
+  /** Disarm single-pass batching after `renderer.compute(computeGroup)`; returns true if all passes executed in-batch. */
+  endBatch(): boolean;
+  draw(params: FarLeavesDrawParams): void;
   stats(): Promise<FarLeavesStats>;
   dispose(): void;
 }
@@ -312,10 +323,25 @@ struct PrepU {
 @group(0) @binding(5) var<storage, read_write> jobsChunksW: array<u32>;
 @group(0) @binding(6) var<storage, read_write> state: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> placeArgs: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> lightDrawArgs: array<u32>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let id = gid.x;
+  if (id == 0u) {
+    lightDrawArgs[0] = 0u;
+    lightDrawArgs[1] = ${SUBTILES_PER_TILE}u;
+    lightDrawArgs[2] = 1u;
+    lightDrawArgs[3] = 0u;
+    lightDrawArgs[4] = 6u;
+    lightDrawArgs[5] = 0u;
+    lightDrawArgs[6] = 0u;
+    lightDrawArgs[7] = 0u;
+    lightDrawArgs[8] = 0u;
+    lightDrawArgs[9] = 0u;
+    lightDrawArgs[10] = 1u;
+    lightDrawArgs[11] = 1u;
+  }
   if (id >= uPrep.activeN || (uPrep.flags & 2u) == 0u) { return; }
 
   let f1 = treeFrameR[id * 3u + 1u];
@@ -1120,10 +1146,14 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const uFastPlace = uniform(1);
   const uEye = uniform(new THREE.Vector3());
   const uPlanes = uniformArray(Array.from({ length: 6 }, () => new THREE.Vector4()), "vec4");
-  const infoVecs = Array.from({ length: Math.max(1, speciesCount * 3) }, (_, k) => {
+  // Plain loop (never an arrow closure) so `ctx` is never hoisted into `createFarLeaves`'s V8 context
+  // and upload-once CPU arrays (`ctx.twigsArray`, `ctx.volBoxArray`, `ctx.table.data`) are GC'd immediately.
+  const infoCount = Math.max(1, speciesCount * 3);
+  const infoVecs: THREE.Vector4[] = new Array(infoCount);
+  for (let k = 0; k < infoCount; k++) {
     const row = ctx.table.info[k] ?? [0, 0, 0.3, 0];
-    return new THREE.Vector4(row[0], row[1], row[2], row[3]);
-  });
+    infoVecs[k] = new THREE.Vector4(row[0], row[1], row[2], row[3]);
+  }
   const uInfo = uniformArray(infoVecs, "vec4");
 
   // Local crown-volume sampler reading `volBox` from `jobsChunksR` (0 extra storage buffers!).
@@ -1382,7 +1412,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   const isPainterly = look !== "real";
   let curGrade: FarLeavesGradeFn | null = ctx.grade ?? null;
   let bindTreePrep: GPUBindGroup | null = null;
-  let bindTreePrepSrc: { trees: GPUBuffer; frame: GPUBuffer; species: GPUBuffer; jobs: GPUBuffer; state: GPUBuffer; dispatch: GPUBuffer } | null = null;
+  let bindTreePrepSrc: { trees: GPUBuffer; frame: GPUBuffer; species: GPUBuffer; jobs: GPUBuffer; state: GPUBuffer; dispatch: GPUBuffer; lightDraw: GPUBuffer } | null = null;
 
   const trackShaderModule = (code: string, label: string): GPUShaderModule => {
     const mod = dev!.createShaderModule({ label, code });
@@ -1705,7 +1735,7 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   };
 
   // Start with a minimal 1x1 screen state (real dimensions allocated once pipelines settle & render target is observed).
-  ensureScreen(1, 1, resolveMode("auto"), 1);
+  ensureScreen(1, 1, resolveMode(ctx.initialMode ?? "auto"), ctx.initialMean ?? 1);
 
   const frustum = new THREE.Frustum();
   const pv = new THREE.Matrix4();
@@ -1719,6 +1749,382 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
   let curTableSize = ctx.table.texSize;
   let curLeafCount = ctx.table.count;
 
+  // Single-pass batching hooks: record `clear` + `treePrep` before `placeCompute` and
+  // `raster` + `tileCompact` + `light` after `placeCompute` inside the host's existing
+  // `GPUComputePassEncoder` (collapsing 3 extra `queue.submit()` calls/frame to 0).
+  let batchGroupKey: unknown = null;
+  let batchSt: ScreenState | null = null;
+  let batchActiveN = 0;
+  let batchDidBefore = false;
+  let batchDidAfter = false;
+
+  const recordBeforePlace = (pass: GPUComputePassEncoder, st: ScreenState, activeN: number) => {
+    if (st.hasDirtyTiles) {
+      pass.setPipeline(st.pipes.pipeClear!);
+      pass.setBindGroup(0, st.bindClear!);
+      pass.dispatchWorkgroupsIndirect(gpuBuf(lightDrawArgsAttr), 36);
+    }
+    pass.setPipeline(treePrepPipe!);
+    pass.setBindGroup(0, bindTreePrep!);
+    pass.dispatchWorkgroups(Math.ceil(activeN / 64));
+  };
+
+  const recordAfterPlace = (pass: GPUComputePassEncoder, st: ScreenState) => {
+    const stateGpu = gpuBuf(stateAttr);
+    const lightDrawArgsGpu = gpuBuf(lightDrawArgsAttr);
+    if (st.mode === "64bit") {
+      pass.setPipeline(st.pipes.pipe64!);
+      pass.setBindGroup(0, st.bind64!);
+      pass.dispatchWorkgroupsIndirect(stateGpu, 32);
+    } else {
+      pass.setPipeline(st.pipes.pipe32d!);
+      pass.setBindGroup(0, st.bind32d!);
+      pass.dispatchWorkgroupsIndirect(stateGpu, 32);
+      pass.setPipeline(st.pipes.pipe32w!);
+      pass.setBindGroup(0, st.bind32w!);
+      pass.dispatchWorkgroupsIndirect(stateGpu, 32);
+    }
+    pass.setPipeline(tileCompactPipe!);
+    pass.setBindGroup(0, st.bindTileCompact!);
+    pass.dispatchWorkgroups(Math.ceil(st.numTileVec4 / 128));
+    pass.setPipeline(st.pipes.pipeLight!);
+    pass.setBindGroup(0, st.bindLight!);
+    pass.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 0);
+    st.hasDirtyTiles = true;
+  };
+
+  const placeNode = placeCompute as unknown as {
+    updateBeforeType: THREE.NodeUpdateType;
+    updateAfterType: THREE.NodeUpdateType;
+    getUpdateBeforeType: () => THREE.NodeUpdateType;
+    getUpdateAfterType: () => THREE.NodeUpdateType;
+    updateBefore: () => void;
+    updateAfter: () => void;
+  };
+  placeNode.updateBeforeType = THREE.NodeUpdateType.OBJECT;
+  placeNode.updateAfterType = THREE.NodeUpdateType.OBJECT;
+  // Override `ComputeNode.prototype.getUpdateBeforeType` which otherwise suppresses `updateBefore` when `frame.compute === this`.
+  placeNode.getUpdateBeforeType = () => THREE.NodeUpdateType.OBJECT;
+  placeNode.getUpdateAfterType = () => THREE.NodeUpdateType.OBJECT;
+  placeNode.updateBefore = () => {
+    if (!batchSt || !dev) return;
+    const groupGPU = backend.get?.(batchGroupKey) as { passEncoderGPU?: GPUComputePassEncoder; currentPipeline?: unknown } | undefined;
+    const pass = groupGPU?.passEncoderGPU;
+    if (!pass) return;
+    batchDidBefore = true;
+    recordBeforePlace(pass, batchSt, batchActiveN);
+    groupGPU.currentPipeline = null;
+  };
+  placeNode.updateAfter = () => {
+    if (!batchSt || !batchDidBefore || !dev) return;
+    const groupGPU = backend.get?.(batchGroupKey) as { passEncoderGPU?: GPUComputePassEncoder; currentPipeline?: unknown } | undefined;
+    const pass = groupGPU?.passEncoderGPU;
+    if (!pass) return;
+    batchDidAfter = true;
+    recordAfterPlace(pass, batchSt);
+    groupGPU.currentPipeline = null;
+  };
+
+  const prepareFrame = ({ camera, activeN, width, height, pxPerM, reversedDepth, detail, twigReach, drawLeaves }: FarLeavesDrawParams): { st: ScreenState; mock: boolean } | null => {
+    if (disposed) return null;
+    lastMainCamera = camera;
+    if (width !== lastPassedW || height !== lastPassedH) {
+      lastPassedW = width;
+      lastPassedH = height;
+      observedRenderW = 0;
+      observedRenderH = 0;
+    }
+    const reqMode = resolveMode(detail.mode);
+    const reqMean = Math.max(1, Math.min(4, Math.round(detail.mean)));
+    const reqPipes = getModePipes(reqMode, reqMean);
+    // While async compute pipelines are still compiling:
+    // - on initial startup (no ready screen yet), keep the minimal 1×1 target so dabs remain visible and
+    //   no wasted full-res buffer is allocated before `onBeforeRender` observes the real render target;
+    // - on runtime `mode`/`mean` switches, keep rendering seamlessly with the already-ready previous
+    //   pipelines until the newly requested pipelines settle (zero frozen stale frame or vanishing trees).
+    if (dev && (!treePrepPipe || !tileCompactPipe)) {
+      if (!screen || screen.mode !== reqMode || screen.mean !== reqMean) ensureScreen(1, 1, reqMode, reqMean);
+      return null;
+    }
+    let activeMode = reqMode;
+    let activeMean = reqMean;
+    if (dev && !reqPipes.ready) {
+      if (screen && screen.pipes.ready) {
+        activeMode = screen.mode;
+        activeMean = screen.mean;
+      } else {
+        if (!screen || screen.mode !== reqMode || screen.mean !== reqMean) ensureScreen(1, 1, reqMode, reqMean);
+        return null;
+      }
+    }
+
+    const targetW = observedRenderW > 0 ? observedRenderW : width;
+    const targetH = observedRenderH > 0 ? observedRenderH : height;
+    const st = ensureScreen(targetW, targetH, activeMode, activeMean);
+    uBufSize.value.set(st.w, st.h);
+    uReversed.value = reversedDepth ? 1 : 0;
+
+    uEye.value.setFromMatrixPosition(camera.matrixWorld);
+    pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    rotProj.copy(camera.matrixWorldInverse).setPosition(0, 0, 0);
+    rotProj.premultiply(camera.projectionMatrix);
+    uInvRotProj.value.copy(rotProj).invert();
+    frustum.setFromProjectionMatrix(pv, THREE.WebGPUCoordinateSystem, reversedDepth);
+    for (let i = 0; i < 6; i++) {
+      const p = frustum.planes[i];
+      (uPlanes.array[i] as THREE.Vector4).set(p.normal.x, p.normal.y, p.normal.z, p.constant);
+    }
+    uLeast.value = Math.max(1, detail.least);
+    uFastPlace.value = detail.fastPlace ? 1 : 0;
+
+    if (!dev) return { st, mock: true };
+
+    const pipes = st.pipes;
+    const clearBuf = st.mode === "32bit" ? gpuBuf(st.visDepthAttr!) : gpuBuf(st.visAttr!);
+    const stateGpu = gpuBuf(stateAttr);
+    const lightDrawArgsGpu = gpuBuf(lightDrawArgsAttr);
+    const activeTilesGpu = gpuBuf(st.activeTilesAttr);
+    if (!st.bindClear) {
+      st.bindClear = dev.createBindGroup({
+        layout: pipes.pipeClear!.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+          { binding: st.mode === "32bit" ? 9 : 7, resource: { buffer: activeTilesGpu } },
+          { binding: st.mode === "32bit" ? 11 : 5, resource: { buffer: clearBuf } },
+        ],
+      });
+    }
+    if (activeN <= 0 || !drawLeaves) {
+      dev.queue.writeBuffer(stateGpu, 0, zeroState);
+      if (st.hasDirtyTiles) {
+        const enc = dev.createCommandEncoder({ label: "far-leaves-clear-empty" });
+        const pClr = enc.beginComputePass({ label: "leaves clear" });
+        pClr.setPipeline(pipes.pipeClear!);
+        pClr.setBindGroup(0, st.bindClear);
+        pClr.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 36);
+        pClr.end();
+        enc.copyBufferToBuffer(zeroLightDrawArgsB!, 0, lightDrawArgsGpu, 0, zeroLightDrawArgs.byteLength);
+        dev.queue.submit([enc.finish()]);
+        st.hasDirtyTiles = false;
+      } else {
+        dev.queue.writeBuffer(lightDrawArgsGpu, 0, zeroLightDrawArgs);
+      }
+      return null;
+    }
+
+    // Upload `uPrep` uniform buffer (64 bytes).
+    const reachClamped = Math.min(1, Math.max(0.05, twigReach));
+    const invReachM1 = 1 / reachClamped - 1;
+    const stretched = (d: number) => d + Math.max(d - 12, 0) * invReachM1;
+    prepU32[0] = activeN;
+    prepU32[1] = maxJobs;
+    prepU32[2] = maxChunks;
+    prepU32[3] = (isCambium ? 1 : 0) | (drawLeaves ? 2 : 0) | (detail.impostorPx <= 0 ? 4 : 0);
+    prepF32[4] = isCambium ? stretched(detail.band[0]) : detail.band[0];
+    prepF32[5] = isCambium ? stretched(detail.band[1]) : detail.band[1];
+    prepF32[6] = detail.to;
+    prepF32[7] = pxPerM;
+    prepF32[8] = detail.leafPx;
+    prepF32[9] = detail.leafFrom;
+    prepF32[10] = detail.leafMost;
+    prepF32[11] = detail.least;
+    prepU32[12] = chunksOff;
+    prepU32[13] = speciesRows;
+    prepU32[14] = treeRows;
+    prepF32[15] = invReachM1;
+
+    // Pack raster/shading uniform block `G` (256 bytes at offset 256) and upload both in one call.
+    rasterF32.set(rotProj.elements, 0);
+    const setV3 = (o: number, v: THREE.Vector3, w: number) => {
+      rasterF32[o] = v.x; rasterF32[o + 1] = v.y; rasterF32[o + 2] = v.z; rasterF32[o + 3] = w;
+    };
+    setV3(16, uEye.value, 0);
+    setV3(20, uSun.value, 0);
+    setV3(24, uSunTint.value, 0);
+    setV3(28, uShadeTint.value, 0);
+    rasterF32[32] = uWeather.value.x;
+    rasterF32[33] = uWeather.value.y;
+    rasterF32[34] = uStyle2.value.y;
+    rasterF32[35] = lookModeCode;
+    rasterU32[36] = st.w;
+    rasterU32[37] = st.h;
+    rasterU32[38] = 0; // own = true (solid covariance-fitted leaf pieces)
+    rasterU32[39] = reversedDepth ? 1 : 0;
+    rasterF32[40] = Math.min(1.3, Math.max(0.05, uWind.value.z / 9));
+    rasterF32[41] = uTime.value;
+    rasterF32[42] = 0;
+    rasterF32[43] = 0;
+    // Painterly / stylized style uniforms
+    rasterF32[44] = uStyle.value.x;  // steps
+    rasterF32[45] = uStyle.value.y;  // bands
+    rasterF32[46] = uStyle.value.z;  // round
+    rasterF32[47] = uStyle.value.w;  // jitter
+    rasterF32[48] = uStyle2.value.z; // wrap
+    rasterF32[49] = uStyle3.value.y; // fullLight
+    rasterF32[50] = uStyle4.value.x; // lobe
+    rasterF32[51] = uStyle4.value.z; // warm
+    rasterF32[52] = uStyle4.value.w; // cool
+    rasterF32[53] = uStyle5.value.x; // chroma
+    rasterF32[54] = uStyle5.value.y; // rim
+    rasterF32[55] = uStyle5.value.w; // bright
+    rasterF32[56] = uThrough.value.x; // throughPower
+    rasterF32[57] = uThrough.value.y; // throughWarp
+    rasterF32[58] = uThrough.value.z; // throughVary
+    rasterF32[59] = uStyle2.value.w;  // strokes
+    dev.queue.writeBuffer(uniformBuf!, 0, uniformBytes);
+
+    const jobsGpu = gpuBuf(jobsChunksAttr);
+    const outGpu = gpuBuf(outAttr);
+    const placeDispatchGpu = gpuBuf(placeDispatchAttr);
+    const treesGpu = gpuBuf(treesAttr);
+    const frameGpu = gpuBuf(treeFrameAttr);
+    const speciesGpu = gpuBuf(speciesAttr);
+
+    // Lazily create static bind groups and recreate if Three.js reallocated any underlying GPUBuffer.
+    if (
+      !bindTreePrep ||
+      !bindTreePrepSrc ||
+      bindTreePrepSrc.trees !== treesGpu ||
+      bindTreePrepSrc.frame !== frameGpu ||
+      bindTreePrepSrc.species !== speciesGpu ||
+      bindTreePrepSrc.jobs !== jobsGpu ||
+      bindTreePrepSrc.state !== stateGpu ||
+      bindTreePrepSrc.dispatch !== placeDispatchGpu ||
+      bindTreePrepSrc.lightDraw !== lightDrawArgsGpu
+    ) {
+      bindTreePrepSrc = { trees: treesGpu, frame: frameGpu, species: speciesGpu, jobs: jobsGpu, state: stateGpu, dispatch: placeDispatchGpu, lightDraw: lightDrawArgsGpu };
+      bindTreePrep = dev.createBindGroup({
+        layout: treePrepPipe!.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuf!, offset: 0, size: PREP_UNIFORM_BYTES } },
+          { binding: 1, resource: { buffer: treesGpu } },
+          { binding: 2, resource: { buffer: frameGpu } },
+          { binding: 3, resource: { buffer: speciesGpu } },
+          { binding: 4, resource: { buffer: varMetaB! } },
+          { binding: 5, resource: { buffer: jobsGpu } },
+          { binding: 6, resource: { buffer: stateGpu } },
+          { binding: 7, resource: { buffer: placeDispatchGpu } },
+          { binding: 8, resource: { buffer: lightDrawArgsGpu } },
+        ],
+      });
+    }
+    if (!st.bindTileCompact) {
+      st.bindTileCompact = dev.createBindGroup({
+        layout: tileCompactPipe!.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+          { binding: 1, resource: { buffer: st.tileHitB! } },
+          { binding: 2, resource: { buffer: activeTilesGpu } },
+          { binding: 3, resource: { buffer: stateGpu } },
+          { binding: 4, resource: { buffer: lightDrawArgsGpu } },
+        ],
+      });
+    }
+    if (st.mode === "64bit") {
+      const visGpu = gpuBuf(st.visAttr!);
+      if (!st.bind64) {
+        st.bind64 = dev.createBindGroup({
+          layout: pipes.pipe64!.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+            { binding: 1, resource: { buffer: outGpu } },
+            { binding: 2, resource: { buffer: leafB! } },
+            { binding: 3, resource: { buffer: visGpu } },
+            { binding: 4, resource: { buffer: stateGpu } },
+            { binding: 8, resource: { buffer: st.tileHitB! } },
+          ],
+        });
+      }
+      if (!st.bindLight) {
+        st.bindLight = dev.createBindGroup({
+          layout: pipes.pipeLight!.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+            { binding: 1, resource: { buffer: outGpu } },
+            { binding: 2, resource: { buffer: leafB! } },
+            { binding: 4, resource: { buffer: stateGpu } },
+            { binding: 5, resource: { buffer: visGpu } },
+            { binding: 7, resource: { buffer: activeTilesGpu } },
+          ],
+        });
+      }
+    } else {
+      const depthGpu = gpuBuf(st.visDepthAttr!);
+      const whoGpu = gpuBuf(st.visWhoAttr!);
+      if (!st.bind32d) {
+        st.bind32d = dev.createBindGroup({
+          layout: pipes.pipe32d!.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+            { binding: 1, resource: { buffer: outGpu } },
+            { binding: 2, resource: { buffer: leafB! } },
+            { binding: 3, resource: { buffer: depthGpu } },
+            { binding: 4, resource: { buffer: stateGpu } },
+            { binding: 10, resource: { buffer: st.tileHitB! } },
+          ],
+        });
+      }
+      if (!st.bind32w) {
+        st.bind32w = dev.createBindGroup({
+          layout: pipes.pipe32w!.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+            { binding: 1, resource: { buffer: outGpu } },
+            { binding: 2, resource: { buffer: leafB! } },
+            { binding: 4, resource: { buffer: stateGpu } },
+            { binding: 5, resource: { buffer: whoGpu } },
+            { binding: 7, resource: { buffer: depthGpu } },
+          ],
+        });
+      }
+      if (!st.bindLight) {
+        st.bindLight = dev.createBindGroup({
+          layout: pipes.pipeLight!.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
+            { binding: 1, resource: { buffer: outGpu } },
+            { binding: 2, resource: { buffer: leafB! } },
+            { binding: 4, resource: { buffer: stateGpu } },
+            { binding: 5, resource: { buffer: whoGpu } },
+            { binding: 7, resource: { buffer: depthGpu } },
+            { binding: 9, resource: { buffer: activeTilesGpu } },
+          ],
+        });
+      }
+    }
+
+    // Reset state counters + place indirect args (`lightDrawArgs` is reset in-pass by `treePrep` gid 0).
+    dev.queue.writeBuffer(stateGpu, 0, zeroState);
+    dev.queue.writeBuffer(placeDispatchGpu, 0, zeroDispatch);
+    return { st, mock: false };
+  };
+
+  const runStandaloneFallback = (st: ScreenState, activeN: number) => {
+    if (!dev) return;
+    const prof = (globalThis as { __T?: { tag?: string } }).__T;
+    const prevTag = prof?.tag;
+    try {
+      if (prof) prof.tag = "leaves-prep";
+      const enc0 = dev.createCommandEncoder({ label: "leaves prep" });
+      const pPrep = enc0.beginComputePass({ label: "leaves treePrep" });
+      recordBeforePlace(pPrep, st, activeN);
+      pPrep.end();
+      dev.queue.submit([enc0.finish()]);
+
+      if (prof) prof.tag = "leaves-place";
+      renderer.compute(placeCompute);
+
+      if (prof) prof.tag = "leaves-raster";
+      const enc1 = dev.createCommandEncoder({ label: "leaves" });
+      const c = enc1.beginComputePass({ label: st.mode === "64bit" ? "leaves write" : "leaves write32" });
+      recordAfterPlace(c, st);
+      c.end();
+      dev.queue.submit([enc1.finish()]);
+    } finally {
+      if (prof) prof.tag = prevTag;
+    }
+  };
+
   return {
     get mesh() {
       return screen!.mesh;
@@ -1729,6 +2135,17 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     },
     get ready() {
       return !dev || Boolean(treePrepPipe && tileCompactPipe && screen?.pipes.ready);
+    },
+    get canBatch() {
+      return Boolean(dev);
+    },
+    readyFor(detail: FarLeavesDetail) {
+      if (!dev) return true;
+      if (!treePrepPipe || !tileCompactPipe) return false;
+      const reqMode = resolveMode(detail.mode);
+      const reqMean = Math.max(1, Math.min(4, Math.round(detail.mean)));
+      const reqPipes = getModePipes(reqMode, reqMean);
+      return Boolean(reqPipes.ready || screen?.pipes.ready);
     },
     get width() {
       return screen!.w;
@@ -1778,329 +2195,71 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
         dev.queue.writeBuffer(leafB, 0, nextTable.data);
       }
     },
-    draw({ camera, activeN, width, height, pxPerM, reversedDepth, detail, twigReach, drawLeaves }) {
-      if (disposed) return;
-      lastMainCamera = camera;
-      if (width !== lastPassedW || height !== lastPassedH) {
-        lastPassedW = width;
-        lastPassedH = height;
-        observedRenderW = 0;
-        observedRenderH = 0;
+    beginBatch(computeGroup: unknown, params: FarLeavesDrawParams): boolean {
+      if (!dev) return false;
+      const prep = prepareFrame(params);
+      if (!prep || prep.mock) return false;
+      batchGroupKey = computeGroup;
+      batchSt = prep.st;
+      batchActiveN = params.activeN;
+      batchDidBefore = false;
+      batchDidAfter = false;
+      return true;
+    },
+    endBatch(): boolean {
+      const ok = batchDidBefore && batchDidAfter;
+      const st = batchSt;
+      const didBefore = batchDidBefore;
+      batchGroupKey = null;
+      batchSt = null;
+      batchDidBefore = false;
+      batchDidAfter = false;
+      if (didBefore && !ok && st && dev) {
+        // Rare fallback if `updateBefore` ran but `updateAfter` did not.
+        const enc1 = dev.createCommandEncoder({ label: "leaves" });
+        const c = enc1.beginComputePass({ label: st.mode === "64bit" ? "leaves write" : "leaves write32" });
+        recordAfterPlace(c, st);
+        c.end();
+        dev.queue.submit([enc1.finish()]);
+        return true;
       }
-      const mode = resolveMode(detail.mode);
-      const clampedMean = Math.max(1, Math.min(4, Math.round(detail.mean)));
-      const modePipes = getModePipes(mode, clampedMean);
-      // While async compute pipelines are still compiling, keep the minimal 1×1 screen target
-      // (avoiding a wasted full-res allocation before `onBeforeRender` observes the real render target).
-      if (dev && (!treePrepPipe || !tileCompactPipe || !modePipes.ready)) {
-        if (!screen || screen.mode !== mode) ensureScreen(1, 1, mode, clampedMean);
-        return;
-      }
-
-      const targetW = observedRenderW > 0 ? observedRenderW : width;
-      const targetH = observedRenderH > 0 ? observedRenderH : height;
-      const st = ensureScreen(targetW, targetH, mode, clampedMean);
-      uBufSize.value.set(st.w, st.h);
-      uReversed.value = reversedDepth ? 1 : 0;
-
-      uEye.value.setFromMatrixPosition(camera.matrixWorld);
-      pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      rotProj.copy(camera.matrixWorldInverse).setPosition(0, 0, 0);
-      rotProj.premultiply(camera.projectionMatrix);
-      uInvRotProj.value.copy(rotProj).invert();
-      frustum.setFromProjectionMatrix(pv, THREE.WebGPUCoordinateSystem, reversedDepth);
-      for (let i = 0; i < 6; i++) {
-        const p = frustum.planes[i];
-        (uPlanes.array[i] as THREE.Vector4).set(p.normal.x, p.normal.y, p.normal.z, p.constant);
-      }
-      uLeast.value = Math.max(1, detail.least);
-      uFastPlace.value = detail.fastPlace ? 1 : 0;
-
-      if (!dev) {
+      return ok;
+    },
+    draw(params: FarLeavesDrawParams) {
+      const prep = prepareFrame(params);
+      if (!prep) return;
+      if (prep.mock) {
         // Mock-renderer path (unit tests): execute TSL `place` so tests can inspect compiled WGSL.
         renderer.compute(placeCompute);
         return;
       }
-
-      const pipes = st.pipes;
-      const clearBuf = st.mode === "32bit" ? gpuBuf(st.visDepthAttr!) : gpuBuf(st.visAttr!);
-      const stateGpu = gpuBuf(stateAttr);
-      const lightDrawArgsGpu = gpuBuf(lightDrawArgsAttr);
-      const activeTilesGpu = gpuBuf(st.activeTilesAttr);
-      if (!st.bindClear) {
-        st.bindClear = dev.createBindGroup({
-          layout: pipes.pipeClear!.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
-            { binding: st.mode === "32bit" ? 9 : 7, resource: { buffer: activeTilesGpu } },
-            { binding: st.mode === "32bit" ? 11 : 5, resource: { buffer: clearBuf } },
-          ],
-        });
-      }
-      if (activeN <= 0 || !drawLeaves) {
-        dev.queue.writeBuffer(stateGpu, 0, zeroState);
-        if (st.hasDirtyTiles) {
-          const enc = dev.createCommandEncoder({ label: "far-leaves-clear-empty" });
-          const pClr = enc.beginComputePass({ label: "leaves clear" });
-          pClr.setPipeline(pipes.pipeClear!);
-          pClr.setBindGroup(0, st.bindClear);
-          pClr.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 36);
-          pClr.end();
-          enc.copyBufferToBuffer(zeroLightDrawArgsB!, 0, lightDrawArgsGpu, 0, zeroLightDrawArgs.byteLength);
-          dev.queue.submit([enc.finish()]);
-          st.hasDirtyTiles = false;
-        } else {
-          dev.queue.writeBuffer(lightDrawArgsGpu, 0, zeroLightDrawArgs);
-        }
-        return;
-      }
-
-      // Upload `uPrep` uniform buffer (64 bytes).
-      const reachClamped = Math.min(1, Math.max(0.05, twigReach));
-      const invReachM1 = 1 / reachClamped - 1;
-      const stretched = (d: number) => d + Math.max(d - 12, 0) * invReachM1;
-      prepU32[0] = activeN;
-      prepU32[1] = maxJobs;
-      prepU32[2] = maxChunks;
-      prepU32[3] = (isCambium ? 1 : 0) | (drawLeaves ? 2 : 0) | (detail.impostorPx <= 0 ? 4 : 0);
-      prepF32[4] = isCambium ? stretched(detail.band[0]) : detail.band[0];
-      prepF32[5] = isCambium ? stretched(detail.band[1]) : detail.band[1];
-      prepF32[6] = detail.to;
-      prepF32[7] = pxPerM;
-      prepF32[8] = detail.leafPx;
-      prepF32[9] = detail.leafFrom;
-      prepF32[10] = detail.leafMost;
-      prepF32[11] = detail.least;
-      prepU32[12] = chunksOff;
-      prepU32[13] = speciesRows;
-      prepU32[14] = treeRows;
-      prepF32[15] = invReachM1;
-
-      // Pack raster/shading uniform block `G` (256 bytes at offset 256) and upload both in one call.
-      rasterF32.set(rotProj.elements, 0);
-      const setV3 = (o: number, v: THREE.Vector3, w: number) => {
-        rasterF32[o] = v.x; rasterF32[o + 1] = v.y; rasterF32[o + 2] = v.z; rasterF32[o + 3] = w;
-      };
-      setV3(16, uEye.value, 0);
-      setV3(20, uSun.value, 0);
-      setV3(24, uSunTint.value, 0);
-      setV3(28, uShadeTint.value, 0);
-      rasterF32[32] = uWeather.value.x;
-      rasterF32[33] = uWeather.value.y;
-      rasterF32[34] = uStyle2.value.y;
-      rasterF32[35] = lookModeCode;
-      rasterU32[36] = st.w;
-      rasterU32[37] = st.h;
-      rasterU32[38] = 0; // own = true (solid covariance-fitted leaf pieces)
-      rasterU32[39] = reversedDepth ? 1 : 0;
-      rasterF32[40] = Math.min(1.3, Math.max(0.05, uWind.value.z / 9));
-      rasterF32[41] = uTime.value;
-      rasterF32[42] = 0;
-      rasterF32[43] = 0;
-      // Painterly / stylized style uniforms
-      rasterF32[44] = uStyle.value.x;  // steps
-      rasterF32[45] = uStyle.value.y;  // bands
-      rasterF32[46] = uStyle.value.z;  // round
-      rasterF32[47] = uStyle.value.w;  // jitter
-      rasterF32[48] = uStyle2.value.z; // wrap
-      rasterF32[49] = uStyle3.value.y; // fullLight
-      rasterF32[50] = uStyle4.value.x; // lobe
-      rasterF32[51] = uStyle4.value.z; // warm
-      rasterF32[52] = uStyle4.value.w; // cool
-      rasterF32[53] = uStyle5.value.x; // chroma
-      rasterF32[54] = uStyle5.value.y; // rim
-      rasterF32[55] = uStyle5.value.w; // bright
-      rasterF32[56] = uThrough.value.x; // throughPower
-      rasterF32[57] = uThrough.value.y; // throughWarp
-      rasterF32[58] = uThrough.value.z; // throughVary
-      rasterF32[59] = uStyle2.value.w;  // strokes
-      dev.queue.writeBuffer(uniformBuf!, 0, uniformBytes);
-
-      const jobsGpu = gpuBuf(jobsChunksAttr);
-      const outGpu = gpuBuf(outAttr);
-      const placeDispatchGpu = gpuBuf(placeDispatchAttr);
-      const treesGpu = gpuBuf(treesAttr);
-      const frameGpu = gpuBuf(treeFrameAttr);
-      const speciesGpu = gpuBuf(speciesAttr);
-
-      // Lazily create static bind groups and recreate if Three.js reallocated any underlying GPUBuffer.
-      if (
-        !bindTreePrep ||
-        !bindTreePrepSrc ||
-        bindTreePrepSrc.trees !== treesGpu ||
-        bindTreePrepSrc.frame !== frameGpu ||
-        bindTreePrepSrc.species !== speciesGpu ||
-        bindTreePrepSrc.jobs !== jobsGpu ||
-        bindTreePrepSrc.state !== stateGpu ||
-        bindTreePrepSrc.dispatch !== placeDispatchGpu
-      ) {
-        bindTreePrepSrc = { trees: treesGpu, frame: frameGpu, species: speciesGpu, jobs: jobsGpu, state: stateGpu, dispatch: placeDispatchGpu };
-        bindTreePrep = dev.createBindGroup({
-          layout: treePrepPipe!.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: uniformBuf!, offset: 0, size: PREP_UNIFORM_BYTES } },
-            { binding: 1, resource: { buffer: treesGpu } },
-            { binding: 2, resource: { buffer: frameGpu } },
-            { binding: 3, resource: { buffer: speciesGpu } },
-            { binding: 4, resource: { buffer: varMetaB! } },
-            { binding: 5, resource: { buffer: jobsGpu } },
-            { binding: 6, resource: { buffer: stateGpu } },
-            { binding: 7, resource: { buffer: placeDispatchGpu } },
-          ],
-        });
-      }
-      if (!st.bindTileCompact) {
-        st.bindTileCompact = dev.createBindGroup({
-          layout: tileCompactPipe!.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
-            { binding: 1, resource: { buffer: st.tileHitB! } },
-            { binding: 2, resource: { buffer: activeTilesGpu } },
-            { binding: 3, resource: { buffer: stateGpu } },
-            { binding: 4, resource: { buffer: lightDrawArgsGpu } },
-          ],
-        });
-      }
-      // Reset state counters + place indirect args before `enc0` (`lightDrawArgsGpu` is reset
-      // inside `enc0` after sparse `tileClear` consumes the previous frame's active tile list).
-      dev.queue.writeBuffer(stateGpu, 0, zeroState);
-      dev.queue.writeBuffer(placeDispatchGpu, 0, zeroDispatch);
-      if (!st.hasDirtyTiles) {
-        dev.queue.writeBuffer(lightDrawArgsGpu, 0, zeroLightDrawArgs);
-      }
-
-      // Optional GPU profiling tag support (zero overhead when absent).
-      const prof = (globalThis as { __T?: { tag?: string } }).__T;
-      const prevTag = prof?.tag;
-
+      const { st } = prep;
+      // Single-pass compute submission via `placeCompute`'s `updateBefore`/`updateAfter` hooks.
+      batchGroupKey = placeCompute;
+      batchSt = st;
+      batchActiveN = params.activeN;
+      batchDidBefore = false;
+      batchDidAfter = false;
       try {
-        // Pass 1 (`enc0`): sparse active-tile visibility clear + `treePrep` in ONE compute pass.
-        if (prof) prof.tag = "leaves-prep";
-        const enc0 = dev.createCommandEncoder({ label: "leaves prep" });
-        const pPrep = enc0.beginComputePass({ label: "leaves treePrep" });
-        if (st.hasDirtyTiles) {
-          pPrep.setPipeline(pipes.pipeClear!);
-          pPrep.setBindGroup(0, st.bindClear);
-          pPrep.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 36);
-        }
-        pPrep.setPipeline(treePrepPipe!);
-        pPrep.setBindGroup(0, bindTreePrep);
-        pPrep.dispatchWorkgroups(Math.ceil(activeN / 64));
-        pPrep.end();
-        if (st.hasDirtyTiles) {
-          enc0.copyBufferToBuffer(zeroLightDrawArgsB!, 0, lightDrawArgsGpu, 0, zeroLightDrawArgs.byteLength);
-        }
-        dev.queue.submit([enc0.finish()]);
-
-        // Pass 2: TSL indirect `place` compute kernel (also updates `state[8]` raster indirect count).
-        if (prof) prof.tag = "leaves-place";
         renderer.compute(placeCompute);
-
-        // Pass 3 (`enc1`): raster (marks exact 32×32 active tiles) + `tileCompact` + active-tile `light` in ONE pass.
-        const enc1 = dev.createCommandEncoder({ label: "leaves" });
-        if (prof) prof.tag = "leaves-raster";
-
-        if (st.mode === "64bit") {
-          const visGpu = gpuBuf(st.visAttr!);
-          if (!st.bind64) {
-            st.bind64 = dev.createBindGroup({
-              layout: pipes.pipe64!.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
-                { binding: 1, resource: { buffer: outGpu } },
-                { binding: 2, resource: { buffer: leafB! } },
-                { binding: 3, resource: { buffer: visGpu } },
-                { binding: 4, resource: { buffer: stateGpu } },
-                { binding: 8, resource: { buffer: st.tileHitB! } },
-              ],
-            });
-          }
-          if (!st.bindLight) {
-            st.bindLight = dev.createBindGroup({
-              layout: pipes.pipeLight!.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
-                { binding: 1, resource: { buffer: outGpu } },
-                { binding: 2, resource: { buffer: leafB! } },
-                { binding: 4, resource: { buffer: stateGpu } },
-                { binding: 5, resource: { buffer: visGpu } },
-                { binding: 7, resource: { buffer: activeTilesGpu } },
-              ],
-            });
-          }
-          const c = enc1.beginComputePass({ label: "leaves write" });
-          c.setPipeline(pipes.pipe64!);
-          c.setBindGroup(0, st.bind64);
-          c.dispatchWorkgroupsIndirect(stateGpu, 32);
-          c.setPipeline(tileCompactPipe!);
-          c.setBindGroup(0, st.bindTileCompact);
-          c.dispatchWorkgroups(Math.ceil(st.numTileVec4 / 128));
-          c.setPipeline(pipes.pipeLight!);
-          c.setBindGroup(0, st.bindLight);
-          c.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 0);
-          c.end();
-        } else {
-          const depthGpu = gpuBuf(st.visDepthAttr!);
-          const whoGpu = gpuBuf(st.visWhoAttr!);
-          if (!st.bind32d) {
-            st.bind32d = dev.createBindGroup({
-              layout: pipes.pipe32d!.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
-                { binding: 1, resource: { buffer: outGpu } },
-                { binding: 2, resource: { buffer: leafB! } },
-                { binding: 3, resource: { buffer: depthGpu } },
-                { binding: 4, resource: { buffer: stateGpu } },
-                { binding: 10, resource: { buffer: st.tileHitB! } },
-              ],
-            });
-          }
-          if (!st.bind32w) {
-            st.bind32w = dev.createBindGroup({
-              layout: pipes.pipe32w!.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
-                { binding: 1, resource: { buffer: outGpu } },
-                { binding: 2, resource: { buffer: leafB! } },
-                { binding: 4, resource: { buffer: stateGpu } },
-                { binding: 5, resource: { buffer: whoGpu } },
-                { binding: 7, resource: { buffer: depthGpu } },
-              ],
-            });
-          }
-          if (!st.bindLight) {
-            st.bindLight = dev.createBindGroup({
-              layout: pipes.pipeLight!.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: { buffer: uniformBuf!, offset: RASTER_UNIFORM_OFFSET, size: RASTER_UNIFORM_BYTES } },
-                { binding: 1, resource: { buffer: outGpu } },
-                { binding: 2, resource: { buffer: leafB! } },
-                { binding: 4, resource: { buffer: stateGpu } },
-                { binding: 5, resource: { buffer: whoGpu } },
-                { binding: 7, resource: { buffer: depthGpu } },
-                { binding: 9, resource: { buffer: activeTilesGpu } },
-              ],
-            });
-          }
-          const c = enc1.beginComputePass({ label: "leaves write32" });
-          c.setPipeline(pipes.pipe32d!);
-          c.setBindGroup(0, st.bind32d);
-          c.dispatchWorkgroupsIndirect(stateGpu, 32);
-          c.setPipeline(pipes.pipe32w!);
-          c.setBindGroup(0, st.bind32w);
-          c.dispatchWorkgroupsIndirect(stateGpu, 32);
-          c.setPipeline(tileCompactPipe!);
-          c.setBindGroup(0, st.bindTileCompact);
-          c.dispatchWorkgroups(Math.ceil(st.numTileVec4 / 128));
-          c.setPipeline(pipes.pipeLight!);
-          c.setBindGroup(0, st.bindLight);
-          c.dispatchWorkgroupsIndirect(lightDrawArgsGpu, 0);
-          c.end();
-        }
-        dev.queue.submit([enc1.finish()]);
-        st.hasDirtyTiles = true;
       } finally {
-        if (prof) prof.tag = prevTag;
+        const ok = batchDidBefore && batchDidAfter;
+        const didBefore = batchDidBefore;
+        batchGroupKey = null;
+        batchSt = null;
+        batchDidBefore = false;
+        batchDidAfter = false;
+        if (!ok) {
+          if (didBefore && dev) {
+            const enc1 = dev.createCommandEncoder({ label: "leaves" });
+            const c = enc1.beginComputePass({ label: st.mode === "64bit" ? "leaves write" : "leaves write32" });
+            recordAfterPlace(c, st);
+            c.end();
+            dev.queue.submit([enc1.finish()]);
+          } else {
+            runStandaloneFallback(st, params.activeN);
+          }
+        }
       }
     },
     async stats(): Promise<FarLeavesStats> {
@@ -2144,6 +2303,8 @@ export function createFarLeaves<TTree extends FarLeavesTreeRows = FarLeavesTreeR
     dispose() {
       if (disposed) return;
       disposed = true;
+      batchGroupKey = null;
+      batchSt = null;
       disposeScreen(screen);
       screen = null;
       pipeCache.clear();
