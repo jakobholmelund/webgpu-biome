@@ -6,10 +6,11 @@ import { WEATHERS } from "webgpu-clouds";
 import { lightAtHour, sunAtHour } from "../lab/grove/hours.ts";
 import { BENCH_WORDS, changed } from "../lab/places/made/bench.ts";
 import { LATITUDE, compose, pickFor } from "../lab/places/made/compose.ts";
-import { PLACE_WEATHERS } from "../lab/places/made/edits.ts";
+import { PLACE_WEATHERS, PLACE_WORDS } from "../lab/places/made/edits.ts";
 import { chosenIn, pickOf, planOf, wordsFor } from "../lab/places/made/mountain.ts";
 import { madeLightAt, rotateYDir, skyAtPlace } from "../lab/places/made/sky.ts";
-import { type Edit, readEdit } from "../lab/steer/words.ts";
+import { putStone, putStones } from "../lab/places/stones.ts";
+import { type Edit, readEdit, spell, unspell } from "../lab/steer/words.ts";
 
 const edit = (e: Record<string, unknown>): Edit => {
   const r = readEdit(BENCH_WORDS, e);
@@ -117,4 +118,38 @@ test("skyAtPlace compass rotation preserves unit vectors and matches sunAtHour",
   }
   const r0 = rotateYDir([1, 0, 0], 90);
   assert.ok(Math.abs(r0[0]) < 1e-6 && Math.abs(r0[2] - 1) < 1e-6);
+});
+
+test("standing monolith places a lone stoneTall without cairn scatter and round-trips through URLs", () => {
+  const placed = putStones([{ x: 0, z: 0, scale: 1.2, kind: "standing" }], 7);
+  assert.equal(placed.length, 1, "standing monolith must have zero companion scatter stones");
+  assert.equal((placed[0].asset as { name: string }).name, "stoneTall");
+  const info = putStone({ x: 0, z: 0, scale: 1, kind: "standing" }, 7);
+  assert.equal(info.kind, "standing");
+  assert.ok(info.high > 1.0 && info.high / info.wide > 0.95, `standing stone should stand upright: ${info.wide.toFixed(2)}x${info.high.toFixed(2)}`);
+
+  const e = edit({ do: "stone", ahead: 12, right: -3, kind: "standing", size: 1.2 });
+  assert.deepEqual(unspell(PLACE_WORDS, spell(PLACE_WORDS, e)), e);
+  const seed = 7, pick = pickFor({ seed });
+  const p = compose({ seed, edits: [e] }, pick);
+  assert.equal(p.became[0].done, true);
+  assert.match(p.became[0].says, /standing stone/);
+});
+
+test("thick valley mist (mist > 1) boosts mist by day and dusk while keeping mist <= 1 unchanged", () => {
+  const baseWhere = { latitude: LATITUDE, turn: -20, beams: 0.5, mist: 0.8, still: true };
+  assert.deepEqual(madeLightAt(13, 168, baseWhere), lightAtHour(13, 168, baseWhere));
+  assert.deepEqual(madeLightAt(19.8, 168, baseWhere), lightAtHour(19.8, 168, baseWhere));
+
+  const thickWhere = { latitude: LATITUDE, turn: -20, beams: 0.5, mist: 1.8, still: true };
+  const dayThick = madeLightAt(13, 168, thickWhere);
+  const duskThick = madeLightAt(19.8, 168, thickWhere);
+  assert.ok(dayThick.mist >= 1.8 && dayThick.mist <= 3.2, `expected daytime thick mist, got ${dayThick.mist}`);
+  assert.ok(duskThick.mist > lightAtHour(19.8, 168, baseWhere).mist * 1.5 && duskThick.mist <= 3.2, `expected dusk thick mist, got ${duskThick.mist}`);
+
+  const seed = 7, pick = pickFor({ seed });
+  const p = compose({ seed, edits: [edit({ do: "sky", mist: 1.8 })] }, pick);
+  assert.equal(p.became[0].done, true);
+  assert.match(p.became[0].says, /thick mist \(1\.8\)/);
+  assert.ok(!p.became[0].says.includes("shows only while"), "thick mist > 1 should not append the low-sun caveat");
 });

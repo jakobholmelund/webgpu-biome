@@ -93,7 +93,8 @@ export function madeLightAt(
   const base = lightAtHour(clock, date, where);
   const weather = opts?.weather ?? null;
   const flashGlow = Math.max(0, opts?.flashGlow ?? 0);
-  if (base.degrees >= 6 && !weather && flashGlow <= 0) return base;
+  const thickMist = Boolean(where.still && (where.mist ?? 0) > 1);
+  if (base.degrees >= 6 && !weather && flashGlow <= 0 && !thickMist) return base;
 
   let sun: Rgb = [base.sun[0], base.sun[1], base.sun[2]];
   let shade: Rgb = [base.shade[0], base.shade[1], base.shade[2]];
@@ -136,6 +137,11 @@ export function madeLightAt(
       beams *= 1 - 0.7 * gloom;
     }
     if (rain > 0) mist = Math.min(1.6, mist + rain * 0.55);
+  }
+
+  if (thickMist) {
+    const extraMist = Math.min(2, where.mist!) - 1;
+    mist = Math.min(3.2, Math.max(mist * (1 + extraMist * 1.1), extraMist * 1.6 + 0.55));
   }
 
   if (flashGlow > 0) {

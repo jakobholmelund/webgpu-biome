@@ -492,7 +492,8 @@ export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flo
       if (!good(x, z)) return { not: `a stone does not lie there: in deep water, on the path, against a trunk, or in the visitor's way${instead(e, good)}` };
       const stone = { id: `r${key.toString(36)}`, x, z, scale: e.size, key, kind: e.kind }, { wide, high } = putStone(stone, seed * 13);
       stones.push(stone);
-      return `a ${e.kind === "boulder" ? "boulder" : e.kind === "slab" ? "flat stone" : "standing stone"} ${wide.toFixed(1)} m wide and ${high.toFixed(1)} m high lies there, named ${stone.id}`;
+      const label = e.kind === "boulder" ? "boulder" : e.kind === "slab" ? "flat stone" : e.kind === "standing" ? "standing stone" : "stone stack";
+      return `a ${label} ${wide.toFixed(1)} m wide and ${high.toFixed(1)} m high lies there, named ${stone.id}`;
     },
     flowers(e: { kind: FlowerKind; ahead: number; right: number; across: number; much: number }) {
       const [x, z] = round(e), r = e.across / 2, near = (x: number, z: number) => Math.max(Math.abs(x), Math.abs(z)) <= 118, dry = (x: number, z: number) => [0, 1, 2, 3, 4, 5, 6, 7].some((i) => inland(x + Math.sin(i) * r * 0.6, z + Math.cos(i) * r * 0.6) > 1), good = (x: number, z: number) => near(x, z) && dry(x, z);
@@ -532,7 +533,7 @@ export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flo
       return [
         e.weather === undefined ? "" : `weather is ${e.weather}`,
         e.clouds === undefined ? "" : `clouds take ${Math.round(100 * e.clouds)}% of the sky`,
-        e.mist === undefined ? "" : e.mist ? `mist ${e.mist} of 1 lies over water and meadow` : "no mist",
+        e.mist === undefined ? "" : e.mist > 1 ? `thick mist (${e.mist}) lies over water and meadow` : e.mist ? `mist ${e.mist} of 1 lies over water and meadow` : "no mist",
         e.shafts === undefined ? "" : `light shafts ${e.shafts}`,
       ].filter(Boolean).join(", ") || "nothing was asked for";
     },
@@ -544,7 +545,7 @@ export function compose({ seed, layout = layoutFor(seed), woods, wood = 0.5, flo
     if (!became[i].done) return;
     if (e.do === "flowers" && e.much && green && e.kind !== "fern") became[i].says += `, but not in flower on ${dateFace(seen.date)}: that is from ${dateFace(FLOWERING[0])} to ${dateFace(FLOWERING[1])}`;
     if (i === late && e.day !== undefined && green && sown.some((p) => p.much && p.kind !== "fern")) became[i].says += `; the flowers sown here are not in flower on ${dateFace(seen.date)}`;
-    if (e.do === "sky" && e.mist && high > 18) became[i].says += `, but it shows only while the sun is lower than about 18 degrees, and it stands ${Math.round(high)} degrees high`;
+    if (e.do === "sky" && typeof e.mist === "number" && e.mist > 0 && e.mist <= 1 && high > 18) became[i].says += `, but it shows only while the sun is lower than about 18 degrees, and it stands ${Math.round(high)} degrees high`;
   });
   // (Where a visitor would now stand in a tree, they stand beside it.)
   if (edits.length) for (let i = views.length; i--; ) { const [x, z, tx, tz, up] = views[i], p = ok(x, z) ? null : nearest(x, z, ok, 12); if (p) views[i] = [p[0], p[1], tx + p[0] - x, tz + p[1] - z, up]; else if (i && !ok(x, z)) views.splice(i, 1); }
