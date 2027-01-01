@@ -107,7 +107,7 @@ test("the seasons lie in their months and in the set's year", () => {
 
 test("asked for a season, every set has it, and its sun is up", () => {
   for (const { name } of WOOD_SETS) for (const season of SEASONS) {
-    const p = compose({ seed: 8, woods: name, season }), { place } = { place: placeOf(p) };
+    const p = compose({ seed: 8, woods: name, season }), place = placeOf(p, async () => { throw new Error("unused"); });
     assert.equal(monthOf(p.sun.date), MONTH[season], `${name} ${season}`);
     assert.ok(place.says.includes(MONTH[season]), place.says);
     assert.ok(p.sun.date >= place.year[0] && p.sun.date <= place.year[1], `${name} ${season}: day ${p.sun.date}`);
