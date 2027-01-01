@@ -48,7 +48,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "mcp": "node mcp/server.mjs",
-    "test": "node --test test/boundary.test.mjs test/placement.test.mjs test/mix.test.mjs test/distance.test.mjs test/transitions.test.mjs test/presets.test.mjs test/things.test.ts test/species.test.ts test/wgsl.test.ts test/ground-layer.test.ts test/mcp.test.ts test/wind.test.ts test/moved.test.ts test/pipelines.test.ts test/imprints.test.ts test/release.test.ts",
+    "test": "node --test test/*.test.mjs test/*.test.ts",
     "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib && cp src/rough.bin lib/rough.bin",
     "prepack": "pnpm run build:lib"
   },

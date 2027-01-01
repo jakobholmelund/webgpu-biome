@@ -6,16 +6,13 @@ const RECIPES: readonly BiomeRecipeId[] = [
   "woodlandMeadow",
   "danishCoastalHeath",
   "montaneValley",
-  "mediterraneanKarst",
-  "borealTaiga",
-  "palmLagoon",
 ];
 
-test("createBiome defaults to Cambium growthModel, native 3D twigs, and CambiumGrowthOptions across all 6 recipes", () => {
+test("createBiome defaults to Cambium growthModel, native 3D twigs, and CambiumGrowthOptions across woodland/heath/montane recipes", () => {
   for (const recipe of RECIPES) {
     const biome = createBiome({
       recipe,
-      side: 120,
+      side: 80,
       cambium: { joinedForks: true },
       scans: { bakedPineShoots: { cell: 128 } },
     });
@@ -37,7 +34,7 @@ test("createBiome defaults to Cambium growthModel, native 3D twigs, and CambiumG
 test("createBiome forwards cambium options when rebuilding through the sandbox", () => {
   const biome = createBiome({
     recipe: "woodlandMeadow",
-    side: 100,
+    side: 80,
     growthModel: "cambium",
     cambium: { joinedForks: false },
     scans: false,

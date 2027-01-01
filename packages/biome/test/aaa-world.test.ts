@@ -318,6 +318,7 @@ test("emergent shoreline reeds wade into shallow water while ALL_FLORA_SPECIES s
   const biomePre = createBiome({
     recipe: "borealTaiga",
     preSolved: { baseGrid: taiga.grid, solved: taiga.solved },
+    growthModel: "classic",
     scans: false,
   });
   assert.equal(biomePre.stats.treeCount, taiga.solved.treeCount);
@@ -576,7 +577,7 @@ test("coastRedwood recipe solves cathedral conifers, ferns, sorrel, rock/log epi
   }
   assert.ok(floraIds.has("swordFern") && floraIds.has("woodSorrel"), "coastRedwood should include swordFern and woodSorrel");
 
-  const biome = createBiome({ recipe: "coastRedwood", side: 120, scans: false });
+  const biome = createBiome({ recipe: "coastRedwood", side: 120, growthModel: "classic", scans: false });
   try {
     assert.equal(biome.stats.recipeId, "coastRedwood");
     assert.ok(biome.litter.counts.twigs > 0, "expected coastRedwood twigs");

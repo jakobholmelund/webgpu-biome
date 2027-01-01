@@ -58,7 +58,7 @@
     "build:site": "vite build --mode site",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tools/samples",
     "mcp": "node mcp/server.mjs",
-    "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=1 test/*.test.mjs test/*.test.ts",
+    "test": "node --import ./test/dedupe-three.mjs --test --test-concurrency=8 test/*.test.mjs test/*.test.ts",
     "build:lib": "rm -rf lib && tsc -p tsconfig.lib.json && node ../../tooling/rewrite-dts-extensions.mjs lib && node ../../tooling/lib-worker-urls.mjs lib 2 && cp -R src/assets lib/assets && cp -R src/world/assets lib/world/assets",
     "prepack": "pnpm run build:lib"
   },

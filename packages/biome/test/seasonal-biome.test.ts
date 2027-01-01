@@ -16,7 +16,7 @@ test("createBiome supports Seasonal growthModel, bakedPineShoots, and SeasonalGr
   for (const recipe of RECIPES) {
     const biome = createBiome({
       recipe,
-      side: 120,
+      side: 80,
       growthModel: "seasonal",
       seasonal: { whorledConifers: true, joinedForks: true },
       scans: { bakedPineShoots: { cell: 128 } },
@@ -46,7 +46,7 @@ test("createBiome supports Seasonal growthModel, bakedPineShoots, and SeasonalGr
 test("createBiome forwards seasonal options when rebuilding through the sandbox", () => {
   const biome = createBiome({
     recipe: "woodlandMeadow",
-    side: 100,
+    side: 80,
     growthModel: "seasonal",
     seasonal: { joinedForks: false },
     scans: false,

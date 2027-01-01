@@ -7,7 +7,7 @@ import { BIOME_ECOLOGY_SPECS, type SandboxActionResult, createBiome, sampleSubst
 
 function biomeOf(side: number) {
   const pre = solveRecipeBiome(BIOME_ECOLOGY_SPECS.woodlandMeadow, { side, seed: 1337 });
-  return createBiome({ recipe: "woodlandMeadow", preSolved: { baseGrid: pre.grid, solved: pre.solved }, scans: false });
+  return createBiome({ recipe: "woodlandMeadow", preSolved: { baseGrid: pre.grid, solved: pre.solved }, growthModel: "classic", scans: false });
 }
 
 /** Plant an oak in the open and check the sandbox, the public stats, and the rendered trees all saw it. */

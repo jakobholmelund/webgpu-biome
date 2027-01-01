@@ -35,6 +35,7 @@ function lagoon(): Biome {
   const biome = createBiome({
     recipe: "palmLagoon",
     preSolved: { baseGrid: pre.grid, solved: pre.solved },
+    growthModel: "classic",
     detail: { modes: { post: "cinematic" } },
     scans: false,
   });

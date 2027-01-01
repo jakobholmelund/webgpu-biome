@@ -106,6 +106,7 @@ test("buildClusterTreeAssemblies, seasonal buildClusterTreeMaterials, and Node b
   const biome = createBiome({
     recipe: "montaneValley",
     preSolved: { baseGrid: pre.grid, solved: pre.solved },
+    growthModel: "classic",
     scans: false,
   });
   try {

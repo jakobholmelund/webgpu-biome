@@ -121,6 +121,7 @@ test("Node createBiome toggles clusters detail and disposes cleanly without GPU 
   const biome = createBiome({
     recipe: "montaneValley",
     preSolved: { baseGrid: pre.grid, solved: pre.solved },
+    growthModel: "classic",
     scans: false,
   });
   try {

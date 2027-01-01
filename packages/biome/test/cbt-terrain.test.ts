@@ -749,6 +749,7 @@ test("CBT detail presets, debug modes, and Node createBiome stampDeformation lif
   const biome = createBiome({
     recipe: "woodlandMeadow",
     preSolved: { baseGrid: pre.grid, solved: pre.solved },
+    growthModel: "classic",
     scans: false,
   });
   try {
