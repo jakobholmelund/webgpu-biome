@@ -187,8 +187,11 @@ for (const photographed of [false, true]) test(`all 7 createFlora archetype comp
   const atm = createAtmosphere();
 
   // Build one instance per species (covering all 7 archetypes: cushion, rosette, forb, fungi, deadwood, bracket, epiphyte).
-  // (Heather has a habit now. One written without it is drawn in the old simple shape still, the only cushion that is.)
-  const species = photographed ? ALL_FLORA_SPECIES : ALL_FLORA_SPECIES.map((s) => (s.habit === "heather" ? { ...s, habit: undefined } : s)).filter((s) => !s.habit || s.habit === "spire");
+  // (Core forest/heather/legacy species now carry 3D habits; filtering out auto-inferred forest habits and stripping `habit` exercises the legacy simple-shape archetype path.)
+  const LEGACY_SIMPLE = new Set(["heather", "flyAgaric", "chanterelle", "boletus", "inkcap", "tinderConk", "sulphurShelf", "turkeyTail", "climbingIvy", "beardLichen", "nurseLog", "forestSedge"]);
+  const species = photographed
+    ? ALL_FLORA_SPECIES
+    : ALL_FLORA_SPECIES.map((s) => (s.habit && LEGACY_SIMPLE.has(s.habit) ? { ...s, habit: undefined } : s)).filter((s) => !s.habit || s.habit === "spire");
   assert.equal(new Set(species.map((s) => s.archetype)).size, 7);
   const instances = new Float32Array(species.length * FLORA_STRIDE);
   for (let i = 0; i < species.length; i++) {
